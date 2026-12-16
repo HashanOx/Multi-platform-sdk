@@ -16,10 +16,16 @@ function writeFileAtomic(filePath: string, data: unknown): void {
   const text = JSON.stringify(data == null ? {} : data, null, 2);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = filePath + ".tmp";
+  let fd: number | null = null;
   try {
-    fs.writeFileSync(tmp, text);
+    fd = fs.openSync(tmp, "w");
+    fs.writeSync(fd, text);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
     fs.renameSync(tmp, filePath);
   } catch {
+    if (fd !== null) { try { fs.closeSync(fd); } catch {  } }
     fs.writeFileSync(filePath, text);
     try {
       fs.unlinkSync(tmp);

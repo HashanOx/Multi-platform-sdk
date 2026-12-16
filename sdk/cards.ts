@@ -39,12 +39,34 @@ function theme(dark = true): ThemeTokens {
       };
 }
 
+const MAX_AVATAR_SIZE = 10 * 1024 * 1024; // 10 MB
+
 async function fetchAvatar(url?: string, size = 260): Promise<Buffer | null> {
   if (!url) return null;
   try {
-    const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, signal: controller.signal });
+    clearTimeout(timer);
     if (!res.ok) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
+    const ct = res.headers.get("content-type") || "";
+    if (!ct.startsWith("image/")) return null;
+    const contentLength = res.headers.get("content-length");
+    if (contentLength && Number(contentLength) > MAX_AVATAR_SIZE) return null;
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const reader = res.body?.getReader();
+    if (!reader) return null;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.length;
+        if (total > MAX_AVATAR_SIZE) return null;
+        chunks.push(value);
+      }
+    }
+    const buf = Buffer.concat(chunks.map((c) => new Uint8Array(c)));
     const circled = await sharp(buf)
       .resize(size, size, { fit: "cover" })
       .composite([{ input: Buffer.from(`<svg width="${size}" height="${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${size / 2}" fill="#fff"/></svg>`), blend: "dest-in" }])

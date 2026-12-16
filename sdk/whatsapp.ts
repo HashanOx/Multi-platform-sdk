@@ -105,6 +105,8 @@ export async function file(sock: any, chat: string, src: unknown, filename?: str
     const media = content[kind];
     if (typeof media === "object" && media !== null && !Buffer.isBuffer(media)) {
       content[kind] = { ...media, mimetype: media.mimetype || "audio/mpeg" };
+    } else if (Buffer.isBuffer(media) && !content.mimetype) {
+      content.mimetype = "audio/mpeg";
     }
   }
   if (caption) content.caption = String(caption).slice(0, 1000);

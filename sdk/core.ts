@@ -161,10 +161,12 @@ export function greeting(hour?: number, lang?: string): string {
   return "Selamat malam";
 }
 
+const SIMILARITY_MAX_LEN = 512;
+
 export function similarity(str1: unknown, str2: unknown): number {
   if (!str1 || !str2) return 0;
-  const a = String(str1).toLowerCase().trim();
-  const b = String(str2).toLowerCase().trim();
+  const a = String(str1).toLowerCase().trim().slice(0, SIMILARITY_MAX_LEN);
+  const b = String(str2).toLowerCase().trim().slice(0, SIMILARITY_MAX_LEN);
   if (a === b) return 1;
   const pairs = (s: string): string[] => {
     const res: string[] = [];
@@ -175,12 +177,14 @@ export function similarity(str1: unknown, str2: unknown): number {
   const pairs2 = pairs(b);
   const union = pairs1.length + pairs2.length;
   if (!union) return 0;
+  const counts = new Map<string, number>();
+  for (const p of pairs2) counts.set(p, (counts.get(p) || 0) + 1);
   let hits = 0;
   for (const p of pairs1) {
-    const idx = pairs2.indexOf(p);
-    if (idx !== -1) {
+    const c = counts.get(p);
+    if (c) {
       hits++;
-      pairs2.splice(idx, 1);
+      counts.set(p, c - 1);
     }
   }
   return (2 * hits) / union;

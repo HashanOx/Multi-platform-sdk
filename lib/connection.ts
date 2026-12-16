@@ -10,6 +10,7 @@ import * as WA from "../sdk/whatsapp.js";
 import { freshRequire, need, needAsync } from "../sdk/loader.js";
 
 let cachedBaileys: Promise<any> | null = null;
+let downloadCounter = 0;
 
 async function baileys(): Promise<any> {
   if (!cachedBaileys) {
@@ -274,6 +275,12 @@ export class Connection extends EventEmitter {
         this.extra
       )
     );
+    if (this.closed) {
+      try {
+        if (sock.ws) sock.ws.close();
+      } catch {  }
+      return;
+    }
     this.sock = sock;
     try {
       this.store = B.makeInMemoryStore ? B.makeInMemoryStore({}) : null;
@@ -395,7 +402,9 @@ export class Connection extends EventEmitter {
       this.emit("reconnecting", { display: "reconnecting", message: `Connection closed (${code || "?"}). Retry ${this.reconnectAttempts} in ${delay}ms.` });
       if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
       this.reconnectTimer = setTimeout(() => {
-        this.connect().catch(() => {});
+        this.connect().catch((e: any) => {
+          this.emit("error", { message: "Reconnect failed: " + ((e && e.message) || e) });
+        });
       }, delay);
     }
   }
@@ -525,10 +534,11 @@ export class Connection extends EventEmitter {
     };
     sock.downloadM = async (msg: unknown, type: string, save?: string | boolean) => {
       const stream = await B.downloadContentFromMessage(msg, type);
-      let buf = Buffer.from([]);
-      for await (const chunk of stream) buf = Buffer.concat([buf, chunk as Buffer]);
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) chunks.push(chunk as Buffer);
+      const buf = Buffer.concat(chunks);
       if (save) {
-        const out = typeof save === "string" ? save : path.join(os.tmpdir(), "dl_" + Date.now());
+        const out = typeof save === "string" ? save : path.join(os.tmpdir(), `dl_${Date.now()}_${++downloadCounter}_${Math.random().toString(16).slice(2, 8)}`);
         await fs.promises.writeFile(out, buf);
         return out;
       }

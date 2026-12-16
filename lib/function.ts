@@ -3,6 +3,7 @@ import * as WA from "../sdk/whatsapp.js";
 import * as text from "../sdk/text.js";
 import * as menu from "../sdk/menu.js";
 import fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import { need } from "../sdk/loader.js";
 
 export function delay(ms: number): Promise<void> {
@@ -10,10 +11,7 @@ export function delay(ms: number): Promise<void> {
 }
 
 export function uuid(): string {
-  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
-  });
+  return randomUUID();
 }
 
 export function makeId(len?: number): string {
@@ -45,24 +43,31 @@ function isBlockedUrl(url: string): boolean {
 
 export async function fetchUrl(url: string, opts: RequestInit = {}): Promise<Response> {
   if (isBlockedUrl(url)) throw new Error("Fetch blocked: URL must be http/https and not point to a private/internal address.");
-  const res = await fetch(url, Object.assign({ headers: { "User-Agent": "Mozilla/5.0" } }, opts || {}));
-  if (!res.ok) throw new Error("Fetch failed: HTTP " + res.status);
-  const contentLength = res.headers.get("content-length");
-  if (contentLength && Number(contentLength) > MAX_FETCH_SIZE) throw new Error("Fetch blocked: response exceeds 50 MB size limit.");
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const reader = res.body?.getReader();
-  if (!reader) return res;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      total += value.length;
-      if (total > MAX_FETCH_SIZE) throw new Error("Fetch blocked: response exceeds 50 MB size limit.");
-      chunks.push(value);
+  const controller = new AbortController();
+  const timeoutMs = Number((opts as any).timeout) || 30000;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, Object.assign({ headers: { "User-Agent": "Mozilla/5.0" }, signal: controller.signal }, opts || {}));
+    if (!res.ok) throw new Error("Fetch failed: HTTP " + res.status);
+    const contentLength = res.headers.get("content-length");
+    if (contentLength && Number(contentLength) > MAX_FETCH_SIZE) throw new Error("Fetch blocked: response exceeds 50 MB size limit.");
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const reader = res.body?.getReader();
+    if (!reader) return res;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.length;
+        if (total > MAX_FETCH_SIZE) throw new Error("Fetch blocked: response exceeds 50 MB size limit.");
+        chunks.push(value);
+      }
     }
+    return new Response(Buffer.concat(chunks.map((c) => new Uint8Array(c))), { status: res.status, statusText: res.statusText, headers: res.headers as unknown as HeadersInit });
+  } finally {
+    clearTimeout(timer);
   }
-  return new Response(Buffer.concat(chunks.map((c) => new Uint8Array(c))), { status: res.status, statusText: res.statusText, headers: res.headers as unknown as HeadersInit });
 }
 
 export interface FileInfo {
@@ -79,7 +84,7 @@ export async function getFile(src: unknown): Promise<FileInfo> {
     const res = await fetchUrl(src);
     data = Buffer.from(await res.arrayBuffer());
   } else if (typeof src === "string" && fsExists(src)) {
-    data = fs.readFileSync(src);
+    data = await fs.promises.readFile(src);
   } else {
     throw new Error("getFile: unsupported source.");
   }

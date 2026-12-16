@@ -46,11 +46,11 @@ export async function createAuthState(databaseUrl?: string | null, name = "auth"
   if (!creds || typeof creds !== "object") {
     creds = initAuthCreds();
     keys = {};
-    await database.save({ creds, keys }).catch(() => {});
+    await database.save({ creds, keys });
   }
 
   async function persist(): Promise<void> {
-    await database.save({ creds, keys }).catch(() => {});
+    await database.save({ creds, keys });
   }
 
   return {

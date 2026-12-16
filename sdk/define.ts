@@ -73,6 +73,9 @@ function namesOf(m: DefineInput): string[] {
 function checkCooldown(names: string[], userId: string, seconds: number): number {
   if (!seconds || !userId) return 0;
   const now = Date.now();
+  for (const [k, exp] of cooldowns) {
+    if (exp <= now) cooldowns.delete(k);
+  }
   for (const n of names) {
     const k = String(n).toLowerCase() + ":" + String(userId);
     const left = (cooldowns.get(k) || 0) + seconds * 1000 - now;
