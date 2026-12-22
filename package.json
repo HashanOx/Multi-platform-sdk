@@ -20,10 +20,10 @@
     "bot-sdk"
   ],
   "license": "MIT",
-  "author": "akano",
+  "author": "Hashan",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/kutashiakano/akano-sdk.git"
+    "url": "git+https://github.com/HashanOx/sdk.git"
   },
   "main": "dist/cjs/index.js",
   "module": "dist/esm/index.js",

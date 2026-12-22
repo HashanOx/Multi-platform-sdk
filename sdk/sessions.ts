@@ -198,8 +198,8 @@ export class Sessions extends EventEmitter {
         entry.info.updatedAt = Date.now();
         throw new SessionError(`Connect failed for ${accountId}: ` + ((e as Error)?.message || e), "CONNECT_FAILED");
       });
-    } catch {
-      throw;
+    } catch (e) {
+      throw e instanceof SessionError ? e : new SessionError(`Connect failed for ${accountId}: ` + String((e as Error)?.message || e), "CONNECT_FAILED");
     }
 
     return api;

@@ -1,8 +1,10 @@
 <div align="center">
 
-# @kutashiakanocanzy/sdk
+# @HashanOx/sdk
 
 **One SDK for WhatsApp, Telegram and Discord bots — in TypeScript.**
+
+Forked from *kutashiakanocanzy/sdk*
 
 *CJS + ESM + `.d.ts`. Connection, session, plugins, serialize and media convert handled — you just write commands.*
 
@@ -152,6 +154,118 @@ const bot = runtime.createRuntime({
 
 await bot.start()
 ```
+
+## Unified Session Manager (createBot)
+
+The SDK now provides a unified multi-session manager via `createBot`. Each platform account is identified by `platform:accountId` (e.g. `whatsapp:main`, `telegram:support`), so the same account ID can be used on different platforms.
+
+```javascript
+const { createBot } = require('@kutashiakanocanzy/sdk')
+
+const bot = createBot({
+  sessions: { directory: "./sessions" },
+  commands: { dir: "./commands", prefix: "!" },
+  owners: ["owner123"]
+})
+
+bot.whatsapp.add({ id: "main", auth: "./sessions/whatsapp/main" })
+bot.telegram.add({ id: "support", token: process.env.TELEGRAM_TOKEN })
+bot.discord.add({ id: "community", token: process.env.DISCORD_TOKEN })
+
+await bot.start("whatsapp:main")
+```
+
+### Session lifecycle states
+
+`stopped` → `starting` → `connecting` → `awaiting_auth` → `online` → (`reconnecting` | `offline` | `stopping` | `logged_out` | `failed`)
+
+### Bot API
+
+| Method | Description |
+|---|---|
+| `bot.whatsapp.add(opts)` | Add a WhatsApp session |
+| `bot.telegram.add(opts)` | Add a Telegram session |
+| `bot.discord.add(opts)` | Add a Discord session |
+| `bot.start(sessionId)` | Initialize + connect a session |
+| `bot.stop(sessionId)` | Disconnect a session |
+| `bot.destroy(sessionId)` | Stop + remove a session |
+| `bot.restart(sessionId)` | Stop + start a session |
+| `bot.stopAll()` | Disconnect all sessions |
+| `bot.destroyAll()` | Stop + remove all sessions |
+| `bot.shutdown()` | Graceful shutdown of all sessions |
+| `bot.getStatus(sessionId)` | Get session status |
+| `bot.getSession(sessionId)` | Get the platform adapter |
+| `bot.listSessions()` | List all session info |
+| `bot.recover()` | Recover persisted sessions on startup |
+
+### Session options
+
+| Option | Type | Description |
+|---|---|---|
+| `platform` | `"whatsapp" \| "telegram" \| "discord"` | Platform (default: `"whatsapp"`) |
+| `accountId` | string | Unique account identifier |
+| `token` | string | Bot token (Telegram, Discord) |
+| `session_dir` | string | Auth/session directory |
+| `pairing` | object | WhatsApp pairing `{ state, number, code }` |
+| `prefix` | string | Command prefix (default: `"."`) |
+| `online` | boolean | Mark online on connect |
+| `presence` | boolean \| object | Presence/activity status |
+
+## Category-Based Commands
+
+Commands are organized in category files. Each file exports `category`, `description`, and `commands`:
+
+```javascript
+// commands/general.js
+module.exports = {
+  category: "general",
+  description: "General commands",
+  commands: [
+    {
+      name: "ping",
+      aliases: ["p"],
+      description: "Check response time",
+      platform: "all",
+      execute: async (ctx) => {
+        await ctx.reply("Pong!")
+      }
+    }
+  ]
+}
+```
+
+Load categories:
+
+```javascript
+const result = bot.commands.load() // loads ./commands by default
+// { categories: 7, commands: 15 }
+```
+
+### Command context
+
+| Property | Description |
+|---|---|
+| `ctx.platform` | `"whatsapp" \| "telegram" \| "discord"` |
+| `ctx.sessionId` | `"platform:accountId"` |
+| `ctx.sender` | `{ id, name, username? }` |
+| `ctx.chat` | `{ id, type, name? }` |
+| `ctx.message` | `{ id, text, timestamp, raw }` |
+| `ctx.args` | `string[]` |
+| `ctx.command` | `{ name, aliases }` |
+| `ctx.reply(content)` | Send a reply |
+| `ctx.send(content)` | Send a message |
+| `ctx.react(emoji)` | React to message |
+| `ctx.delete(messageId?)` | Delete message |
+| `ctx.raw` | Raw platform object |
+
+### Command features
+
+- **Aliases**: Multiple names per command
+- **Permissions**: `ownerOnly`, `permissions: ["admin"]`
+- **Platform restrictions**: `platform: "whatsapp"` or `platform: ["whatsapp", "telegram"]`
+- **Cooldowns**: Per-user, per-command cooldown in seconds
+- **Middleware**: `bot.commands.use(middleware)` for cross-cutting concerns
+- **Dynamic loading**: Hot-reload category files with `watch: true`
 
 ## Concepts
 

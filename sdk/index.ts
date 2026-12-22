@@ -28,6 +28,10 @@ import * as sessions from "./sessions.js";
 import * as cards from "./cards.js";
 import * as configModule from "./config.js";
 import { loadConfig } from "./config.js";
+import * as sessionManager from "./session-manager.js";
+import * as botModule from "./bot.js";
+import * as commands from "./commands/index.js";
+import type * as sessionTypes from "./session-types.js";
 
 const common = { anti, converter, cooldown, permission, proxy, queue };
 
@@ -70,6 +74,12 @@ export { Platform, define, defineBot, text, telegram, discord, voice, discordVoi
 export { ui } from "./discord.js";
 export const dcvoice = discordVoice;
 export const config = configModule;
+export { SessionManager, createSessionManager } from "./session-manager.js";
+export { AkanoBot, createBot } from "./bot.js";
+export { CommandRegistry, createCommandRegistry, CommandLoader, createCommandLoader } from "./commands/index.js";
+export type { SessionPlatform, SessionStatus, SessionInfo, SessionOptions, SessionManagerOptions, PlatformAdapter } from "./session-types.js";
+export { qualifySessionId, parseSessionId, validateAccountId, isValidTransition } from "./session-types.js";
+export type { CommandContext, CommandDefinition, CommandCategory, CommandMiddleware, CommandRegistryOptions, CommandMatch, CommandPlatform } from "./commands/types.js";
 export type * from "./whatsapp.js";
 export type * from "./verify.js";
 export type * from "./menu.js";
