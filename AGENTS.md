@@ -28,6 +28,9 @@ TypeScript SDK; build: `npm run build`; tests: `node --test "test/*.test.mjs"` a
 - `sdk/sessions.ts` — Fixed invalid `throw;` syntax (now `throw e instanceof SessionError ? e : new SessionError(...)`)
 - `sdk/index.ts` — Added exports for SessionManager, AkanoBot, CommandRegistry, CommandLoader, and new types
 - `sdk/session-manager.ts` — Removed invalid VALID_TRANSITIONS check in recover()
+- `lib/index.ts` — Added missing imports: `Platform` from `../sdk/platform-class.js`, `DiscordVoice` from `../sdk/discordVoice.js`, `loadConfig` from `../sdk/config.js` (were referenced but not imported, causing compile errors)
+- `sdk/adapters/whatsapp.ts` — Stored `opts` as `this.opts` in constructor; `initialize()` referenced `opts` directly causing a `ReferenceError` at runtime
+- `sdk/session-types.ts` — `validateAccountId()` now rejects `.` and `..` to prevent path traversal via `sessionPath()`
 
 ## Build
 `npm run build` = `tsc -p tsconfig.cjs.json` + `tsc -p tsconfig.esm.json` + writes `dist/esm/package.json`

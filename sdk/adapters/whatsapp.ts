@@ -10,27 +10,29 @@ export class WhatsAppAdapter extends BaseAdapter {
 
   private conn: Connection | null = null;
   private initialized = false;
+  private readonly opts: SessionOptions;
 
   constructor(sessionId: string, accountId: string, opts: SessionOptions = {}) {
     super();
     this.sessionId = sessionId;
     this.accountId = accountId;
+    this.opts = opts;
   }
 
   async initialize(): Promise<void> {
     if (this.initialized) return;
     this.setStatus("starting");
-    const session_dir = opts.session_dir || `./sessions/whatsapp/${this.accountId}`;
-    const pairing = opts.pairing || { state: false, number: "", code: "" };
+    const session_dir = this.opts.session_dir || `./sessions/whatsapp/${this.accountId}`;
+    const pairing = this.opts.pairing || { state: false, number: "", code: "" };
     this.conn = new Connection({
-      plugins_dir: opts.plugins_dir || "./plugins",
+      plugins_dir: this.opts.plugins_dir || "./plugins",
       session_dir,
-      online: !!opts.online,
-      presence: opts.presence,
+      online: !!this.opts.online,
+      presence: this.opts.presence,
       pairing,
-      prefix: opts.prefix || ".",
-      reconnectBaseMs: opts.reconnectBaseMs || 1000,
-      reconnectMaxMs: opts.reconnectMaxMs || 30000
+      prefix: this.opts.prefix || ".",
+      reconnectBaseMs: this.opts.reconnectBaseMs || 1000,
+      reconnectMaxMs: this.opts.reconnectMaxMs || 30000
     } as any);
 
     this.conn.on("prepare", (data: unknown) => this.emitEvent("prepare", data));

@@ -67,6 +67,7 @@ export function parseSessionId(sessionId: string): { platform: SessionPlatform; 
 export function validateAccountId(accountId: string): boolean {
   if (!accountId || typeof accountId !== "string") return false;
   if (accountId.length < 1 || accountId.length > 128) return false;
+  if (accountId === "." || accountId === "..") return false;
   // Allow alphanumeric, dash, underscore, dot only
   return /^[A-Za-z0-9._-]+$/.test(accountId);
 }
