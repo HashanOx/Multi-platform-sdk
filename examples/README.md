@@ -10,6 +10,7 @@ optional peer dependencies you need (`npm install better-sqlite3` etc.), then:
 | `whatsapp-bot.js` | A WhatsApp bot (QR / pairing code) with the modern command registry |
 | `multi-platform-bot.js` | One bot on WhatsApp + Telegram + Discord with a shared command registry |
 | `legacy-whatsapp-bot.js` | The v1 `Platform` API importing from `@hashan/sdk/legacy` |
+| `showcase-bot/` | Complete multi-platform example with options, gates, embeds, polls, media download, cards, a v1 plugin and an offline `--demo` mode |
 | `commands/` | Category-based commands loaded by `bot.commands.load()` |
 | `plugins/` | Legacy per-file plugins (`module.exports = { name, run }`) used by `legacy-whatsapp-bot.js` |
 

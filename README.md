@@ -686,6 +686,7 @@ Runnable starters live in [`examples/`](./examples):
 | `examples/whatsapp-bot.js` | WhatsApp bot using `createBot` + QR/pairing |
 | `examples/legacy-whatsapp-bot.js` | Legacy `Platform` bot with plugin files (`@hashan/sdk/legacy`) |
 | `examples/multi-platform-bot.js` | WhatsApp + Telegram + Discord sharing one command registry |
+| `examples/showcase-bot/` | Complete showcase bot: options, gates, embeds, polls, media download, cards, v1 plugin, offline `--demo` |
 | `examples/commands/general.js` | A category file loaded by `bot.commands.load()` |
 | `examples/plugins/ping.js` | A legacy per-file WhatsApp plugin (used by `legacy-whatsapp-bot.js`) |
 
