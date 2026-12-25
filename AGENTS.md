@@ -96,3 +96,14 @@ TypeScript SDK; build: `npm run build`; tests: `node --test "test/*.test.mjs"` a
 - `sdk/logger.ts` — `Logger` (levels silent/error/warn/info/debug, sink, child bindings), `createLogger`, `silentLogger`.
 - Observability in `sdk/bot.ts` — `BotOptions.logger/logLevel/logSink`, `bot.logger`, metrics counters (`messagesReceived`, `commandsExecuted`, `commandErrors`, `unknownCommands`, `webhookRequests`, `errors`), `bot.metrics()`, `bot.health()` (status idle/running/degraded, version, sessions, commands, webhook, memory), `command:duration` event + `durationMs` on command events. `sdk/webhook.ts`: `WebhookBotLike.health/metrics`, `GET {basePath}/metrics`, health route includes `health` + `metrics`.
 - Tests: `test/security.test.mjs`, `test/persistence.test.mjs`, `test/content.test.mjs`, `test/sync.test.mjs`, `test/broadcast-v2.test.mjs`, `test/observability.test.mjs` (incl. strict TS fixture compile test) — 222 tests total, all passing.
+
+## Performance pass
+- `sdk/senders.ts` — lazy-loads Baileys via `need("@whiskeysockets/baileys")` instead of a static import (biggest root-import cost, ~290ms / ~50MB).
+- `sdk/cards.ts` — lazy-loads `sharp` via `sharpLib()` inside functions.
+- `sdk/session-manager.ts` — adapters are lazy-loaded with dynamic `import()` in `loadAdapter()`; `createAdapter()` is now async. A bot only loads the platform SDK it uses. Also added `peekSessionOptions()` (no per-message copy) used by `bot.dispatch`.
+- `sdk/crypto.ts` — derived scrypt key is cached (LRU, max 8 passphrases); scrypt was ~33-36ms per encrypt/decrypt call.
+- `lib/auth.ts` — auth persists are coalesced (one in-flight + one trailing write; concurrent callers await the trailing snapshot). Important: `writing`/`queued` declarations must stay above the initial `await persist()` (TDZ bug fixed).
+- `lib/index.ts` — `Config` const reused in default export (was calling `loadConfig()` twice at import).
+- `sdk/bot.ts` — guard logger calls with `logger.enabled(level)` on the dispatch hot path so meta objects aren't allocated when logging is off.
+- Measured: root require 990ms/165MB → 136ms/95MB; `createBot` path 346ms/114MB → 24ms/60MB; encrypted auth 50 key updates 1537ms → 10ms; crypto cached ~13µs/op; dispatch ~9µs/msg; broadcast internal ~225k msg/s (concurrency 1) / ~410k (8).
+- Remaining ideas (not done): `sdk/telegram.ts` re-exports grammy at module load (~48ms, root import); lazy-loading `lib/connection` from the root entry; incremental DB saves in `lib/database.ts` (SQLite/MySQL/PG currently full-snapshot delete+insert); append-only checkpoint journal for very large broadcasts (`stateFile` rewrites full JSON every 150ms).

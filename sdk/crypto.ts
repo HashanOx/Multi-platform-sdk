@@ -16,8 +16,25 @@ const TAG_LEN = 16;
 
 export type EncryptionSetting = boolean | string | { key?: string | boolean } | null | undefined;
 
+const keyCache = new Map<string, Buffer>();
+const MAX_CACHED_KEYS = 8;
+
 function deriveKey(passphrase: string): Buffer {
-  return crypto.scryptSync(String(passphrase), KDF_SALT, 32);
+  const pass = String(passphrase);
+  const cached = keyCache.get(pass);
+  if (cached) {
+    // LRU touch so the most recently used keys stay hot.
+    keyCache.delete(pass);
+    keyCache.set(pass, cached);
+    return cached;
+  }
+  const key = crypto.scryptSync(pass, KDF_SALT, 32);
+  if (keyCache.size >= MAX_CACHED_KEYS) {
+    const oldest = keyCache.keys().next().value;
+    if (oldest !== undefined) keyCache.delete(oldest);
+  }
+  keyCache.set(pass, key);
+  return key;
 }
 
 export function isEncrypted(value: unknown): boolean {

@@ -12,9 +12,6 @@ import {
   parseSessionId,
   validateAccountId
 } from "./session-types.js";
-import { WhatsAppAdapter } from "./adapters/whatsapp.js";
-import { TelegramAdapter } from "./adapters/telegram.js";
-import { DiscordAdapter } from "./adapters/discord.js";
 import { resolveEncryptionKey, encryptJSON, decryptJSON, isEncrypted } from "./crypto.js";
 
 interface SessionEntry {
@@ -53,15 +50,19 @@ export class SessionManager extends EventEmitter {
     return path.join(this.dir, platform, accountId);
   }
 
-  private adapterFor(platform: SessionPlatform): typeof WhatsAppAdapter | typeof TelegramAdapter | typeof DiscordAdapter {
-    if (platform === "whatsapp") return WhatsAppAdapter;
-    if (platform === "telegram") return TelegramAdapter;
-    if (platform === "discord") return DiscordAdapter;
+  /**
+   * Adapters are loaded lazily so a bot that only uses one platform never pays
+   * the import cost (discord.js, grammy, ...) for the others.
+   */
+  private async loadAdapter(platform: SessionPlatform): Promise<any> {
+    if (platform === "whatsapp") return (await import("./adapters/whatsapp.js")).WhatsAppAdapter;
+    if (platform === "telegram") return (await import("./adapters/telegram.js")).TelegramAdapter;
+    if (platform === "discord") return (await import("./adapters/discord.js")).DiscordAdapter;
     throw new Error(`Unknown platform: ${platform}`);
   }
 
-  private createAdapter(sessionId: string, platform: SessionPlatform, accountId: string, opts: SessionOptions): PlatformAdapter {
-    const Adapter = this.adapterFor(platform);
+  private async createAdapter(sessionId: string, platform: SessionPlatform, accountId: string, opts: SessionOptions): Promise<PlatformAdapter> {
+    const Adapter = await this.loadAdapter(platform);
     try {
       fs.mkdirSync(this.sessionPath(platform, accountId), { recursive: true });
     } catch {}
@@ -199,6 +200,12 @@ export class SessionManager extends EventEmitter {
     return entry ? { ...entry.opts } : null;
   }
 
+  /** Internal read-only view of a session's options (no per-message copy). */
+  peekSessionOptions(sessionId: string): SessionOptions | null {
+    const entry = this.sessions.get(sessionId);
+    return entry ? entry.opts : null;
+  }
+
   getStatus(sessionId: string): SessionStatus | null {
     return this.sessions.get(sessionId)?.info.status || null;
   }
@@ -221,7 +228,7 @@ export class SessionManager extends EventEmitter {
 
       const normalised: SessionOptions = { ...opts, platform, accountId };
       this.saveMeta(platform, accountId, normalised);
-      const entryAdapter = this.createAdapter(sessionId, platform, accountId, normalised);
+      const entryAdapter = await this.createAdapter(sessionId, platform, accountId, normalised);
       const info: SessionInfo = {
         sessionId,
         platform,
@@ -358,7 +365,7 @@ export class SessionManager extends EventEmitter {
 
         const sessionOpts: SessionOptions = meta || { platform, accountId };
         try {
-          const adapter = this.createAdapter(sessionId, platform, accountId, sessionOpts);
+          const adapter = await this.createAdapter(sessionId, platform, accountId, sessionOpts);
           const info: SessionInfo = { sessionId, platform, accountId, status: "stopped", updatedAt: Date.now() };
           this.sessions.set(sessionId, { adapter, info, opts: sessionOpts });
           this.wireAdapter(sessionId, adapter);

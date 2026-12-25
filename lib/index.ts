@@ -142,5 +142,5 @@ export default {
   SDK_VERSION: sdk.SDK_VERSION,
   content: sdk.content,
   loadConfig,
-  Config: loadConfig()
+  Config
 };

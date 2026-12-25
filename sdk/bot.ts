@@ -298,16 +298,18 @@ export class AkanoBot extends EventEmitter {
   /** Dispatch a normalized incoming message through the command registry. */
   async dispatch(msg: IncomingMessage): Promise<{ matched: boolean; result?: unknown; error?: Error } | null> {
     if (!msg || !msg.message) return null;
-    const sessionOpts = this.session.getSessionOptions(msg.sessionId);
+    const sessionOpts = this.session.peekSessionOptions(msg.sessionId);
     const prefix = (sessionOpts && typeof sessionOpts.prefix === "string" ? sessionOpts.prefix : undefined) ?? this.commands.registry.getPrefix();
 
     this.counters.messagesReceived++;
-    this.logger.debug("message received", {
-      platform: msg.platform,
-      sessionId: msg.sessionId,
-      chatId: msg.chat?.id,
-      senderId: msg.sender?.id
-    });
+    if (this.logger.enabled("debug")) {
+      this.logger.debug("message received", {
+        platform: msg.platform,
+        sessionId: msg.sessionId,
+        chatId: msg.chat?.id,
+        senderId: msg.sender?.id
+      });
+    }
     this.emit("message", msg);
 
     const parsed = msg.command
@@ -354,7 +356,9 @@ export class AkanoBot extends EventEmitter {
 
     if (!result.matched) {
       this.counters.unknownCommands++;
-      this.logger.debug("unknown command", { command: parsed.command, platform: msg.platform });
+      if (this.logger.enabled("debug")) {
+        this.logger.debug("unknown command", { command: parsed.command, platform: msg.platform });
+      }
       this.emit("unknown", { command: parsed.command, ctx, durationMs });
       return result;
     }
@@ -369,21 +373,25 @@ export class AkanoBot extends EventEmitter {
 
     if (result.error) {
       this.counters.commandErrors++;
-      this.logger.warn("command failed", {
-        command: resolved,
-        platform: msg.platform,
-        durationMs,
-        error: result.error.message
-      });
+      if (this.logger.enabled("warn")) {
+        this.logger.warn("command failed", {
+          command: resolved,
+          platform: msg.platform,
+          durationMs,
+          error: result.error.message
+        });
+      }
       this.emit("command", { command: parsed.command, resolved, ctx, result, durationMs });
       this.emit("command:error", { command: parsed.command, resolved, ctx, error: result.error, durationMs });
     } else {
       this.counters.commandsExecuted++;
-      this.logger.info("command executed", {
-        command: resolved,
-        platform: msg.platform,
-        durationMs
-      });
+      if (this.logger.enabled("info")) {
+        this.logger.info("command executed", {
+          command: resolved,
+          platform: msg.platform,
+          durationMs
+        });
+      }
       this.emit("command", { command: parsed.command, resolved, ctx, result, durationMs });
       this.emit("command:executed", { command: parsed.command, resolved, ctx, result: result.result, durationMs });
     }

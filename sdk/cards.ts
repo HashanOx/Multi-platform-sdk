@@ -1,4 +1,8 @@
-import sharp from "sharp";
+import { need } from "./loader.js";
+
+function sharpLib(): any {
+  return need("sharp");
+}
 
 export interface ProfileStats {
   label: string;
@@ -67,7 +71,7 @@ async function fetchAvatar(url?: string, size = 260): Promise<Buffer | null> {
       }
     }
     const buf = Buffer.concat(chunks.map((c) => new Uint8Array(c)));
-    const circled = await sharp(buf)
+    const circled = await sharpLib()(buf)
       .resize(size, size, { fit: "cover" })
       .composite([{ input: Buffer.from(`<svg width="${size}" height="${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${size / 2}" fill="#fff"/></svg>`), blend: "dest-in" }])
       .png()
@@ -87,9 +91,9 @@ function shortName(name: string, max = 24): string {
   return s.length > max ? s.slice(0, max - 1) + "…" : s;
 }
 
-function baseImage(width: number, height: number, bg: string): ReturnType<typeof sharp> {
+function baseImage(width: number, height: number, bg: string): any {
   const [r, g, b] = [parseInt(bg.slice(1, 3), 16), parseInt(bg.slice(3, 5), 16), parseInt(bg.slice(5, 7), 16)];
-  return sharp({ create: { width, height, channels: 4, background: { r, g, b, alpha: 1 } } });
+  return sharpLib()({ create: { width, height, channels: 4, background: { r, g, b, alpha: 1 } } });
 }
 
 function m3bar(x: number, y: number, w: number, h: number, ratio: number, t: ThemeTokens): string {

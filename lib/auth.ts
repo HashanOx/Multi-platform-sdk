@@ -65,19 +65,44 @@ export async function createAuthState(
   // Keys are kept as JSON-safe markers in memory and revived on read.
   let keys: Record<string, Record<string, unknown>> =
     loaded && loaded.keys && typeof loaded.keys === "object" ? loaded.keys : {};
+  // Coalesce concurrent writes: if a save is already in flight, queue at most
+  // one trailing save (snapshotting the latest creds/keys) and let every
+  // concurrent caller await it instead of writing the whole state per update.
+  let writing: Promise<void> | null = null;
+  let queued: Promise<void> | null = null;
+
   if (!creds || typeof creds !== "object") {
     creds = initAuthCreds();
     keys = {};
     await persist();
   }
 
-  async function persist(): Promise<void> {
+  function snapshot(): Record<string, unknown> {
     const payload = { creds: toSafe(creds), keys: toSafe(keys) };
-    if (encryptionKey) {
-      await database.save({ encrypted: encryptString(JSON.stringify(payload), encryptionKey) });
-    } else {
-      await database.save(payload);
+    if (encryptionKey) return { encrypted: encryptString(JSON.stringify(payload), encryptionKey) };
+    return payload;
+  }
+  async function writeNow(): Promise<void> {
+    await database.save(snapshot());
+  }
+  function persist(): Promise<void> {
+    if (writing) {
+      if (!queued) {
+        queued = writing
+          .catch(() => {})
+          .then(() => {
+            queued = null;
+            return persist();
+          });
+      }
+      return queued;
     }
+    let p: Promise<void>;
+    p = writeNow().finally(() => {
+      if (writing === p) writing = null;
+    });
+    writing = p;
+    return p;
   }
 
   return {

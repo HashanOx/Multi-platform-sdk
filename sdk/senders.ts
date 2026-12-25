@@ -1,4 +1,4 @@
-import * as B from "@whiskeysockets/baileys";
+import { need } from "./loader.js";
 import fs from "node:fs";
 import crypto from "node:crypto";
 import FileType from "file-type";
@@ -6,6 +6,10 @@ import PhoneNumber from "awesome-phonenumber";
 import { sticker, resize as sdkResize } from "./common/converter.js";
 import { proxyFetch } from "./common/proxy.js";
 import { delay } from "../lib/function.js";
+
+function baileys(): any {
+  return need("@whiskeysockets/baileys");
+}
 
 const isUrl = (s: any): boolean => typeof s === "string" && new RegExp("^https?://", "i").test(s);
 
@@ -264,7 +268,7 @@ export async function sndAlb(sock: any, jid: string, medias: any[], options: any
   const delayMs = !isNaN(options.delay) ? options.delay : 500;
   const quoted = options.quoted || options.quotedMessage || null;
   const waUp = waUploadOf(sock);
-  const album: any = await B.generateWAMessageFromContent(jid, {
+  const album: any = await baileys().generateWAMessageFromContent(jid, {
     messageContextInfo: { messageSecret: new Uint8Array(crypto.randomBytes(32)) },
     albumMessage: {
       expectedImageCount: normalized.filter((media: any) => media.type === "image").length,
@@ -284,7 +288,7 @@ export async function sndAlb(sock: any, jid: string, medias: any[], options: any
   for (const i in normalized) {
     const { type, data, caption: cap } = normalized[i];
     const useCaption = i === "0" ? caption || cap || "" : cap || "";
-    const img: any = await B.generateWAMessage(album.key.remoteJid, {
+    const img: any = await baileys().generateWAMessage(album.key.remoteJid, {
       [type]: typeof data === "object" && data.url ? data : data,
       ...(useCaption ? { caption: useCaption } : {})
     } as any, { upload: waUp } as any).catch(() => null);
@@ -402,7 +406,7 @@ export async function pollResult(sock: any, jid: string, pollData: any, quoted: 
     }
   };
   try {
-    const msg: any = await B.generateWAMessage(jid, content, { upload: waUploadOf(sock), ...options });
+    const msg: any = await baileys().generateWAMessage(jid, content, { upload: waUploadOf(sock), ...options });
     await sock.relayMessage(jid, msg.message, { messageId: msg.key.id });
     return msg;
   } catch {
@@ -428,7 +432,7 @@ export async function copyNForward(sock: any, jid: string, msg: any, forceForwar
     msg.message = vtype || ptype || msg.message;
   }
   const mtype = Object.keys(msg.message)[0];
-  const cMsg: any = (B.proto as any).Message.fromObject(msg.message);
+  const cMsg: any = (baileys().proto as any).Message.fromObject(msg.message);
   const content = cMsg[mtype];
   if (content && typeof content === "object" && content.contextInfo) cMsg[mtype].contextInfo = content.contextInfo;
   if (forceForward && cMsg[mtype] && typeof cMsg[mtype] === "object") cMsg[mtype].contextInfo = {
@@ -444,7 +448,7 @@ export async function downloadAndSaveMediaMessage(sock: any, message: any, filen
   const quoted = message.msg ? message.msg : message;
   const mime = (message.msg || message).mimetype || "";
   const messageType = message.mtype ? message.mtype.replace(new RegExp("Message", "gi"), "") : mime.split("/")[0];
-  const stream = await B.downloadContentFromMessage(quoted, messageType as any);
+  const stream = await baileys().downloadContentFromMessage(quoted, messageType as any);
   let buffer = Buffer.from([]);
   for await (const chunk of stream) {
     buffer = Buffer.concat([buffer, chunk as Buffer]);
@@ -463,7 +467,7 @@ export async function groupStatus(sock: any, jid: string, content: any, options:
     const mtype = Object.keys(content.message)[0];
     const inner = content.message[mtype];
     try {
-      const msg: any = await B.generateWAMessage(jid, {
+      const msg: any = await baileys().generateWAMessage(jid, {
         [mtype.replace("Message", "").toLowerCase()]: inner,
         groupStatus: jid
       } as any, { upload: waUp } as any);
@@ -540,7 +544,7 @@ export async function groupStatus(sock: any, jid: string, content: any, options:
   if (isPrivate) {
     try {
       const statusJid = "status@broadcast";
-      const msg: any = await B.generateWAMessage(statusJid, msgContent, { upload: waUp } as any);
+      const msg: any = await baileys().generateWAMessage(statusJid, msgContent, { upload: waUp } as any);
       if (options.private) {
         const attr = options.private;
         msg.message.messageContextInfo = msg.message.messageContextInfo || {};
@@ -554,12 +558,12 @@ export async function groupStatus(sock: any, jid: string, content: any, options:
     } catch {}
   }
   try {
-    const msg: any = await B.generateWAMessage(jid, msgContent, { upload: waUp } as any);
+    const msg: any = await baileys().generateWAMessage(jid, msgContent, { upload: waUp } as any);
     await sock.relayMessage(jid, msg.message, { messageId: msg.key.id });
     return msg;
   } catch (e) {
     try {
-      const msg2: any = await B.generateWAMessage("status@broadcast", msgContent, { upload: waUp } as any);
+      const msg2: any = await baileys().generateWAMessage("status@broadcast", msgContent, { upload: waUp } as any);
       await sock.relayMessage("status@broadcast", msg2.message, { messageId: msg2.key.id, statusJidList: [jid] });
       return msg2;
     } catch {
