@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const sdk = require("../dist/cjs/index.js");
+const sdk = require("../dist/cjs/legacy/index.js");
 
 describe("text", () => {
   it("formats per platform with short aliases", () => {

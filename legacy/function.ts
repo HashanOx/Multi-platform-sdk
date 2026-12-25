@@ -1,7 +1,7 @@
-import * as core from "../sdk/core.js";
+import * as core from "./core.js";
 import * as WA from "../sdk/whatsapp.js";
-import * as text from "../sdk/text.js";
-import * as menu from "../sdk/menu.js";
+import * as text from "./text.js";
+import * as menu from "../tools/menu.js";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { fileTypeFromBuffer } from "../sdk/common/filetype.js";
@@ -29,8 +29,21 @@ function isBlockedHost(hostname: string): boolean {
   if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
   const bare = host.replace(/\.$/, "");
   if (!bare) return true;
-  if (bare === "localhost" || bare.endsWith(".localhost") || bare.endsWith(".local") || bare.endsWith(".internal")) return true;
-  if (/^127\./.test(bare) || /^10\./.test(bare) || /^192\.168\./.test(bare) || /^169\.254\./.test(bare) || /^0\./.test(bare)) return true;
+  if (
+    bare === "localhost" ||
+    bare.endsWith(".localhost") ||
+    bare.endsWith(".local") ||
+    bare.endsWith(".internal")
+  )
+    return true;
+  if (
+    /^127\./.test(bare) ||
+    /^10\./.test(bare) ||
+    /^192\.168\./.test(bare) ||
+    /^169\.254\./.test(bare) ||
+    /^0\./.test(bare)
+  )
+    return true;
   if (/^172\.(1[6-9]|2[0-9]|3[01])\./.test(bare)) return true;
   if (/^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\./.test(bare)) return true;
   if (bare === "::" || bare === "::1" || bare === "::ffff:0.0.0.0") return true;
@@ -50,21 +63,25 @@ function isBlockedUrl(url: string): boolean {
 }
 
 export async function fetchUrl(url: string, opts: RequestInit = {}): Promise<Response> {
-  if (isBlockedUrl(url)) throw new Error("Fetch blocked: URL must be http/https and not point to a private/internal address.");
+  if (isBlockedUrl(url))
+    throw new Error("Fetch blocked: URL must be http/https and not point to a private/internal address.");
   const controller = new AbortController();
   const { timeout: _timeout, ...fetchOpts } = opts as RequestInit & { timeout?: number };
   const timeoutMs = Number((opts as any).timeout) || 30000;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const callerSignal = fetchOpts.signal;
-    const signal = callerSignal && typeof (AbortSignal as any).any === "function"
-      ? (AbortSignal as any).any([controller.signal, callerSignal])
-      : controller.signal;
+    const signal =
+      callerSignal && typeof (AbortSignal as any).any === "function"
+        ? (AbortSignal as any).any([controller.signal, callerSignal])
+        : controller.signal;
     const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, ...fetchOpts, signal });
-    if (res.url && isBlockedUrl(res.url)) throw new Error("Fetch blocked: redirected to a private/internal address.");
+    if (res.url && isBlockedUrl(res.url))
+      throw new Error("Fetch blocked: redirected to a private/internal address.");
     if (!res.ok) throw new Error("Fetch failed: HTTP " + res.status);
     const contentLength = res.headers.get("content-length");
-    if (contentLength && Number(contentLength) > MAX_FETCH_SIZE) throw new Error("Fetch blocked: response exceeds 50 MB size limit.");
+    if (contentLength && Number(contentLength) > MAX_FETCH_SIZE)
+      throw new Error("Fetch blocked: response exceeds 50 MB size limit.");
     const chunks: Uint8Array[] = [];
     let total = 0;
     const reader = res.body?.getReader();
@@ -78,7 +95,11 @@ export async function fetchUrl(url: string, opts: RequestInit = {}): Promise<Res
         chunks.push(value);
       }
     }
-    return new Response(Buffer.concat(chunks.map((c) => new Uint8Array(c))), { status: res.status, statusText: res.statusText, headers: res.headers as unknown as HeadersInit });
+    return new Response(Buffer.concat(chunks.map((c) => new Uint8Array(c))), {
+      status: res.status,
+      statusText: res.statusText,
+      headers: res.headers as unknown as HeadersInit
+    });
   } finally {
     clearTimeout(timer);
   }
@@ -106,7 +127,7 @@ export async function getFile(src: unknown): Promise<FileInfo> {
   try {
     const detected = await fileTypeFromBuffer(data);
     if (detected && detected.mime && detected.ext) type = { mime: detected.mime, ext: detected.ext };
-  } catch {  }
+  } catch {}
   return { data, mime: type.mime, ext: type.ext };
 }
 

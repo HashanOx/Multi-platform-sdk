@@ -5,10 +5,19 @@ All notable changes to `@hashan/sdk` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-25
 
 ### Added
 
+- **Subpath split**: `@hashan/sdk/legacy` (v1 compatibility layer: `Platform`,
+  `define`/`defineBot`, `runtime`, `sessions`, `senders`, WhatsApp helpers,
+  plugins, tools, and modern re-exports) and `@hashan/sdk/tools` (`cards`,
+  `verify`, `i18n`, `voice`, `discordVoice`, `airich`, `antidelete`, `buttons`,
+  `menu`, `common.anti`, `common.queue`), plus `@hashan/sdk/legacy/voip`.
+  Documented in `docs/legacy.md`.
+- `test/consolidation.test.mjs`: locks the root/legacy/tools boundaries, root
+  lazy-loading (no baileys/sharp/discord.js/grammY/legacy/tools on import) and
+  the non-colliding default session directories.
 - Development hardening: ESLint (flat config, TypeScript-aware), Prettier,
   `.editorconfig`, GitHub Actions CI (Node 20/22), tag-driven publish workflow
   with npm provenance, Dependabot, coverage gate for `dist/cjs/sdk`, package
@@ -19,6 +28,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking — root is modern-only**: `@hashan/sdk` now exports `createBot`,
+  `AkanoBot`, `SessionManager`, commands, unified content/actions/markdown,
+  webhooks, broadcast, testing, `PersistentStore`, crypto, logger, `wizard` and
+  `scheduler`. The v1 API (`Platform`, `define`, `runtime`, `sessions`,
+  `senders`, `Database`, `Function`, `Exif`, `Spam`, `callFor`, WhatsApp/TG/DC
+  helper namespaces, `Config`, `loadConfig`) moved to `@hashan/sdk/legacy`;
+  tools moved to `@hashan/sdk/tools`. `Platform.*` static attachments are
+  attached by the legacy entry only.
+- **Breaking — no import-time side effects at the root**: `dotenv/config`
+  loading, the global `unhandledRejection` handler and eager `Config =
+  loadConfig()` moved to the legacy entry.
+- **Breaking — legacy default session directories changed** to avoid colliding
+  with modern `./sessions`: `Platform`/`Connection` use `./session-legacy` and
+  `Sessions` uses `./sessions-legacy`.
+- **Breaking — plugins are legacy-only**: the `plugins_dir` / `define()` /
+  `defineBot()` file-plugin system lives in `@hashan/sdk/legacy`; modern bots use
+  category command files (`{ category, commands }`) with `CommandLoader`.
+- Source layout consolidated: legacy modules moved to `legacy/`, optional tools
+  to `tools/`; shared engine stays in `lib/` (`auth`, `connection`, `database`,
+  `serialize`) and `sdk/` (`whatsapp`, `common/converter|proxy|filetype|cooldown|permission`).
+  Usage audit found no orphaned modules, so no files were deleted.
+- Coverage gate raised to lines ≥ 70%, functions ≥ 70%, branches ≥ 68% for
+  `dist/cjs/sdk`; lint/format now cover `legacy/` and `tools/` as well.
+- README Quick Start now uses `createBot` for all platforms; legacy docs moved
+  to `docs/legacy.md`; `examples/whatsapp-bot.js` modernized and
+  `examples/legacy-whatsapp-bot.js` added.
 - **Node.js >= 22 required** (Node 20 reached end-of-life in April 2026); CI runs
   Node 22 and 24.
 - Dependency hardening: `file-type` upgraded to 22.4.0 (ESM-only, loaded through

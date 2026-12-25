@@ -1,4 +1,4 @@
-import { buttons as sendWhatsAppButtons, normInteractive } from "./whatsapp.js";
+import { buttons as sendWhatsAppButtons, normInteractive } from "../sdk/whatsapp.js";
 
 export interface BuilderRow {
   kind: "reply" | "url" | "copy" | "call" | "list";

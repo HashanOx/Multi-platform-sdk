@@ -1,0 +1,156 @@
+# Legacy API and the v2 consolidation
+
+In v2 the package is split into three import surfaces:
+
+| Import | What it is | Status |
+|---|---|---|
+| `@hashan/sdk` | Modern API: `createBot`/`AkanoBot`, `SessionManager`, command registry/loader/sync, unified content/actions/markdown, webhooks, broadcast, test harness, `PersistentStore`, crypto, logger, `wizard`, `scheduler` | Supported |
+| `@hashan/sdk/legacy` | The v1 API: `Platform`, `define`/`defineBot`, `runtime`, `sessions`, `session`, `senders`, `telegram`/`discord` helper modules, `core`, `text`, WhatsApp helpers, `Function`, `Exif`, `Spam`, `Database`, `auth`, `callFor`/`VoiceCall`, plugin support. Re-exports the modern API and `tools` so it is a drop-in replacement for the v1 root | Deprecated (bug fixes only) |
+| `@hashan/sdk/tools` | Optional tools: `cards`, `verify`, `i18n`, `voice`, `discordVoice`, `airich`, `antidelete`, `buttons`, `menu`, `common.anti`, `common.queue` | Supported |
+
+The modern root does **not** load any legacy module, tool module, or platform
+SDK (`baileys`, `grammy`, `discord.js`, `sharp`) on import. Adapters are
+lazy-loaded by `SessionManager`; tools load `sharp`/`baileys` only when called.
+
+## Migrating a v1 import
+
+```javascript
+// v1
+const {
+  Platform, runtime, define, menu, cards, verify,
+  Database, Function, callFor, senders, Cooldown
+} = require('@hashan/sdk')
+
+// v2 — pick the right surface
+const { createBot, SessionManager, formatMarkdown } = require('@hashan/sdk')
+const { Platform, runtime, define, Database, Function, callFor, senders } = require('@hashan/sdk/legacy')
+const { cards, verify, menu } = require('@hashan/sdk/tools')
+```
+
+If you are porting a big v1 codebase and want to do it in one step, change the
+import path only:
+
+```javascript
+const sdk = require('@hashan/sdk/legacy')
+```
+
+`@hashan/sdk/legacy` re-exports everything the v1 root exported (legacy API,
+tools, the old `sdk` namespace used for `Platform.*` helpers, and the modern
+API). The old `Platform.*` static attachments (`Platform.whatsapp`,
+`Platform.telegram`, `Platform.discord`, `Platform.menu`, `Platform.common`,
+...) are attached by that entry only; the modern root does not define them.
+
+## Breaking changes in v2
+
+1. **Root is modern-only.** `Platform`, `define`, `defineBot`, `runtime`,
+   `sessions`, `session`, `senders`, `Database`, `Function`, `Exif`, `Spam`,
+   `callFor`, `VoiceCall`, `Config`, `loadConfig`, `auth`, the WhatsApp/TG/DC
+   helper namespaces and the tools are no longer exported from `@hashan/sdk`.
+   Import them from `@hashan/sdk/legacy` (or `@hashan/sdk/tools` for tools).
+2. **Root has no import-time side effects.** The legacy entry still loads
+   `dotenv/config` in non-production and registers the global
+   `unhandledRejection` logger; the modern root does neither. `Config`
+   (`loadConfig()` evaluated at import) exists only in the legacy entry; use
+   `createBot` options / environment variables with the modern API.
+3. **Default legacy session directories changed** so v1 and v2 bots on the same
+   machine cannot overwrite each other:
+   - `Platform` / `Connection` default: `./session` → `./session-legacy`
+   - `Sessions` default: `./sessions` → `./sessions-legacy`
+   - Modern `createBot`/`SessionManager` keeps `./sessions` with the
+     `<platform>/<accountId>/session.json` layout.
+4. **Plugins are legacy-only.** The file-per-command plugin system
+   (`plugins_dir`, `module.exports = { name, run }`, `define()`, `defineBot()`)
+   lives in `@hashan/sdk/legacy`. The modern equivalent is a category file
+   loaded by `CommandLoader`:
+   ```javascript
+   // commands/general.js
+   module.exports = {
+     category: 'general',
+     commands: [{ name: 'ping', description: 'Pong', async execute(ctx) { await ctx.reply('Pong!') } }]
+   }
+   ```
+5. **Deep imports.** `@hashan/sdk/lib/voip` is now `@hashan/sdk/legacy/voip`.
+   `@hashan/sdk/legacy/*`, `@hashan/sdk/tools/*`, `@hashan/sdk/sdk/*` and
+   `@hashan/sdk/lib/*` remain available.
+6. **Version 2.0.0** — majors track breaking changes; see `CHANGELOG.md`.
+
+## v1 quick start (kept for reference)
+
+### WhatsApp
+
+```javascript
+const { Platform } = require('@hashan/sdk/legacy')
+
+const wa = new Platform({
+  platform: 'whatsapp',
+  plugins_dir: './plugins',
+  session_dir: './session-legacy',
+  online: true,
+  presence: true
+})
+
+wa.on('ready', x => console.log(x.message))
+wa.on('error', x => console.error(x.message))
+wa.start()
+```
+
+Pairing code instead of QR:
+
+```javascript
+const wa = new Platform({
+  platform: 'whatsapp',
+  session_dir: './session-legacy',
+  pairing: { state: true, number: '6281234567890' }
+})
+wa.start()
+```
+
+### Telegram
+
+```javascript
+const { Platform } = require('@hashan/sdk/legacy')
+
+const api = new Platform({ platform: 'telegram', telegram_token: '123456:ABCDEF' })
+await api.startTelegram()
+```
+
+### Discord
+
+```javascript
+const { Platform } = require('@hashan/sdk/legacy')
+
+const api = new Platform({ platform: 'discord', discord_token: 'YOUR_DISCORD_TOKEN' })
+await api.startDiscord()
+```
+
+### All platforms (`runtime`)
+
+```javascript
+const { runtime } = require('@hashan/sdk/legacy')
+
+const bot = runtime.createRuntime({
+  platforms: 'whatsapp,telegram,discord',
+  whatsapp: { plugins_dir: './plugins', session_dir: './session-legacy' },
+  telegramToken: '123456:ABCDEF',
+  discordToken: 'YOUR_DISCORD_TOKEN'
+})
+
+await bot.start()
+```
+
+## What to use instead of the legacy API
+
+| Legacy | Modern replacement |
+|---|---|
+| `new Platform(...)` + `plugins_dir` | `createBot({ commands: { dir } })` + `bot.*Add()` + `bot.start()` |
+| `runtime.createRuntime(...)` | `createBot(...)` with one session per platform; `bot.start()` starts all |
+| `define()` / `defineBot()` plugin files | `CommandRegistry.register(def, category)` or category files (`{ category, commands }`) |
+| `sessions` multi-account manager | `bot.session` (`SessionManager`) or `createSessionManager()` |
+| `Platform` send helpers | `ctx.reply` / `ctx.edit` / `ctx.typing` / `ctx.read` / `ctx.forward` and unified content objects |
+| WhatsApp raw socket helpers | `@hashan/sdk/legacy` (`whatsapp` namespace) while migrating; prefer `ctx.reply` + unified content |
+| `auth` / `Database` | Still usable from `@hashan/sdk/legacy`; `PersistentStore` (`@hashan/sdk`) wraps the same database drivers for app state |
+| `cards`, `verify`, `i18n`, `voice`, `airich`, `antidelete`, `buttons`, `menu` | `@hashan/sdk/tools` (`cards`, `verify`, `i18n`, ...) |
+| `wizard` / `scheduler` | Already modern — import from `@hashan/sdk` (`wizard`, `scheduler` namespaces) |
+
+Legacy modules are kept working and tested, but new features land on the modern
+API only.

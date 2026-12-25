@@ -1,22 +1,35 @@
-// WhatsApp bot with plugins in ./examples/plugins.
+// WhatsApp bot using the unified SessionManager/AkanoBot API.
 // First run prints a QR code (or set PAIRING_NUMBER for a pairing code).
 //   PAIRING_NUMBER=6281234567890 node examples/whatsapp-bot.js
-const { Platform } = require("@hashan/sdk");
+const { createBot } = require("@hashan/sdk");
 
-const wa = new Platform({
-  platform: "whatsapp",
-  plugins_dir: "./examples/plugins",
-  session_dir: "./sessions/whatsapp",
-  online: true,
-  presence: true,
-  prefix: "!",
-  pairing: process.env.PAIRING_NUMBER
-    ? { state: true, number: process.env.PAIRING_NUMBER }
-    : { state: false, number: "" }
+const bot = createBot({
+  sessions: { dir: "./sessions" },
+  commands: { dir: "./examples/commands" },
+  prefix: "!"
 });
 
-wa.on("ready", (x) => console.log(x.message));
-wa.on("connect", (x) => console.log("Connected:", x.message || ""));
-wa.on("error", (x) => console.error(x.message));
+bot.commands.load();
 
-wa.start();
+bot.on("message", (msg) => {
+  console.log(`[whatsapp] ${msg.sender.name}: ${msg.message.text}`);
+});
+bot.on("command", ({ command, result }) => {
+  if (result.error) console.error(`[command:${command}]`, result.error.message);
+});
+
+(async () => {
+  await bot.whatsappAdd({
+    accountId: "main",
+    online: true,
+    presence: true,
+    pairing: process.env.PAIRING_NUMBER
+      ? { state: true, number: process.env.PAIRING_NUMBER }
+      : { state: false, number: "" }
+  });
+  await bot.start("whatsapp:main");
+  console.log("WhatsApp bot is running. Press Ctrl+C to stop.");
+})();
+
+process.once("SIGINT", () => bot.shutdown().finally(() => process.exit(0)));
+process.once("SIGTERM", () => bot.shutdown().finally(() => process.exit(0)));

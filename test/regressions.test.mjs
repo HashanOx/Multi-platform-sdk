@@ -6,7 +6,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const sdk = require("../dist/cjs/index.js");
+const sdk = require("../dist/cjs/legacy/index.js");
 const wa = sdk.sdk.whatsapp;
 const tg = sdk.sdk.telegram;
 const dc = sdk.sdk.discord;

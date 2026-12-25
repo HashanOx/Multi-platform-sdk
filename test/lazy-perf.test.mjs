@@ -26,7 +26,14 @@ afterEach(() => {
 
 const CACHE_PROBE = `
 const names = ["@whiskeysockets/baileys", "sharp", "discord.js", "grammy"];
-const loaded = () => Object.fromEntries(names.map((n) => [n, Object.keys(require.cache).some((k) => k.includes("/node_modules/" + n + "/") || k.endsWith("/node_modules/" + n))]));
+const loaded = () => {
+  const keys = Object.keys(require.cache);
+  const hasDep = (n) => keys.some((k) => k.includes("/node_modules/" + n + "/") || k.endsWith("/node_modules/" + n));
+  const out = Object.fromEntries(names.map((n) => [n, hasDep(n)]));
+  out["sdk/legacy"] = keys.some((k) => k.includes("/dist/cjs/legacy/"));
+  out["sdk/tools"] = keys.some((k) => k.includes("/dist/cjs/tools/"));
+  return out;
+};
 `;
 
 function probe(script) {
@@ -40,11 +47,14 @@ function probe(script) {
 }
 
 describe("lazy dependency loading", () => {
-  it("root entry does not load baileys, sharp or discord.js", () => {
+  it("root entry does not load platform SDKs, legacy or tools", () => {
     const out = probe(`require("./dist/cjs/index.js"); console.log(JSON.stringify(loaded()));`);
     assert.equal(out["@whiskeysockets/baileys"], false);
     assert.equal(out["sharp"], false);
     assert.equal(out["discord.js"], false);
+    assert.equal(out["grammy"], false);
+    assert.equal(out["sdk/legacy"], false);
+    assert.equal(out["sdk/tools"], false);
   });
 
   it("createBot path does not load any platform SDK or heavy dep", () => {
@@ -58,18 +68,23 @@ describe("lazy dependency loading", () => {
       "@whiskeysockets/baileys": false,
       sharp: false,
       "discord.js": false,
-      grammy: false
+      grammy: false,
+      "sdk/legacy": false,
+      "sdk/tools": false
     });
   });
 
   it("lazily-loaded senders, cards and converter still work", async () => {
-    const sdk = require("../dist/cjs/index.js");
-    assert.equal(sdk.default.Config.prefix, sdk.Config.prefix);
+    // Senders and the shared WhatsApp converter live in the legacy compatibility
+    // layer; cards are an optional tool.
+    const legacy = require("../dist/cjs/legacy/index.js");
+    const { cards } = require("../dist/cjs/tools/index.js");
+    assert.equal(legacy.default.Config.prefix, legacy.Config.prefix);
 
     // Baileys-backed sender
     const relayed = [];
     const fakeSock = { relayMessage: async (jid, content) => relayed.push([jid, content]) };
-    await sdk.senders.copyNForward(
+    await legacy.senders.copyNForward(
       fakeSock,
       "123@s.whatsapp.net",
       { key: { id: "ABC" }, message: { conversation: "hello" } },
@@ -79,11 +94,11 @@ describe("lazy dependency loading", () => {
     assert.equal(relayed[0][1].conversation, "hello");
 
     // sharp-backed cards + converter.resize
-    const png = await sdk.cards.welcome("Ada", "Devs", 3);
+    const png = await cards.welcome("Ada", "Devs", 3);
     assert.ok(Buffer.isBuffer(png) && png.length > 500);
     assert.equal(png[0], 0x89);
     assert.equal(png[1], 0x50); // PNG magic
-    const resized = await sdk.common.converter.resize(png, 80, 80);
+    const resized = await legacy.common.converter.resize(png, 80, 80);
     assert.ok(Buffer.isBuffer(resized) && resized.length > 100);
   });
 });

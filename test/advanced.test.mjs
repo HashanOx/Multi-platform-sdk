@@ -4,7 +4,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const sdk = require("../dist/cjs/index.js");
+const sdk = require("../dist/cjs/legacy/index.js");
 const wa = sdk.sdk.whatsapp;
 
 describe("sendMetaMsg", () => {

@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { need } from "./loader.js";
+import { need } from "../sdk/loader.js";
 
 export function engine(): any {
   return need("grammy");

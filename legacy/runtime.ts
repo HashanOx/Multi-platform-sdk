@@ -55,7 +55,7 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
       if (wanted(platforms, "whatsapp")) {
         this.whatsapp = new Connection(
           Object.assign(
-            { plugins_dir: "./plugins", session_dir: "./session", online: true },
+            { plugins_dir: "./plugins", session_dir: "./session-legacy", online: true },
             opts.whatsapp || {}
           )
         );

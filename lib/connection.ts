@@ -99,7 +99,7 @@ export class Connection extends EventEmitter {
     this.opts = Object.assign(
       {
         plugins_dir: "plugins",
-        session_dir: "./session",
+        session_dir: "./session-legacy",
         online: false,
         presence: false,
         pairing: { state: false, number: "" },

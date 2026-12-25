@@ -72,7 +72,7 @@ export class Sessions extends EventEmitter {
 
   constructor(opts: SessionsOptions = {}) {
     super();
-    this.dir = opts.dir || "./sessions";
+    this.dir = opts.dir || "./sessions-legacy";
     this.onEvent = opts.onEvent;
     try {
       fs.mkdirSync(this.dir, { recursive: true });

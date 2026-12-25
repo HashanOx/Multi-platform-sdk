@@ -7,10 +7,11 @@ optional peer dependencies you need (`npm install better-sqlite3` etc.), then:
 |---|---|
 | `telegram-bot.js` | A Telegram bot with slash commands built from plain objects |
 | `discord-bot.js` | A Discord bot with slash commands and rich embeds |
-| `whatsapp-bot.js` | A WhatsApp bot (QR / pairing code) with plugins |
+| `whatsapp-bot.js` | A WhatsApp bot (QR / pairing code) with the modern command registry |
 | `multi-platform-bot.js` | One bot on WhatsApp + Telegram + Discord with a shared command registry |
+| `legacy-whatsapp-bot.js` | The v1 `Platform` API importing from `@hashan/sdk/legacy` |
 | `commands/` | Category-based commands loaded by `bot.commands.load()` |
-| `plugins/` | Legacy per-file plugins (`module.exports = { name, run }`) |
+| `plugins/` | Legacy per-file plugins (`module.exports = { name, run }`) used by `legacy-whatsapp-bot.js` |
 
 Set your tokens as environment variables before running, for example:
 

@@ -24,8 +24,8 @@ npm test          # build + node --test
 |---|---|
 | `npm run build` | Compile CJS + ESM + declarations into `dist/` |
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
-| `npm run lint` / `npm run lint:fix` | ESLint over `sdk/`, `lib/`, `test/`, `bin/` |
-| `npm run format` / `npm run format:check` | Prettier for maintained sources (`sdk/`, `test/`, `bin/`) |
+| `npm run lint` / `npm run lint:fix` | ESLint over `sdk/`, `lib/`, `legacy/`, `tools/`, `test/`, `bin/` |
+| `npm run format` / `npm run format:check` | Prettier for maintained sources (`sdk/`, `legacy/`, `tools/`, `test/`, `bin/`) |
 | `npm test` | Build, then run the whole suite |
 | `npm run test:only` | Run tests against the existing `dist/` |
 | `npm run test:coverage` | Build, run tests, enforce the coverage gate |
@@ -42,8 +42,10 @@ any `npm publish`.
 - Avoid `any` when a real type is practical, but platform payloads (WhatsApp
   raw messages, Discord interactions, Telegram updates) are intentionally loose;
   `no-explicit-any` is disabled for that reason.
-- Public API additions should include types exported from `sdk/index.ts` (and
-  re-exported from `lib/index.ts` where appropriate), plus JSDoc.
+- Public API additions should include types exported from `sdk/index.ts`
+  (root), `legacy/index.ts` (legacy v1 API) or `tools/index.ts` (optional
+  tools), as appropriate, plus JSDoc. Keep the modern root free of legacy/tools
+  imports.
 - `sdk/version.ts` (`SDK_VERSION`) must match `package.json`'s `version`
   (enforced by tests).
 
@@ -67,18 +69,20 @@ any `npm publish`.
 - Use temporary directories (`fs.mkdtempSync(path.join(os.tmpdir(), ...))`) and
   clean them up in `afterEach`; never write inside the repo during tests.
 - Add a regression test for every bug fix.
-- Coverage gate (`npm run test:coverage`): lines ≥ 55%, functions ≥ 50%,
-  branches ≥ 55% across `dist/cjs/sdk/**`. New modules in `sdk/` are expected to
-  be well covered (most are > 90%); legacy helpers under `lib/` are lower and
-  can be improved incrementally.
+- Coverage gate (`npm run test:coverage`): lines ≥ 70%, functions ≥ 70%,
+  branches ≥ 68% across `dist/cjs/sdk/**` (modern core + shared engine). Legacy
+  code under `legacy/` and tools under `tools/` are exercised by the legacy
+  suites; new modern modules in `sdk/` are expected to be well covered (most
+  are > 90%).
 
 ### Code style
 
 - ESLint flat config lives in `eslint.config.mjs`; Prettier config in
   `.prettierrc.json`. Run `npm run lint:fix` and `npm run format` before
   committing.
-- `lib/` is legacy formatting — Prettier is not enforced there yet. New files
-  there should still pass lint.
+- `sdk/`, `legacy/`, `tools/`, `test/`, `bin/` are Prettier-formatted and
+  linted; `lib/` (shared engine inherited from v1) is linted but excluded from
+  Prettier via `.prettierignore` to avoid churn.
 
 ## Pull requests
 

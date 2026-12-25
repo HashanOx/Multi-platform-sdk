@@ -1,6 +1,6 @@
 {
   "name": "@hashan/sdk",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "Multi-platform bot SDK in TypeScript: WhatsApp (Baileys), Telegram (grammy), Discord (discord.js) \u2014 sessions, plugins, webhooks, unified actions, broadcast, test harness, CLI",
   "keywords": [
     "sdk",
@@ -39,10 +39,20 @@
       "import": "./dist/esm/index.js",
       "require": "./dist/cjs/index.js"
     },
-    "./lib/voip": {
-      "types": "./dist/cjs/lib/voip/index.d.ts",
-      "import": "./dist/esm/lib/voip/index.js",
-      "require": "./dist/cjs/lib/voip/index.js"
+    "./legacy": {
+      "types": "./dist/cjs/legacy/index.d.ts",
+      "import": "./dist/esm/legacy/index.js",
+      "require": "./dist/cjs/legacy/index.js"
+    },
+    "./tools": {
+      "types": "./dist/cjs/tools/index.d.ts",
+      "import": "./dist/esm/tools/index.js",
+      "require": "./dist/cjs/tools/index.js"
+    },
+    "./legacy/voip": {
+      "types": "./dist/cjs/legacy/voip/index.d.ts",
+      "import": "./dist/esm/legacy/voip/index.js",
+      "require": "./dist/cjs/legacy/voip/index.js"
     },
     "./lib/*": {
       "types": "./dist/cjs/lib/*.d.ts",
@@ -53,6 +63,16 @@
       "types": "./dist/cjs/sdk/*.d.ts",
       "import": "./dist/esm/sdk/*.js",
       "require": "./dist/cjs/sdk/*.js"
+    },
+    "./legacy/*": {
+      "types": "./dist/cjs/legacy/*.d.ts",
+      "import": "./dist/esm/legacy/*.js",
+      "require": "./dist/cjs/legacy/*.js"
+    },
+    "./tools/*": {
+      "types": "./dist/cjs/tools/*.d.ts",
+      "import": "./dist/esm/tools/*.js",
+      "require": "./dist/cjs/tools/*.js"
     },
     "./package.json": "./package.json"
   },
@@ -133,12 +153,12 @@
   "scripts": {
     "test": "npm run build && node --test test/*.test.mjs",
     "test:only": "node --test test/*.test.mjs",
-    "test:coverage": "npm run build && node --test --experimental-test-coverage --test-coverage-include=\"dist/cjs/sdk/**/*.js\" --test-coverage-lines=55 --test-coverage-functions=50 --test-coverage-branches=55 test/*.test.mjs",
+    "test:coverage": "npm run build && node --test --experimental-test-coverage --test-coverage-include=\"dist/cjs/sdk/**/*.js\" --test-coverage-lines=70 --test-coverage-functions=70 --test-coverage-branches=68 test/*.test.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.cjs.json",
-    "lint": "eslint sdk lib test bin index.ts eslint.config.mjs",
-    "lint:fix": "eslint sdk lib test bin index.ts eslint.config.mjs --fix",
-    "format": "prettier --write \"sdk/**/*.ts\" \"test/**/*.mjs\" \"bin/**/*.js\" \"index.ts\" \"eslint.config.mjs\"",
-    "format:check": "prettier --check \"sdk/**/*.ts\" \"test/**/*.mjs\" \"bin/**/*.js\" \"index.ts\" \"eslint.config.mjs\"",
+    "lint": "eslint sdk lib legacy tools test bin index.ts eslint.config.mjs",
+    "lint:fix": "eslint sdk lib legacy tools test bin index.ts eslint.config.mjs --fix",
+    "format": "prettier --write \"sdk/**/*.ts\" \"legacy/**/*.ts\" \"tools/**/*.ts\" \"test/**/*.mjs\" \"bin/**/*.js\" \"index.ts\" \"eslint.config.mjs\"",
+    "format:check": "prettier --check \"sdk/**/*.ts\" \"legacy/**/*.ts\" \"tools/**/*.ts\" \"test/**/*.mjs\" \"bin/**/*.js\" \"index.ts\" \"eslint.config.mjs\"",
     "verify": "npm run lint && npm run format:check && npm run typecheck && npm run test:coverage",
     "prepublishOnly": "npm run verify",
     "build": "npm run build:cjs && npm run build:esm && node -e \"require('fs').writeFileSync('dist/esm/package.json', JSON.stringify({ type: 'module' }))\"",

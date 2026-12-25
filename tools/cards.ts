@@ -1,4 +1,4 @@
-import { need } from "./loader.js";
+import { need } from "../sdk/loader.js";
 
 function sharpLib(): any {
   return need("sharp");

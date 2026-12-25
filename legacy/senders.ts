@@ -1,11 +1,11 @@
-import { need } from "./loader.js";
+import { need } from "../sdk/loader.js";
 import fs from "node:fs";
 import crypto from "node:crypto";
-import { fileTypeFromBuffer } from "./common/filetype.js";
+import { fileTypeFromBuffer } from "../sdk/common/filetype.js";
 import PhoneNumber from "awesome-phonenumber";
-import { sticker, resize as sdkResize } from "./common/converter.js";
-import { proxyFetch } from "./common/proxy.js";
-import { delay } from "../lib/function.js";
+import { sticker, resize as sdkResize } from "../sdk/common/converter.js";
+import { proxyFetch } from "../sdk/common/proxy.js";
+import { delay } from "./function.js";
 
 function baileys(): any {
   return need("@whiskeysockets/baileys");

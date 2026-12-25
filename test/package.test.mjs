@@ -21,7 +21,13 @@ describe("package integrity", () => {
         continue;
       }
       if (key.includes("*")) {
-        const sample = key.startsWith("./lib/") ? "database" : "format";
+        const sample = key.startsWith("./lib/")
+          ? "database"
+          : key.startsWith("./legacy/")
+            ? "function"
+            : key.startsWith("./tools/")
+              ? "cards"
+              : "format";
         for (const [cond, target] of Object.entries(value)) {
           assertTarget(String(target).replace("*", sample), `exports["${key}"].${cond}`);
         }
@@ -46,6 +52,10 @@ describe("package integrity", () => {
     assert.equal(pkg.publishConfig.access, "public");
     assert.equal(pkg.license, "MIT");
     assert.equal(pkg.engines.node, ">=22");
+    assert.equal(pkg.version.split(".")[0], "2");
+    for (const sub of ["./legacy", "./tools"]) {
+      assert.ok(pkg.exports[sub], `missing exports["${sub}"]`);
+    }
     assert.match(pkg.repository.url, /HashanOx\/sdk/);
     assert.match(pkg.homepage, /HashanOx\/sdk/);
     for (const dir of ["bin", "templates", "dist/cjs", "dist/esm"]) {

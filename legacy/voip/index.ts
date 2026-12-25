@@ -29,7 +29,9 @@ function loadEngine(file: string | undefined): Promise<any> {
   if (!cache.has(file)) {
     const p = dynamicImport(pathToFileURL(file).href).then((m) => m.default || m.Voip || m);
     cache.set(file, p);
-    p.catch(() => { if (cache.get(file) === p) cache.delete(file); });
+    p.catch(() => {
+      if (cache.get(file) === p) cache.delete(file);
+    });
   }
   return cache.get(file) as Promise<any>;
 }
@@ -58,7 +60,12 @@ export class VoiceCall {
     return this.engineInstance;
   }
 
-  async call(number: string | number, media?: unknown, resolution?: string | { width: number; height: number; frameRate?: number }, options: Record<string, unknown> = {}): Promise<any> {
+  async call(
+    number: string | number,
+    media?: unknown,
+    resolution?: string | { width: number; height: number; frameRate?: number },
+    options: Record<string, unknown> = {}
+  ): Promise<any> {
     if (this.activeCall || this.callPending) throw new Error("A call is already in progress, end it first.");
     const target = String(number === undefined || number === null ? "" : number).replace(/\D/g, "");
     if (!target) throw new Error("Invalid phone number.");
@@ -66,10 +73,14 @@ export class VoiceCall {
     try {
       const engine = await this.getEngine();
       const res =
-        typeof resolution === "string" && RESOLUTIONS.includes(resolution.toLowerCase()) ? resolution.toLowerCase() : resolution;
+        typeof resolution === "string" && RESOLUTIONS.includes(resolution.toLowerCase())
+          ? resolution.toLowerCase()
+          : resolution;
       const call = await engine.call(target, media === undefined ? "silence" : media, res, options || {});
       this.activeCall = call;
-      const clear = () => { if (this.activeCall === call) this.activeCall = null; };
+      const clear = () => {
+        if (this.activeCall === call) this.activeCall = null;
+      };
       if (call && typeof call.once === "function") {
         call.once("ended", clear);
         call.once("error", clear);

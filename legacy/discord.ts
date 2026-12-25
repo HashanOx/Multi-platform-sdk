@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { need } from "./loader.js";
+import { need } from "../sdk/loader.js";
 
 let iconsDir: string | null = null;
 

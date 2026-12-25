@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { need } from "./loader.js";
+import { need } from "../sdk/loader.js";
 
 function dv(): any {
   return need("@discordjs/voice");

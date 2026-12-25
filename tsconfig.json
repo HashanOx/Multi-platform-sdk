@@ -12,5 +12,11 @@
     "resolveJsonModule": true,
     "outDir": "dist"
   },
-  "include": ["index.ts", "sdk/**/*", "lib/**/*"]
+  "include": [
+    "index.ts",
+    "sdk/**/*",
+    "lib/**/*",
+    "legacy/**/*",
+    "tools/**/*"
+  ]
 }

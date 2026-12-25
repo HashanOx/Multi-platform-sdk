@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Connection } from "../lib/connection.js";
-import { freshRequire, need } from "./loader.js";
-import * as proxy from "./common/proxy.js";
+import { freshRequire, need } from "../sdk/loader.js";
+import * as proxy from "../sdk/common/proxy.js";
 
 export interface PlatformPlugin {
   run?: (...args: any[]) => unknown;
@@ -135,7 +135,7 @@ export class Platform {
       {
         platform: "all",
         plugins_dir: "./bot/plugins",
-        session_dir: "./session",
+        session_dir: "./session-legacy",
         online: false,
         presence: false,
         pairing: { state: false, number: "" },
