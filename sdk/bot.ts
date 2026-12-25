@@ -49,7 +49,7 @@ interface BotSessions {
 interface BotCommands {
   registry: CommandRegistry;
   loader: CommandLoader;
-  load: (dir?: string) => { categories: string[]; commands: number };
+  load: (dir?: string) => { categories: number; commands: number };
   register: (cmd: any, category: string) => void;
   registerCategory: (cat: any) => void;
   unregister: (name: string) => boolean;

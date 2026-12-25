@@ -12,7 +12,7 @@ export class DiscordAdapter extends BaseAdapter {
   private token: string = "";
   private initialized = false;
 
-  constructor(sessionId: string, accountId: string, opts: SessionOptions = {}) {
+  constructor(sessionId: string, accountId: string, opts: Partial<SessionOptions> = {}) {
     super();
     this.sessionId = sessionId;
     this.accountId = accountId;

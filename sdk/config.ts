@@ -19,7 +19,8 @@ export const DEFAULTS: BotConfig = {
 
 export function loadConfig(): BotConfig {
   const cfg: BotConfig = { ...DEFAULTS };
-  const files = [path.join(process.cwd(), "config.json"), path.join(__dirname, "..", "config.json")];
+  const baseDir = typeof __dirname === "string" ? __dirname : process.cwd();
+  const files = [path.join(process.cwd(), "config.json"), path.join(baseDir, "..", "config.json")];
   for (const f of files) {
     try {
       const local = JSON.parse(fs.readFileSync(f, "utf8")) as Partial<BotConfig>;

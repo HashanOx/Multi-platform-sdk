@@ -3,9 +3,9 @@ import type {
   SessionPlatform,
   SessionStatus,
   SessionInfo,
-  PlatformAdapter,
-  isValidTransition
+  PlatformAdapter
 } from "../session-types.js";
+import { isValidTransition } from "../session-types.js";
 
 export abstract class BaseAdapter extends EventEmitter implements PlatformAdapter {
   abstract readonly platform: SessionPlatform;

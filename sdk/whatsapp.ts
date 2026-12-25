@@ -102,10 +102,10 @@ export async function file(sock: any, chat: string, src: unknown, filename?: str
   if (typeof src === "string" && /^https?:\/\//.test(src)) content[kind] = { url: src };
   else content[kind] = src;
   if (kind === "audio") {
-    const media = content[kind];
+    const media = content[kind] as Record<string, unknown> | null;
     if (typeof media === "object" && media !== null && !Buffer.isBuffer(media)) {
       content[kind] = { ...media, mimetype: media.mimetype || "audio/mpeg" };
-    } else if (Buffer.isBuffer(media) && !content.mimetype) {
+    } else if (Buffer.isBuffer(content[kind]) && !content.mimetype) {
       content.mimetype = "audio/mpeg";
     }
   }

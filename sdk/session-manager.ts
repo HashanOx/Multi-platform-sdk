@@ -57,17 +57,19 @@ export class SessionManager extends EventEmitter {
     } as SessionOptions);
   }
 
-  private async withLock(sessionId: string, fn: () => Promise<void>): Promise<void> {
+  private async withLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
     let p = this.lock.get(sessionId);
     if (p) await p;
-    p = (async () => {
-      try { await fn(); } finally {
+    let result!: T;
+    const current = (async () => {
+      try { result = await fn(); } finally {
         const cur = this.lock.get(sessionId);
-        if (cur === p) this.lock.delete(sessionId);
+        if (cur === current) this.lock.delete(sessionId);
       }
     })();
-    this.lock.set(sessionId, p);
-    return p;
+    this.lock.set(sessionId, current);
+    await current;
+    return result;
   }
 
   private emitSession(sessionId: string, evt: string, data: unknown): void {
@@ -107,6 +109,10 @@ export class SessionManager extends EventEmitter {
       if (this.sessions.has(sessionId)) {
         throw new Error(`Session already exists: ${sessionId}`);
       }
+
+      try {
+        fs.mkdirSync(this.sessionPath(platform, accountId), { recursive: true });
+      } catch {}
 
       const entryAdapter = this.createAdapter(sessionId, platform, accountId, opts);
       const info: SessionInfo = {

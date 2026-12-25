@@ -70,6 +70,9 @@ export { defineBot } from "../sdk/define.js";
 export { smsg, serializeM } from "./serialize.js";
 export { sendMessageModify, sendMessageModifyV2, sendMessageVerify, sendMessageVerifyV2, sendProgress, sndAlb, sendAlbumMessage, sendAlbum, sendVideoAsSticker, sendContact, pollResult, sendPtv, groupStatus, copyNForward, downloadAndSaveMediaMessage } from "../sdk/senders.js";
 export const auth = authModule;
+export { SessionManager, createSessionManager } from "../sdk/session-manager.js";
+export { AkanoBot, createBot } from "../sdk/bot.js";
+export { CommandRegistry, createCommandRegistry, CommandLoader, createCommandLoader } from "../sdk/commands/index.js";
 export const Config = loadConfig();
 export type * from "../sdk/index.js";
 export type { ConnectionOptions, ConnectionPlugin } from "./connection.js";
@@ -98,5 +101,13 @@ export default {
   cards: sdk.cards,
   auth: authModule,
   sdk,
+  SessionManager: sdk.SessionManager,
+  createSessionManager: sdk.createSessionManager,
+  AkanoBot: sdk.AkanoBot,
+  createBot: sdk.createBot,
+  CommandRegistry: sdk.CommandRegistry,
+  createCommandRegistry: sdk.createCommandRegistry,
+  CommandLoader: sdk.CommandLoader,
+  createCommandLoader: sdk.createCommandLoader,
   Config: loadConfig()
 };

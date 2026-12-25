@@ -22,7 +22,7 @@ export class CommandLoader {
   private loaded = new Map<string, number>();
 
   constructor(opts: CommandLoaderOptions = {}) {
-    this.dir = opts.dir || path.join(process.cwd(), "commands");
+    this.dir = path.resolve(opts.dir || path.join(process.cwd(), "commands"));
     this.registry = opts.registry || new CommandRegistry();
     this.watch = !!opts.watch;
     this.onLoad = opts.onLoad;
@@ -37,7 +37,7 @@ export class CommandLoader {
     return this.dir;
   }
 
-  load(): { categories: string[]; commands: number } {
+  load(): { categories: number; commands: number } {
     let categories = 0;
     let commands = 0;
     let files: string[] = [];
@@ -50,7 +50,7 @@ export class CommandLoader {
     for (const file of files) {
       try {
         const mod = freshRequire(file) as CommandCategory | { default: CommandCategory };
-        const cat = mod.default || mod;
+        const cat = ((mod as { default?: CommandCategory }).default || mod) as CommandCategory;
         if (!cat || !cat.category || !Array.isArray(cat.commands)) {
           this.onError?.(file, new Error("Invalid category export"));
           continue;
@@ -85,7 +85,7 @@ export class CommandLoader {
   private loadFile(file: string): { category: string; count: number } | null {
     try {
       const mod = freshRequire(file) as CommandCategory | { default: CommandCategory };
-      const cat = mod.default || mod;
+      const cat = ((mod as { default?: CommandCategory }).default || mod) as CommandCategory;
       if (!cat || !cat.category || !Array.isArray(cat.commands)) return null;
       this.registry.registerCategory(cat);
       this.loaded.set(file, cat.commands.length);
@@ -110,7 +110,7 @@ export class CommandLoader {
     this.loaded.delete(file);
   }
 
-  async loadAsync(): Promise<{ categories: string[]; commands: number }> {
+  async loadAsync(): Promise<{ categories: number; commands: number }> {
     return this.load();
   }
 

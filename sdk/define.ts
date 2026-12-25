@@ -78,12 +78,12 @@ function checkCooldown(names: string[], userId: string, seconds: number): number
   }
   for (const n of names) {
     const k = String(n).toLowerCase() + ":" + String(userId);
-    const left = (cooldowns.get(k) || 0) + seconds * 1000 - now;
+    const left = (cooldowns.get(k) || 0) - now;
     if (left > 0) return Math.ceil(left / 1000);
   }
   for (const n of names) {
     const k = String(n).toLowerCase() + ":" + String(userId);
-    cooldowns.set(k, now);
+    cooldowns.set(k, now + seconds * 1000);
   }
   return 0;
 }
