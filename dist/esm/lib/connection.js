@@ -1,0 +1,897 @@
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import chokidar from "chokidar";
+import syntaxError from "syntax-error";
+import qrcode from "qrcode-terminal";
+import { serializeM } from "./serialize.js";
+import * as WA from "../sdk/whatsapp.js";
+import { freshRequire, need, needAsync } from "../sdk/loader.js";
+let cachedBaileys = null;
+let downloadCounter = 0;
+async function baileys() {
+    if (!cachedBaileys) {
+        cachedBaileys = (async () => {
+            try {
+                return need("@whiskeysockets/baileys");
+            }
+            catch {
+                return needAsync("baileys");
+            }
+        })();
+    }
+    return cachedBaileys;
+}
+function loadConfigFile() {
+    try {
+        return JSON.parse(fs.readFileSync(path.join(process.cwd(), "config.json"), "utf8"));
+    }
+    catch {
+        return {};
+    }
+}
+const FORWARD_EVENTS = [
+    "messages.update",
+    "message-receipt.update",
+    "messages.reaction",
+    "presence.update",
+    "chats.update",
+    "contacts.update",
+    "groups.update",
+    "group-participants.update",
+    "group.join-request",
+    "blocklist.set",
+    "blocklist.update",
+    "call"
+];
+export class Connection extends EventEmitter {
+    opts;
+    extra;
+    config;
+    prefix;
+    sock = null;
+    store = null;
+    messageCache = new Map();
+    plugins = new Map();
+    closed = false;
+    reconnectTimer = null;
+    reconnectAttempts = 0;
+    reconnectBaseMs = 1000;
+    reconnectMaxMs = 30000;
+    connecting = null;
+    watcher = null;
+    handshakeReady = false;
+    constructor(opts = {}, extra = {}) {
+        super();
+        this.opts = Object.assign({
+            plugins_dir: "plugins",
+            session_dir: "./session-legacy",
+            online: false,
+            presence: false,
+            pairing: { state: false, number: "" },
+            browser: null,
+            version: null,
+            syncFullHistory: false
+        }, opts);
+        this.extra = extra || {};
+        this.config = loadConfigFile();
+        this.prefix = opts.prefix || this.config.prefix || ".";
+        if (Number(opts.reconnectBaseMs) > 0)
+            this.reconnectBaseMs = Number(opts.reconnectBaseMs);
+        if (Number(opts.reconnectMaxMs) > 0)
+            this.reconnectMaxMs = Number(opts.reconnectMaxMs);
+    }
+    pluginDir() {
+        const d = this.opts.plugins_dir || "plugins";
+        return path.isAbsolute(d) ? d : path.join(process.cwd(), d);
+    }
+    matchCommand(plugin, command) {
+        const names = plugin.names || plugin.command || plugin.name || [];
+        const list = Array.isArray(names) ? names : [names];
+        return list.some((n) => String(n).toLowerCase() === String(command).toLowerCase());
+    }
+    loadPluginFile(full) {
+        try {
+            const src = fs.readFileSync(full, "utf8");
+            const err = syntaxError(src, full);
+            if (err) {
+                this.emitError({ message: "Plugin syntax error " + path.basename(full) + ": " + err.message });
+                return;
+            }
+            const loaded = freshRequire(full);
+            const pl = (loaded.whatsapp || loaded.wa || loaded);
+            if (pl && (pl.run || pl.command || pl.names || pl.name))
+                this.plugins.set(full, pl);
+        }
+        catch (e) {
+            this.emitError({ message: "Plugin load failed " + path.basename(full) + ": " + ((e && e.message) || e) });
+        }
+    }
+    loadPlugins() {
+        const dir = this.pluginDir();
+        let files;
+        try {
+            files = fs.readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => path.join(dir, f));
+        }
+        catch {
+            return;
+        }
+        for (const f of files)
+            this.loadPluginFile(f);
+        try {
+            if (!this.watcher) {
+                this.watcher = chokidar.watch(dir, { ignoreInitial: true });
+                this.watcher.on("add", (f) => {
+                    if (f.endsWith(".js"))
+                        this.loadPluginFile(f);
+                });
+                this.watcher.on("change", (f) => {
+                    if (f.endsWith(".js"))
+                        this.loadPluginFile(f);
+                });
+                this.watcher.on("unlink", (f) => this.plugins.delete(f));
+            }
+        }
+        catch { }
+    }
+    parseCommand(text) {
+        const t = String(text || "");
+        if (!t.startsWith(this.prefix))
+            return null;
+        const parts = t.slice(this.prefix.length).trim().split(/\s+/);
+        if (!parts[0])
+            return null;
+        return { command: parts[0].toLowerCase(), args: parts.slice(1) };
+    }
+    emitError(data) {
+        if (this.listenerCount("error") > 0) {
+            try {
+                this.emit("error", data);
+            }
+            catch { }
+            return;
+        }
+        try {
+            const msg = data?.message || data;
+            console.error("[SDK] " + String(msg));
+        }
+        catch { }
+    }
+    waLogLevel() {
+        const configured = this.opts.logLevel || process.env.BAILEYS_LOG_LEVEL || "silent";
+        return String(configured || "silent");
+    }
+    traceEvent(label, payload) {
+        if (this.waLogLevel() === "silent")
+            return;
+        try {
+            console.log(`[WA ${label}] ${JSON.stringify(payload)}`);
+        }
+        catch { }
+    }
+    async connect() {
+        if (this.connecting)
+            return this.connecting;
+        if (this.sock && !this.closed) {
+            try {
+                const ws = this.sock.ws;
+                const dead = ws && (ws.isClosed === true || (typeof ws.readyState === "number" && ws.readyState === 3));
+                if (!dead)
+                    return this.sock;
+            }
+            catch {
+                return this.sock;
+            }
+        }
+        this.closed = false;
+        this.connecting = this.link().finally(() => {
+            this.connecting = null;
+        });
+        return this.connecting;
+    }
+    async link() {
+        const B = await baileys();
+        try {
+            if (this.sock) {
+                if (this.sock.ev && typeof this.sock.ev.removeAllListeners === "function")
+                    this.sock.ev.removeAllListeners();
+                if (this.sock.ws && typeof this.sock.ws.close === "function")
+                    this.sock.ws.close();
+            }
+        }
+        catch { }
+        this.sock = null;
+        this.handshakeReady = false;
+        const pino = need("pino");
+        const sessionDir = this.opts.session_dir;
+        let state;
+        let saveCreds;
+        if (typeof sessionDir === "string") {
+            const auth = await B.useMultiFileAuthState(sessionDir);
+            state = auth.state;
+            saveCreds = auth.saveCreds;
+        }
+        else if (sessionDir && sessionDir.state && sessionDir.state.creds) {
+            // AuthHandle returned by auth.createAuthState(): use its state + saveCreds.
+            state = sessionDir.state;
+            saveCreds = sessionDir.saveCreds || (async () => { });
+        }
+        else if (sessionDir && sessionDir.creds) {
+            state = sessionDir;
+            saveCreds = sessionDir.saveCreds || (async () => { });
+        }
+        else {
+            throw new Error("session_dir must be a path string or an auth state object.");
+        }
+        let version = this.opts.version;
+        if (!version) {
+            try {
+                version = (await B.fetchLatestBaileysVersion()).version;
+            }
+            catch {
+                version = undefined;
+            }
+        }
+        const cache = (() => {
+            try {
+                const NodeCache = need("@cacheable/node-cache").NodeCache || need("@cacheable/node-cache");
+                return new NodeCache({ stdTTL: 60 });
+            }
+            catch {
+                return new Map();
+            }
+        })();
+        const groupCache = (() => {
+            try {
+                const NodeCache = need("@cacheable/node-cache").NodeCache || need("@cacheable/node-cache");
+                return new NodeCache({ stdTTL: 300, useClones: false });
+            }
+            catch {
+                return null;
+            }
+        })();
+        const messageCache = this.messageCache;
+        const rememberMessage = (raw) => {
+            try {
+                const id = raw && raw.key && raw.key.id;
+                if (!id)
+                    return;
+                if (!messageCache.has(id) && messageCache.size >= 1000) {
+                    const first = messageCache.keys().next().value;
+                    if (first !== undefined)
+                        messageCache.delete(first);
+                }
+                messageCache.set(id, raw);
+            }
+            catch { }
+        };
+        const sock = B.default(Object.assign({
+            version,
+            logger: pino({ level: this.waLogLevel() }),
+            browser: this.opts.browser || (B.Browsers ? B.Browsers.macOS("Chrome") : ["macOS", "Chrome", "1.0"]),
+            auth: {
+                creds: state.creds,
+                keys: B.makeCacheableSignalKeyStore ? B.makeCacheableSignalKeyStore(state.keys, pino({ level: "silent" })) : state.keys
+            },
+            markOnlineOnConnect: !!this.opts.online,
+            syncFullHistory: !!this.opts.syncFullHistory,
+            msgRetryCounterCache: cache,
+            cachedGroupMetadata: groupCache
+                ? async (jid) => {
+                    try {
+                        const hit = groupCache.get(jid);
+                        if (hit)
+                            return hit;
+                        const meta = await sock.groupMetadata(jid);
+                        if (meta)
+                            groupCache.set(jid, meta);
+                        return meta;
+                    }
+                    catch {
+                        return undefined;
+                    }
+                }
+                : undefined,
+            getMessage: async (key) => {
+                try {
+                    const id = key && key.id;
+                    if (id && messageCache.has(id))
+                        return messageCache.get(id);
+                    if (this.store && this.store.loadMessage && key && key.remoteJid) {
+                        return await this.store.loadMessage(key.remoteJid, id).catch(() => undefined);
+                    }
+                }
+                catch { }
+                return undefined;
+            }
+        }, this.extra));
+        if (this.closed) {
+            try {
+                if (sock.ws)
+                    sock.ws.close();
+            }
+            catch { }
+            return;
+        }
+        this.sock = sock;
+        try {
+            this.store = B.makeInMemoryStore ? B.makeInMemoryStore({}) : null;
+            if (this.store && this.store.bind)
+                this.store.bind(sock.ev);
+        }
+        catch {
+            this.store = null;
+        }
+        this.extendSock(sock, B);
+        sock.ev.on("creds.update", saveCreds);
+        sock.ev.on("creds.update", (update) => {
+            try {
+                const creds = update || {};
+                this.traceEvent("creds.update", {
+                    registered: creds.registered === true,
+                    hasMe: !!(creds.me && creds.me.id),
+                    hasAccount: !!creds.account,
+                    signalIdentities: Array.isArray(creds.signalIdentities) ? creds.signalIdentities.length : 0,
+                    hasPairingCode: !!creds.pairingCode
+                });
+            }
+            catch { }
+        });
+        for (const ev of FORWARD_EVENTS) {
+            sock.ev.on(ev, (data) => {
+                try {
+                    this.emit("baileys:" + ev, data);
+                }
+                catch { }
+            });
+        }
+        sock.ev.on("call", (data) => {
+            try {
+                this.emit("call", data);
+            }
+            catch { }
+        });
+        sock.ev.on("connection.update", (update) => this.onConnectionUpdate(update, B, state));
+        sock.ev.on("messages.upsert", ({ messages, type }) => {
+            for (const raw of messages || [])
+                rememberMessage(raw);
+            if (type !== "notify")
+                return;
+            for (const raw of messages || [])
+                this.handleMessage(raw).catch((e) => {
+                    this.emitError({ message: "handleMessage: " + ((e && e.message) || e) });
+                });
+        });
+        sock.ev.on("messages.update", (updates) => {
+            try {
+                this.emit("messages.update", updates);
+            }
+            catch { }
+        });
+        sock.ev.on("group-participants.update", (u) => this.onGroupParticipants(u));
+        sock.ev.on("groups.update", (updates) => {
+            for (const u of updates || []) {
+                try {
+                    if (u && u.id && groupCache)
+                        groupCache.set(u.id, u);
+                }
+                catch { }
+                this.onGroupsUpdate(u);
+            }
+        });
+        this.loadPlugins();
+        this.emit("prepare", { display: "prepare", message: "Session ready, plugins loaded." });
+        this.maybePairing(sock, state).catch((e) => {
+            this.emitError({ message: "Pairing failed: " + ((e && e.message) || e) });
+        });
+        return sock;
+    }
+    wantsPairingCode() {
+        const p = (this.opts.pairing || {});
+        const creds = this.sock && this.sock.authState && this.sock.authState.creds;
+        return !!(p.state && !(creds && creds.registered) && String(p.number || "").replace(/\D/g, ""));
+    }
+    waitForPairingReady(sock) {
+        return new Promise((resolve) => {
+            if (this.handshakeReady)
+                return resolve();
+            let done = false;
+            let timer;
+            function finish() {
+                if (done)
+                    return;
+                done = true;
+                try {
+                    if (sock.ev && typeof sock.ev.off === "function")
+                        sock.ev.off("connection.update", onUpdate);
+                    else if (sock.ev && typeof sock.ev.removeListener === "function") {
+                        sock.ev.removeListener("connection.update", onUpdate);
+                    }
+                }
+                catch { }
+                clearTimeout(timer);
+                resolve();
+            }
+            function onUpdate(update) {
+                if (!update)
+                    return;
+                if (update.qr || update.connection === "open" || update.connection === "close")
+                    finish();
+            }
+            timer = setTimeout(finish, 10000);
+            try {
+                sock.ev.on("connection.update", onUpdate);
+            }
+            catch {
+                finish();
+            }
+        });
+    }
+    async maybePairing(sock, state) {
+        const p = (this.opts.pairing || {});
+        if (!p.state || (state.creds && state.creds.registered))
+            return;
+        const number = String(p.number || "").replace(/\D/g, "");
+        if (!number) {
+            this.emitError({ message: "pairing.state is true but pairing.number is empty." });
+            return;
+        }
+        // The server's pair-device/QR frame means the Noise handshake is complete.
+        // Calling requestPairingCode earlier sends the IQ before transport is ready.
+        await this.waitForPairingReady(sock);
+        if (this.closed || this.sock !== sock)
+            return;
+        for (let i = 1; i <= 5; i++) {
+            if (this.closed || this.sock !== sock)
+                return;
+            try {
+                const rawCode = await sock.requestPairingCode(number, p.code || undefined);
+                if (this.closed || this.sock !== sock)
+                    return;
+                const code = String(rawCode || "").toUpperCase();
+                const formatted = code.match(/.{1,4}/g)?.join("-") || code;
+                this.traceEvent("pairing-code", { ok: true, attempt: i, hasCode: !!code });
+                this.emit("prepare", {
+                    display: "pairing",
+                    message: "Pairing code: " + formatted,
+                    code,
+                    formatted,
+                    number
+                });
+                return;
+            }
+            catch (e) {
+                if (this.closed || this.sock !== sock)
+                    return;
+                const detail = (e && e.message) || String(e);
+                this.traceEvent("pairing-code", { ok: false, attempt: i, error: detail.slice(0, 200) });
+                if (i === 5)
+                    this.emitError({ message: "Pairing failed: " + detail });
+                else
+                    await new Promise((r) => setTimeout(r, 3000));
+            }
+        }
+    }
+    async onConnectionUpdate(update, B, _state) {
+        void _state;
+        const { connection, lastDisconnect, qr, isNewLogin } = update || {};
+        this.traceEvent("connection.update", {
+            connection: connection || null,
+            isNewLogin: !!isNewLogin,
+            hasQr: !!qr,
+            code: lastDisconnect?.error?.output?.statusCode ?? null,
+            error: lastDisconnect?.error?.message || null,
+            passkeyRequired: !!(update && update.passkeyRequired)
+        });
+        if (update && update.passkeyRequired) {
+            this.emitError({
+                message: "WhatsApp requested a passkey confirmation to link this device; passkey linking is not supported by Baileys yet."
+            });
+        }
+        if (isNewLogin) {
+            this.emit("prepare", {
+                display: "paired",
+                message: "Device linked — reconnecting with the new credentials..."
+            });
+        }
+        if (qr) {
+            this.handshakeReady = true;
+            if (!this.wantsPairingCode()) {
+                try {
+                    qrcode.generate(qr, { small: true });
+                }
+                catch { }
+                this.emit("prepare", { display: "qr", message: "Scan the QR code above.", qr });
+            }
+        }
+        if (connection === "open") {
+            this.handshakeReady = true;
+            this.reconnectAttempts = 0;
+            if (this.reconnectTimer) {
+                clearTimeout(this.reconnectTimer);
+                this.reconnectTimer = null;
+            }
+            try {
+                if (this.opts.presence && this.sock)
+                    await this.sock.sendPresenceUpdate("available");
+            }
+            catch { }
+            this.emit("connect", { display: "connect", message: "WhatsApp connected." });
+        }
+        if (connection === "close") {
+            const code = lastDisconnect?.error?.output?.statusCode;
+            if (code === (B.DisconnectReason && B.DisconnectReason.loggedOut)) {
+                this.sock = null;
+                this.emitError({ message: "Logged out. Delete session_dir and scan again." });
+                return;
+            }
+            if (this.closed)
+                return;
+            this.sock = null;
+            this.handshakeReady = false;
+            this.reconnectAttempts += 1;
+            const delay = Math.min(this.reconnectMaxMs, this.reconnectBaseMs * 2 ** (this.reconnectAttempts - 1)) + Math.floor(Math.random() * 500);
+            this.emit("reconnecting", { display: "reconnecting", message: `Connection closed (${code || "?"}). Retry ${this.reconnectAttempts} in ${delay}ms.` });
+            if (this.reconnectTimer)
+                clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = setTimeout(() => {
+                this.connect().catch((e) => {
+                    this.emitError({ message: "Reconnect failed: " + ((e && e.message) || e) });
+                });
+            }, delay);
+        }
+    }
+    onGroupParticipants(u) {
+        const map = { add: "group.add", remove: "group.remove", promote: "group.promote", demote: "group.demote" };
+        const ev = map[u.action];
+        if (!ev)
+            return;
+        for (const member of u.participants || []) {
+            try {
+                this.emit(ev, { action: u.action, jid: u.id, author: u.author, member });
+            }
+            catch { }
+        }
+    }
+    onGroupsUpdate(u) {
+        const emit = (ev, extra) => {
+            try {
+                this.emit(ev, Object.assign({ jid: u.id }, extra));
+            }
+            catch { }
+        };
+        if (u.subject)
+            emit("group.subject", { subject: u.subject });
+        if (u.desc !== undefined)
+            emit("group.desc", { desc: u.desc });
+        if (u.announce !== undefined)
+            emit("group.announce", { announce: u.announce });
+        if (u.restrict !== undefined)
+            emit("group.restrict", { restrict: u.restrict });
+        if (u.memberAddMode !== undefined)
+            emit("group.memberAddMode", { mode: u.memberAddMode });
+        if (u.joinApprovalMode !== undefined)
+            emit("group.joinApprovalMode", { mode: u.joinApprovalMode });
+    }
+    botFn() {
+        const b = this.opts.bot;
+        if (typeof b === "function")
+            return b;
+        return null;
+    }
+    serializeCtx() {
+        return {
+            store: this.store,
+            botFn: this.botFn(),
+            emit: (ev, data) => {
+                try {
+                    this.emit(ev, data);
+                }
+                catch { }
+            }
+        };
+    }
+    isOwnNoise(m) {
+        if (!m)
+            return true;
+        if (m.isBaileys)
+            return true;
+        const chat = String(m.chat || "");
+        const sender = String(m.sender || "");
+        if (/@(newsletter|broadcast)/i.test(chat) || /@(newsletter|broadcast)/i.test(sender))
+            return true;
+        if (chat === "status@broadcast")
+            return true;
+        return false;
+    }
+    async handleMessage(raw) {
+        const m = await serializeM(this.sock, raw, this.serializeCtx());
+        if (!m || !m.message)
+            return;
+        if (this.isOwnNoise(m))
+            return;
+        const parsed = this.parseCommand(m.text);
+        const payload = { m, command: (parsed && parsed.command) || "", args: (parsed && parsed.args) || [], isCommand: !!parsed };
+        if (parsed) {
+            m.command = parsed.command;
+            m.args = parsed.args;
+            m.isCommand = true;
+        }
+        else {
+            m.isCommand = false;
+        }
+        try {
+            this.emit("import", payload);
+        }
+        catch { }
+        if (!parsed) {
+            if (m.tapId)
+                await this.runTapCommand(m, m.tapId);
+            return;
+        }
+        for (const pl of this.plugins.values()) {
+            if (!this.matchCommand(pl, parsed.command))
+                continue;
+            try {
+                await pl.run?.(m, { conn: this, args: parsed.args, command: parsed.command });
+            }
+            catch (e) {
+                this.emitError({ message: "Plugin " + parsed.command + ": " + ((e && e.message) || e) });
+            }
+        }
+    }
+    async runTapCommand(m, tapId) {
+        m.command = tapId;
+        m.args = [];
+        m.isCommand = true;
+        let ran = false;
+        for (const pl of this.plugins.values()) {
+            if (!this.matchCommand(pl, tapId))
+                continue;
+            ran = true;
+            try {
+                await pl.run?.(m, { conn: this, args: [], command: tapId });
+            }
+            catch (e) {
+                this.emitError({ message: "Plugin " + tapId + ": " + ((e && e.message) || e) });
+            }
+        }
+        return ran;
+    }
+    extendSock(sock, B) {
+        sock.decodeJid = (jid) => {
+            try {
+                if (!jid)
+                    return jid;
+                if (B.jidNormalizedUser)
+                    return B.jidNormalizedUser(jid);
+                if (B.jidDecode) {
+                    const d = B.jidDecode(jid);
+                    if (d && d.user)
+                        return d.user + "@" + (d.server || "s.whatsapp.net");
+                }
+            }
+            catch { }
+            return jid;
+        };
+        sock.getName = (jid) => {
+            try {
+                if (!jid)
+                    return "";
+                if (this.store?.contacts?.[jid]) {
+                    const c = this.store.contacts[jid];
+                    const bare = (B.jidDecode && B.jidDecode(jid)?.user) || String(jid).split("@")[0];
+                    return c.name || c.notify || bare;
+                }
+            }
+            catch { }
+            return (B.jidDecode && B.jidDecode(jid)?.user) || String(jid).split("@")[0];
+        };
+        sock.downloadM = async (msg, type, save) => {
+            const stream = await B.downloadContentFromMessage(msg, type);
+            const chunks = [];
+            for await (const chunk of stream)
+                chunks.push(chunk);
+            const buf = Buffer.concat(chunks);
+            if (save) {
+                const out = typeof save === "string" ? save : path.join(os.tmpdir(), `dl_${Date.now()}_${++downloadCounter}_${Math.random().toString(16).slice(2, 8)}`);
+                await fs.promises.writeFile(out, buf);
+                return out;
+            }
+            return buf;
+        };
+        sock.reply = (jid, text, quoted, options) => sock.sendMessage(jid, Object.assign({ text: String(text == null ? "" : text) }, options), quoted ? { quoted } : {});
+        sock.sendFile = (jid, file, filename, caption, quoted) => WA.file(sock, jid, file, filename, caption, quoted);
+        sock.copyNForward = (jid, msg, force, options) => sock.sendMessage(jid, Object.assign({ forward: msg, forceForward: force !== false }, options || {}));
+        sock.forwardMessage = (jid, msg, force) => sock.copyNForward(jid, msg, force === true);
+        sock.cMod = (jid, msg, text, _sender, options) => sock.sendMessage(jid, Object.assign({ forward: msg, caption: text || undefined }, options || {}));
+    }
+    get conn() {
+        return this.sock;
+    }
+    async sendMessage(jid, content, options) {
+        if (!this.sock || typeof this.sock.sendMessage !== "function") {
+            throw new Error("WhatsApp not connected");
+        }
+        // Baileys expects a content object; a bare string throws when it checks
+        // message properties. Normalize string input to `{ text }`.
+        const payload = typeof content === "string" ? { text: content } : content;
+        return this.sock.sendMessage(jid, payload, (options || {}));
+    }
+    async reply(jid, text, quoted) {
+        if (!this.sock || typeof this.sock.reply !== "function") {
+            throw new Error("WhatsApp not connected");
+        }
+        return this.sock.reply(jid, text, quoted);
+    }
+    async sendPoll(jid, question, opts, quoted) {
+        const o = Array.isArray(opts) ? { options: opts } : opts || {};
+        return WA.poll(this.sock, jid, question, o.options || [], quoted);
+    }
+    async sendMessageModify(jid, text, quoted, preview = {}) {
+        const content = { text: String(text == null ? "" : text) };
+        if (preview.url || preview.title) {
+            content.linkPreview = {
+                head: preview.title || "",
+                body: preview.body || "",
+                thumbnail: preview.thumbnail,
+                url: preview.url || ""
+            };
+        }
+        return this.sock.sendMessage(jid, content, quoted ? { quoted } : {});
+    }
+    async sendFile(jid, src, filename, caption, quoted) {
+        return WA.file(this.sock, jid, src, filename, caption, quoted);
+    }
+    async sendSticker(jid, bufOrPath, quoted, meta) {
+        return WA.sticker(this.sock, jid, bufOrPath, quoted, meta);
+    }
+    async groupStatus(jid, content) {
+        if (!this.sock || typeof this.sock.sendMessage !== "function") {
+            throw new Error("WhatsApp not connected");
+        }
+        const payload = typeof content === "string" ? { text: content } : content;
+        return this.sock.sendMessage("status@broadcast", payload, {});
+    }
+    async sendReact(jid, key, emoji) {
+        return this.sock.sendMessage(jid, { react: { text: String(emoji || ""), key } });
+    }
+    async rejectCall(callId, callFrom) {
+        return WA.rejectCall(this.sock, callId, callFrom);
+    }
+    watchCalls(fn) {
+        return WA.watchCalls(this.sock, fn);
+    }
+    async sendContact(jid, name, number, quoted) {
+        const num = String(number || name || "").replace(/\D/g, "");
+        const display = String(name || num);
+        const vcard = "BEGIN:VCARD\nVERSION:3.0\nFN:" + display + "\nTEL;type=CELL;type=VOICE;waid=" + num + ":+" + num + "\nEND:VCARD";
+        return this.sock.sendMessage(jid, { contacts: { displayName: display, contacts: [{ vcard }] } }, quoted ? { quoted } : {});
+    }
+    async sendLinkPreview(jid, text, quoted, preview) {
+        return this.sendMessageModify(jid, text, quoted, preview);
+    }
+    async sendPtv(jid, src, quoted, caption) {
+        const content = { video: src, ptv: true, gifPlayback: false };
+        if (caption)
+            content.caption = String(caption);
+        return this.sock.sendMessage(jid, content, quoted ? { quoted } : {});
+    }
+    async sendAlbumMessage(jid, items, quoted) {
+        const out = [];
+        for (const it of items || []) {
+            out.push(await WA.file(this.sock, jid, it.src || it, it.filename, it.caption, quoted));
+        }
+        return out;
+    }
+    async sendProgress(jid, text, steps, quoted) {
+        steps = steps || [];
+        let key = await this.sock.sendMessage(jid, { text: String(text) }, quoted ? { quoted } : {});
+        for (const s of steps) {
+            await new Promise((r) => setTimeout(r, 800));
+            try {
+                key = await this.sock.sendMessage(jid, { text: String(s), edit: key.key });
+            }
+            catch { }
+        }
+        return key;
+    }
+    async replyAI(jid, text, quoted) {
+        return this.reply(jid, text, quoted);
+    }
+    async copyNForward(jid, msg, force, options) {
+        return this.sock.copyNForward(jid, msg, force, options);
+    }
+    async forward(jid, msg, force = true, options) {
+        return WA.forward(this.sock, jid, msg, force, options);
+    }
+    async downloadMediaMessage(msg, kind) {
+        return WA.download(msg, kind || "buffer", this.sock, msg);
+    }
+    getCachedMessage(key) {
+        try {
+            const id = key && (typeof key === "string" ? key : key.id);
+            if (id)
+                return this.messageCache.get(id);
+        }
+        catch { }
+        return undefined;
+    }
+    watchPoll(fn) {
+        WA.watchPoll(this.sock, async (key) => this.getCachedMessage(key), fn);
+    }
+    async groupAdmin(chat, action, users) {
+        return WA.groupAdmin(this.sock, chat, action, users);
+    }
+    async groupApprove(chat, users, approve = true) {
+        return WA.groupApprove(this.sock, chat, users, approve);
+    }
+    async broadcast(jids, content, gapMs) {
+        return WA.broadcast(this.sock, jids, content, gapMs);
+    }
+    async typing(chat, action, ms) {
+        return WA.typing(this.sock, chat, action, ms);
+    }
+    async sendButtons(jid, text, list, footer, quoted, media, flow) {
+        return WA.buttons(this.sock, jid, text, list, footer, quoted, media, flow);
+    }
+    async sendIAMessage(jid, list, quoted, opts) {
+        return WA.sendIAMessage(this.sock, jid, list, quoted, opts);
+    }
+    async sendGroupInvite(participant, groupJid, inviteCode, inviteTtl, groupName, caption) {
+        return WA.groupInvite(this.sock, participant, groupJid, inviteCode, inviteTtl, groupName, caption);
+    }
+    async newsletterQuery(type, jid) {
+        return WA.newsletterQuery(this.sock, type, jid);
+    }
+    async sendHtml(jid, opts) {
+        return WA.sendHtml(this.sock, jid, opts);
+    }
+    async sendAd(jid, text, ad, quoted) {
+        return WA.sendAd(this.sock, jid, text, ad, quoted);
+    }
+    async sendRichResponse(jid, blocks, opts) {
+        return WA.sendRichResponse(this.sock, jid, blocks, opts);
+    }
+    async deleteMessage(jid, keyOrId) {
+        return WA.deleteMessage(this.sock, jid, keyOrId);
+    }
+    async sendMetaMsg(jid, blocks, opts) {
+        return WA.sendMetaMsg(this.sock, jid, blocks, opts);
+    }
+    async carousel(jid, cards, opts) {
+        return WA.carousel(this.sock, jid, cards, opts);
+    }
+    async close() {
+        this.closed = true;
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
+        try {
+            if (this.watcher) {
+                await this.watcher.close();
+                this.watcher = null;
+            }
+        }
+        catch { }
+        try {
+            if (this.opts.presence && this.sock)
+                await this.sock.sendPresenceUpdate("unavailable");
+        }
+        catch { }
+        try {
+            if (this.sock && this.sock.ws)
+                this.sock.ws.close();
+        }
+        catch { }
+        try {
+            if (this.sock && this.sock.ev && typeof this.sock.ev.removeAllListeners === "function")
+                this.sock.ev.removeAllListeners();
+        }
+        catch { }
+        this.sock = null;
+    }
+}
+export default Connection;

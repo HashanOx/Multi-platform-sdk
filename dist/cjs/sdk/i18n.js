@@ -1,0 +1,39 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.addStrings = addStrings;
+exports.t = t;
+const STRINGS = {
+    en: {
+        cooldown: "Slow down, wait {s}s.",
+        error: "Something went wrong, try again later.",
+        banned: "You have been banned from using the bot.",
+        expired: "Verification expired. Please send a new join request to get a new code.",
+        success: "Verification successful.",
+        wrongCode: "Wrong code. Attempt: {used}/{max}.",
+        noPermission: "Only the owner can use this feature."
+    },
+    id: {
+        cooldown: "Pelan-pelan, tunggu {s} dtk.",
+        error: "Terjadi kesalahan, coba lagi nanti.",
+        banned: "Kamu diblokir dari bot.",
+        expired: "Verifikasi kedaluwarsa. Kirim join request baru untuk kode baru.",
+        success: "Verifikasi berhasil.",
+        wrongCode: "Kode salah. Percobaan: {used}/{max}.",
+        noPermission: "Hanya owner yang bisa memakai fitur ini."
+    }
+};
+function addStrings(lang, dict) {
+    const key = String(lang || "")
+        .toLowerCase()
+        .slice(0, 2);
+    STRINGS[key] = Object.assign({}, STRINGS[key] || {}, dict);
+}
+function t(lang, key, vars) {
+    const code = String(lang || "").toLowerCase();
+    const full = STRINGS[code] || STRINGS[code.slice(0, 2)];
+    const table = full || {};
+    let s = table[key] ?? STRINGS.en[key] ?? key;
+    for (const k of Object.keys(vars || {}))
+        s = s.split("{" + k + "}").join(String(vars[k]));
+    return s;
+}

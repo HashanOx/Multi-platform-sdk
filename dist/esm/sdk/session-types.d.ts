@@ -1,0 +1,116 @@
+import type { WebhookRequest, WebhookResponse } from "./webhook.js";
+import type { EncryptionSetting } from "./crypto.js";
+/** Platforms implemented by the SDK itself. */
+export type BuiltinSessionPlatform = "whatsapp" | "telegram" | "discord";
+/**
+ * A session platform name. The built-in platforms are `"whatsapp"`,
+ * `"telegram"` and `"discord"`; any other lowercase platform name (for
+ * example `"slack"`) can be provided with `SessionManager#registerPlatform()`
+ * or `customPlatforms` in the session options.
+ */
+export type SessionPlatform = BuiltinSessionPlatform | (string & {});
+export declare const BUILTIN_PLATFORMS: readonly BuiltinSessionPlatform[];
+/** Platform names are used as directory names, so keep them filesystem-safe. */
+export declare const PLATFORM_NAME_RE: RegExp;
+export declare function isBuiltinPlatform(platform: string): platform is BuiltinSessionPlatform;
+export declare function validatePlatformName(platform: string): boolean;
+export type SessionStatus = "stopped" | "starting" | "connecting" | "awaiting_auth" | "online" | "reconnecting" | "offline" | "logged_out" | "failed" | "stopping";
+export interface SessionInfo {
+    sessionId: string;
+    platform: SessionPlatform;
+    accountId: string;
+    status: SessionStatus;
+    updatedAt: number;
+    error?: string;
+}
+export interface SessionOptions {
+    platform?: SessionPlatform;
+    accountId: string;
+    dir?: string;
+    token?: string;
+    pairing?: {
+        state?: boolean;
+        number?: string;
+        code?: string;
+    };
+    session_dir?: string;
+    online?: boolean;
+    presence?: boolean | Record<string, unknown>;
+    prefix?: string;
+    /** Encrypt session data at rest (`true` → SDK_SESSION_KEY env, `{ key }` → explicit, `false` → off). */
+    encryption?: EncryptionSetting;
+    [key: string]: unknown;
+}
+/** Creates an adapter for a session. Used for custom platforms and tests. */
+export type PlatformAdapterFactory = (platform: SessionPlatform, sessionId: string, accountId: string, opts: SessionOptions) => PlatformAdapter | Promise<PlatformAdapter>;
+export interface SessionLockOptions {
+    /** Enable the cross-process lock file for active sessions (default `true`). */
+    enabled?: boolean;
+    /** Steal a lock from a dead PID on the same host (default `true`). */
+    stealStale?: boolean;
+    /**
+     * Treat locks owned by another host as stale after this many milliseconds.
+     * Default `0` (never steal another host's lock automatically).
+     */
+    staleMs?: number;
+}
+export interface ReconnectPolicy {
+    /** Enable automatic recovery after unexpected `failed`/`offline` states (default `true`). */
+    enabled?: boolean;
+    /** Maximum consecutive reconnect attempts before giving up (default `5`). */
+    maxAttempts?: number;
+    /** First retry delay in milliseconds; doubles on each attempt (default `1000`). */
+    baseDelayMs?: number;
+    /** Upper bound for a retry delay (default `30000`). */
+    maxDelayMs?: number;
+    /** Random jitter fraction applied to each delay, `0`–`1` (default `0.2`). */
+    jitter?: number;
+}
+export interface SessionManagerOptions {
+    dir?: string;
+    onEvent?: (sessionId: string, event: string, data: unknown) => void;
+    /** Encrypt session metadata/auth at rest (`true` → SDK_SESSION_KEY env). */
+    encryption?: EncryptionSetting;
+    /**
+     * Optional adapter factory override (used by the test harness to plug in
+     * in-memory adapters instead of real platform connections). It takes
+     * precedence over both built-in and custom platform adapters.
+     */
+    adapterFactory?: PlatformAdapterFactory;
+    /**
+     * Extra platform adapters keyed by platform name, e.g.
+     * `{ slack: (platform, sessionId, accountId, opts) => new SlackAdapter(...) }`.
+     * Built-in names (`whatsapp`, `telegram`, `discord`) cannot be redefined here.
+     */
+    customPlatforms?: Record<string, PlatformAdapterFactory>;
+    /** Cross-process lock for active sessions. `true`/omitted enables defaults. */
+    lock?: boolean | SessionLockOptions;
+    /** Automatic reconnect policy for unexpectedly failed/offline sessions. */
+    reconnect?: boolean | ReconnectPolicy;
+}
+export interface PlatformAdapter {
+    readonly platform: SessionPlatform;
+    readonly sessionId: string;
+    readonly accountId: string;
+    readonly status: SessionStatus;
+    initialize(): Promise<void>;
+    connect(): Promise<void>;
+    disconnect(): Promise<void>;
+    destroy(): Promise<void>;
+    sendMessage(chatId: string, content: unknown, opts?: unknown): Promise<unknown>;
+    getCapabilities(): string[];
+    /** Optional admin check used by `botAdminOnly` command gates. */
+    isBotAdmin?(chatId: string, raw?: unknown): Promise<boolean>;
+    /** Present on adapters that can receive HTTP webhooks (Telegram, Discord, custom). */
+    handleWebhook?(req: WebhookRequest): Promise<WebhookResponse>;
+    on(event: string, listener: (data: unknown) => void): void;
+    off(event: string, listener: (data: unknown) => void): void;
+}
+export declare function qualifySessionId(platform: SessionPlatform, accountId: string): string;
+export declare function parseSessionId(sessionId: string): {
+    platform: SessionPlatform;
+    accountId: string;
+} | null;
+export declare function validateAccountId(accountId: string): boolean;
+export declare const VALID_TRANSITIONS: Record<SessionStatus, SessionStatus[]>;
+export declare function isValidTransition(from: SessionStatus, to: SessionStatus): boolean;

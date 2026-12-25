@@ -1,0 +1,11 @@
+export type PlatformName = "whatsapp" | "telegram" | "discord";
+export declare function pick(platform: unknown): PlatformName;
+export declare function B(text: unknown, platform?: unknown): string;
+export declare function I(text: unknown, platform?: unknown): string;
+export declare function Code(text: unknown, platform?: unknown): string;
+export declare function Strike(text: unknown, platform?: unknown): string;
+export declare function Link(label: unknown, url: unknown, platform?: unknown): string;
+export declare function Esc(text: unknown): string;
+export declare function sanitize(src: unknown): string;
+export declare function splitSmart(text: unknown, max?: number): string[];
+export declare function stripMd(src: unknown): string;
