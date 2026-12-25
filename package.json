@@ -23,7 +23,7 @@
   "author": "Hashan",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/HashanOx/sdk.git"
+    "url": "git+https://github.com/HashanOx/Multi-platform-sdk.git"
   },
   "main": "dist/cjs/index.js",
   "module": "dist/esm/index.js",
