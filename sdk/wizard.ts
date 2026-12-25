@@ -1,3 +1,5 @@
+import type { PersistentStore } from "./store.js";
+
 export interface WizardStep {
   prompt: string | ((data: Record<string, unknown>) => string);
   key?: string;
@@ -5,6 +7,12 @@ export interface WizardStep {
 }
 
 export type WizardResult = { done: false; text: string } | { done: true; data: Record<string, unknown> };
+
+/** Serializable wizard progress (persisted by WizardRunner when a store is set). */
+export interface WizardState {
+  index: number;
+  data: Record<string, unknown>;
+}
 
 export class Wizard {
   readonly steps: WizardStep[];
@@ -46,26 +54,103 @@ export class Wizard {
   get progress(): { step: number; total: number } {
     return { step: Math.min(this.index + 1, this.steps.length), total: this.steps.length };
   }
+
+  /** Serializable snapshot of the current step index and collected answers. */
+  snapshot(): WizardState {
+    return { index: this.index, data: { ...this.data } };
+  }
+
+  /** Restore a snapshot (e.g. after a restart) so the wizard resumes in place. */
+  restore(state: WizardState | null | undefined): void {
+    const rawIndex = state && Number.isFinite(Number(state.index)) ? Number(state.index) : 0;
+    this.index = Math.max(0, Math.min(this.steps.length, Math.trunc(rawIndex)));
+    this.data = state && state.data && typeof state.data === "object" ? { ...state.data } : {};
+  }
 }
 
 export interface WizardRunnerOptions {
   send: (key: string, text: string) => Promise<unknown>;
   onDone?: (key: string, data: Record<string, unknown>) => Promise<unknown> | unknown;
   timeoutMs?: number;
+  /** Optional persistent store: wizard progress survives restarts and can resume. */
+  store?: PersistentStore;
+  /** Stored wizard sessions older than this are discarded (default 24h; 0 disables). */
+  maxAgeMs?: number;
+  /** Key prefix in the store (default `"wizard:"`). */
+  keyPrefix?: string;
 }
+
+interface StoredWizard extends WizardState {
+  updatedAt: number;
+}
+
+const DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export class WizardRunner {
   private sessions = new Map<string, { wizard: Wizard; timer?: ReturnType<typeof setTimeout> }>();
   private make: () => Wizard;
   private opts: WizardRunnerOptions;
+  private readonly maxAgeMs: number;
+  private readonly keyPrefix: string;
 
   constructor(make: () => Wizard, opts: WizardRunnerOptions) {
     this.make = make;
     this.opts = opts;
+    this.maxAgeMs = opts.maxAgeMs === undefined ? DEFAULT_MAX_AGE_MS : opts.maxAgeMs;
+    this.keyPrefix = opts.keyPrefix || "wizard:";
   }
 
+  private storeKey(id: string): string {
+    return this.keyPrefix + id;
+  }
+
+  private save(id: string): void {
+    if (!this.opts.store) return;
+    const session = this.sessions.get(id);
+    if (!session) return;
+    const snap = session.wizard.snapshot();
+    this.opts.store.set(this.storeKey(id), { ...snap, updatedAt: Date.now() } satisfies StoredWizard);
+  }
+
+  private drop(id: string): void {
+    this.sessions.delete(id);
+    if (this.opts.store) this.opts.store.delete(this.storeKey(id));
+  }
+
+  /** True when `key` has an active wizard (in memory or persisted and not expired). */
   active(key: string): boolean {
-    return this.sessions.has(String(key));
+    const id = String(key);
+    if (this.sessions.has(id)) return true;
+    const stored = this.readStored(id);
+    return !!stored;
+  }
+
+  private readStored(id: string): StoredWizard | null {
+    if (!this.opts.store) return null;
+    const raw = this.opts.store.get<StoredWizard>(this.storeKey(id));
+    if (!raw || typeof raw !== "object") return null;
+    if (this.maxAgeMs > 0 && raw.updatedAt && Date.now() - raw.updatedAt > this.maxAgeMs) {
+      this.opts.store.delete(this.storeKey(id));
+      return null;
+    }
+    return raw;
+  }
+
+  /** Resume a persisted wizard into memory (called lazily by `handle`). */
+  private hydrate(id: string): Wizard | null {
+    const existing = this.sessions.get(id);
+    if (existing) return existing.wizard;
+    const stored = this.readStored(id);
+    if (!stored) return null;
+    const wizard = this.make();
+    wizard.restore({ index: stored.index, data: stored.data || {} });
+    if (wizard.snapshot().index >= wizard.steps.length) {
+      this.opts.store?.delete(this.storeKey(id));
+      return null;
+    }
+    this.sessions.set(id, { wizard });
+    this.arm(id);
+    return wizard;
   }
 
   async start(key: string): Promise<void> {
@@ -78,21 +163,24 @@ export class WizardRunner {
       return;
     }
     this.sessions.set(id, { wizard });
+    this.save(id);
     this.arm(id);
     await this.opts.send(id, (first as { text: string }).text);
   }
 
   async handle(key: string, text: string): Promise<boolean> {
     const id = String(key);
-    const session = this.sessions.get(id);
-    if (!session) return false;
-    const result = session.wizard.next(text);
+    const wizard = this.hydrate(id);
+    if (!wizard) return false;
+    const result = wizard.next(text);
     if (result.done === true) {
-      try { if (session.timer) clearTimeout(session.timer); } catch {}
-      this.sessions.delete(id);
+      const session = this.sessions.get(id);
+      try { if (session?.timer) clearTimeout(session.timer); } catch {}
+      this.drop(id);
       await this.opts.onDone?.(id, (result as { data: Record<string, unknown> }).data);
       return true;
     }
+    this.save(id);
     this.arm(id);
     await this.opts.send(id, (result as { text: string }).text);
     return true;
@@ -101,9 +189,10 @@ export class WizardRunner {
   cancel(key: string): boolean {
     const id = String(key);
     const session = this.sessions.get(id);
-    if (!session) return false;
-    if (session.timer) clearTimeout(session.timer);
-    this.sessions.delete(id);
+    const hadStored = !!this.opts.store?.has(this.storeKey(id));
+    if (!session && !hadStored) return false;
+    if (session?.timer) clearTimeout(session.timer);
+    this.drop(id);
     return true;
   }
 

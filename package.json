@@ -1,6 +1,6 @@
 {
   "name": "@hashan/sdk",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Multi-platform bot SDK in TypeScript: WhatsApp (Baileys), Telegram (grammy), Discord (discord.js) — sessions, plugins, webhooks, unified actions, broadcast, test harness, CLI",
   "keywords": [
     "sdk",

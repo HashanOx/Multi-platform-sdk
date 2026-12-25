@@ -73,6 +73,12 @@ export const auth = authModule;
 export { SessionManager, createSessionManager } from "../sdk/session-manager.js";
 export { AkanoBot, createBot } from "../sdk/bot.js";
 export { CommandRegistry, createCommandRegistry, CommandLoader, createCommandLoader } from "../sdk/commands/index.js";
+export { toSyncCommands, toTelegramCommands, toDiscordCommands, isSyncableCommand } from "../sdk/commands/sync.js";
+export { Logger, createLogger, silentLogger } from "../sdk/logger.js";
+export { PersistentStore, openStore } from "../sdk/store.js";
+export { isEncrypted, encryptString, decryptString, encryptJSON, decryptJSON, resolveEncryptionKey } from "../sdk/crypto.js";
+export { isUnifiedContent, unifiedText, normalizeContent, buildTelegramContent, buildDiscordContent, buildWhatsAppContent } from "../sdk/content.js";
+export { SDK_VERSION } from "../sdk/version.js";
 export { textOf, chatTypeOf } from "../sdk/message.js";
 export { formatMarkdown, markdown, formatFor, escapeTelegramMarkdownV2, normalizeMarkdownFormat } from "../sdk/format.js";
 export { WebhookServer, createWebhookServer, verifyDiscordSignature } from "../sdk/webhook.js";
@@ -130,6 +136,11 @@ export default {
   createTestBot: sdk.createTestBot,
   MemoryAdapter: sdk.MemoryAdapter,
   createMemoryAdapter: sdk.createMemoryAdapter,
+  PersistentStore: sdk.PersistentStore,
+  Logger: sdk.Logger,
+  createLogger: sdk.createLogger,
+  SDK_VERSION: sdk.SDK_VERSION,
+  content: sdk.content,
   loadConfig,
   Config: loadConfig()
 };

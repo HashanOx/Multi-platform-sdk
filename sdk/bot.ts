@@ -3,10 +3,15 @@ import { SessionManager } from "./session-manager.js";
 import { CommandRegistry } from "./commands/registry.js";
 import { CommandLoader } from "./commands/loader.js";
 import { qualifySessionId } from "./session-types.js";
-import { WebhookServer, createWebhookServer } from "./webhook.js";
+import { WebhookServer } from "./webhook.js";
 import type { WebhookRequest, WebhookResponse, WebhookServerOptions } from "./webhook.js";
 import { BroadcastEngine } from "./broadcast.js";
 import type { BroadcastOptions } from "./broadcast.js";
+import { Logger, silentLogger, createLogger } from "./logger.js";
+import type { LogLevel, LogRecord } from "./logger.js";
+import { toSyncCommands } from "./commands/sync.js";
+import type { SyncCommandsOptions, SyncResult } from "./commands/sync.js";
+import { SDK_VERSION } from "./version.js";
 import type {
   SessionPlatform,
   SessionStatus,
@@ -29,6 +34,12 @@ export interface BotOptions {
   admins?: string[];
   premium?: string[];
   onEvent?: (sessionId: string, event: string, data: unknown) => void;
+  /** Structured logger (default: silent). */
+  logger?: Logger;
+  /** Shorthand: create a console logger at this level when `logger` is not set. */
+  logLevel?: LogLevel;
+  /** Custom sink for the logger created from `logLevel`. */
+  logSink?: (record: LogRecord) => void;
 }
 
 export type AddSessionOptions = Omit<SessionOptions, "accountId"> & {
@@ -65,6 +76,53 @@ export interface BotCommands {
   help: (opts?: HelpOptions) => string;
   setPrefix: (prefix: string) => void;
   getPrefix: () => string;
+  /** Push the registry to platform command menus (Telegram setMyCommands, Discord slash commands). */
+  sync: (opts?: SyncCommandsOptions) => Promise<SyncResult[]>;
+}
+
+/** Typed payloads for `bot.on(...)` events (unknown events stay untyped). */
+export interface BotEvents {
+  message: IncomingMessage;
+  command: {
+    command: string;
+    resolved: string;
+    ctx: CommandContext;
+    result: { matched: boolean; result?: unknown; error?: Error };
+    durationMs: number;
+  };
+  "command:executed": { command: string; resolved: string; ctx: CommandContext; result: unknown; durationMs: number };
+  "command:error": { command: string; resolved: string; ctx: CommandContext; error: Error; durationMs: number };
+  "command:duration": { command: string; resolved: string; platform: string; sessionId: string; durationMs: number };
+  unknown: { command: string; ctx: CommandContext; durationMs: number };
+  "commands:loaded": { category: string; count: number };
+  "commands:error": { file: string; error: string };
+  "webhook:listening": { port: number; host: string; basePath: string };
+  "bot:error": { error: Error };
+  error: Error;
+  [event: string]: unknown;
+}
+
+export interface BotMetrics {
+  startedAt: number;
+  messagesReceived: number;
+  commandsExecuted: number;
+  commandErrors: number;
+  unknownCommands: number;
+  webhookRequests: number;
+  errors: number;
+}
+
+export interface BotHealth {
+  ok: boolean;
+  status: "idle" | "running" | "degraded";
+  version: string;
+  startedAt: number;
+  uptimeMs: number;
+  sessions: { total: number; online: number; byStatus: Record<string, number>; list: SessionInfo[] };
+  commands: { total: number; categories: number };
+  webhook: { listening: boolean };
+  memory: { rss: number; heapUsed: number; heapTotal: number };
+  metrics: Omit<BotMetrics, "startedAt">;
 }
 
 export class AkanoBot extends EventEmitter {
@@ -73,16 +131,34 @@ export class AkanoBot extends EventEmitter {
   readonly whatsapp: PlatformHandle;
   readonly telegram: PlatformHandle;
   readonly discord: PlatformHandle;
+  readonly logger: Logger;
+  readonly startedAt: number;
   private shuttingDown = false;
   private webhookServer: WebhookServer | null = null;
+  private counters: BotMetrics;
 
   constructor(opts: BotOptions = {}) {
     super();
+    this.startedAt = Date.now();
+    this.logger =
+      opts.logger ||
+      (opts.logLevel ? createLogger({ level: opts.logLevel, sink: opts.logSink, name: "akano-bot" }) : silentLogger);
+    this.counters = {
+      startedAt: this.startedAt,
+      messagesReceived: 0,
+      commandsExecuted: 0,
+      commandErrors: 0,
+      unknownCommands: 0,
+      webhookRequests: 0,
+      errors: 0
+    };
+
     const sessionsDir = opts.sessions?.dir || opts.sessions?.directory || "./sessions";
     this.session = new SessionManager({
       dir: sessionsDir,
       onEvent: opts.onEvent,
-      adapterFactory: opts.sessions?.adapterFactory
+      adapterFactory: opts.sessions?.adapterFactory,
+      encryption: opts.sessions?.encryption
     });
 
     const prefix = opts.commands?.prefix ?? opts.prefix ?? ".";
@@ -96,8 +172,14 @@ export class AkanoBot extends EventEmitter {
       dir: opts.commands?.dir,
       registry,
       watch: opts.commands?.watch,
-      onLoad: (cat, count) => this.emit("commands:loaded", { category: cat, count }),
-      onError: (file, err) => this.emit("commands:error", { file, error: String(err.message) })
+      onLoad: (cat, count) => {
+        this.logger.debug("commands loaded", { category: cat, count });
+        this.emit("commands:loaded", { category: cat, count });
+      },
+      onError: (file, err) => {
+        this.logger.error("commands error", { file, error: String(err.message) });
+        this.emit("commands:error", { file, error: String(err.message) });
+      }
     });
 
     this.commands = {
@@ -117,7 +199,8 @@ export class AkanoBot extends EventEmitter {
       parse: (text: unknown, p?: string) => registry.parse(text, p),
       help: (o?: HelpOptions) => registry.getHelp(o),
       setPrefix: (p: string) => registry.setPrefix(p),
-      getPrefix: () => registry.getPrefix()
+      getPrefix: () => registry.getPrefix(),
+      sync: (o?: SyncCommandsOptions) => this.syncCommands(o)
     };
 
     const makeHandle = (platform: SessionPlatform): PlatformHandle => ({
@@ -139,6 +222,13 @@ export class AkanoBot extends EventEmitter {
       "failed", "destroyed", "stopped", "started", "message_update"
     ]) {
       this.session.on(evt, (data: any) => {
+        if (evt === "error" || evt === "failed") {
+          this.logger.error("session " + evt, { sessionId: data?.sessionId, detail: data?.error || data?.message });
+        } else if (evt === "ready" || evt === "started") {
+          this.logger.info("session " + evt, { sessionId: data?.sessionId });
+        } else {
+          this.logger.debug("session " + evt, { sessionId: data?.sessionId, status: data?.status });
+        }
         this.emit("session:" + evt, data);
       });
     }
@@ -149,9 +239,37 @@ export class AkanoBot extends EventEmitter {
     });
   }
 
+  // --- typed EventEmitter overloads -------------------------------------
+  on<K extends keyof BotEvents>(event: K, listener: (payload: BotEvents[K]) => void): this;
+  on(event: string | symbol, listener: (...args: any[]) => void): this;
+  on(event: string | symbol, listener: (...args: any[]) => void): this {
+    return super.on(event, listener) as this;
+  }
+
+  once<K extends keyof BotEvents>(event: K, listener: (payload: BotEvents[K]) => void): this;
+  once(event: string | symbol, listener: (...args: any[]) => void): this;
+  once(event: string | symbol, listener: (...args: any[]) => void): this {
+    return super.once(event, listener) as this;
+  }
+
+  off<K extends keyof BotEvents>(event: K, listener: (payload: BotEvents[K]) => void): this;
+  off(event: string | symbol, listener: (...args: any[]) => void): this;
+  off(event: string | symbol, listener: (...args: any[]) => void): this {
+    return super.off(event, listener) as this;
+  }
+
+  emit<K extends keyof BotEvents>(event: K, payload: BotEvents[K]): boolean;
+  emit(event: string | symbol, ...args: any[]): boolean;
+  emit(event: string | symbol, ...args: any[]): boolean {
+    return super.emit(event, ...args);
+  }
+
   private safeError(err: unknown): void {
-    const data = { error: err instanceof Error ? err : new Error(String(err)) };
-    if (this.listenerCount("error") > 0) this.emit("error", data.error);
+    const error = err instanceof Error ? err : new Error(String(err));
+    this.counters.errors++;
+    this.logger.error("bot error", { error: error.message });
+    const data = { error };
+    if (this.listenerCount("error") > 0) this.emit("error", error);
     this.emit("bot:error", data);
   }
 
@@ -183,6 +301,13 @@ export class AkanoBot extends EventEmitter {
     const sessionOpts = this.session.getSessionOptions(msg.sessionId);
     const prefix = (sessionOpts && typeof sessionOpts.prefix === "string" ? sessionOpts.prefix : undefined) ?? this.commands.registry.getPrefix();
 
+    this.counters.messagesReceived++;
+    this.logger.debug("message received", {
+      platform: msg.platform,
+      sessionId: msg.sessionId,
+      chatId: msg.chat?.id,
+      senderId: msg.sender?.id
+    });
     this.emit("message", msg);
 
     const parsed = msg.command
@@ -222,15 +347,45 @@ export class AkanoBot extends EventEmitter {
       raw: msg.raw
     };
 
+    const startedAt = Date.now();
     const result = await this.commands.registry.execute(ctx);
+    const durationMs = Date.now() - startedAt;
+    const resolved = cmd ? cmd.name : parsed.command;
+
     if (!result.matched) {
-      this.emit("unknown", { command: parsed.command, ctx });
-    } else if (result.error) {
-      this.emit("command", { command: parsed.command, resolved: cmd ? cmd.name : parsed.command, ctx, result });
-      this.emit("command:error", { command: parsed.command, resolved: cmd ? cmd.name : parsed.command, ctx, error: result.error });
+      this.counters.unknownCommands++;
+      this.logger.debug("unknown command", { command: parsed.command, platform: msg.platform });
+      this.emit("unknown", { command: parsed.command, ctx, durationMs });
+      return result;
+    }
+
+    this.emit("command:duration", {
+      command: parsed.command,
+      resolved,
+      platform: msg.platform,
+      sessionId: msg.sessionId,
+      durationMs
+    });
+
+    if (result.error) {
+      this.counters.commandErrors++;
+      this.logger.warn("command failed", {
+        command: resolved,
+        platform: msg.platform,
+        durationMs,
+        error: result.error.message
+      });
+      this.emit("command", { command: parsed.command, resolved, ctx, result, durationMs });
+      this.emit("command:error", { command: parsed.command, resolved, ctx, error: result.error, durationMs });
     } else {
-      this.emit("command", { command: parsed.command, resolved: cmd ? cmd.name : parsed.command, ctx, result });
-      this.emit("command:executed", { command: parsed.command, resolved: cmd ? cmd.name : parsed.command, ctx, result: result.result });
+      this.counters.commandsExecuted++;
+      this.logger.info("command executed", {
+        command: resolved,
+        platform: msg.platform,
+        durationMs
+      });
+      this.emit("command", { command: parsed.command, resolved, ctx, result, durationMs });
+      this.emit("command:executed", { command: parsed.command, resolved, ctx, result: result.result, durationMs });
     }
     return result;
   }
@@ -288,13 +443,23 @@ export class AkanoBot extends EventEmitter {
   /**
    * Start an HTTP server that receives platform webhooks and routes them to
    * the matching session adapter (`/webhooks/telegram/:accountId`,
-   * `/webhooks/discord/:accountId`, `GET /webhooks/health`).
+   * `/webhooks/discord/:accountId`, `GET /webhooks/health`, `GET /webhooks/metrics`).
    */
   async startWebhookServer(opts: WebhookServerOptions = {}): Promise<{ port: number; host: string; basePath: string }> {
     if (this.webhookServer) await this.webhookServer.close();
-    const server = createWebhookServer(this, opts);
+    const userOnRequest = opts.onRequest;
+    const server = new WebhookServer(this, {
+      ...opts,
+      onRequest: (info) => {
+        this.counters.webhookRequests++;
+        try {
+          userOnRequest?.(info);
+        } catch {}
+      }
+    });
     this.webhookServer = server;
     const info = await server.listen(opts.port, opts.host);
+    this.logger.info("webhook server listening", info);
     this.emit("webhook:listening", info);
     return info;
   }
@@ -313,13 +478,107 @@ export class AkanoBot extends EventEmitter {
    * signature can be verified.
    */
   async handleWebhookRequest(req: WebhookRequest, opts: WebhookServerOptions = {}): Promise<WebhookResponse> {
+    this.counters.webhookRequests++;
     const server = new WebhookServer(this, opts);
     return server.handleRequest(req);
   }
 
   /** Create a cross-platform broadcast engine bound to this bot. */
   createBroadcast(opts: BroadcastOptions = {}): BroadcastEngine {
-    return new BroadcastEngine(this, opts);
+    return new BroadcastEngine(this, { logger: this.logger, ...opts });
+  }
+
+  /**
+   * Push the command registry to platform command menus: Telegram
+   * `setMyCommands` and Discord application slash commands.
+   */
+  async syncCommands(opts: SyncCommandsOptions = {}): Promise<SyncResult[]> {
+    const platforms = opts.platforms && opts.platforms.length
+      ? opts.platforms
+      : (["whatsapp", "telegram", "discord"] as SessionPlatform[]);
+    const all = this.commands.registry.listCommands();
+    const results: SyncResult[] = [];
+    for (const session of this.session.listSessions()) {
+      if (!platforms.includes(session.platform)) continue;
+      const adapter = this.session.getSession(session.sessionId) as
+        | (PlatformAdapter & { syncCommands?: (commands: unknown[], o?: unknown) => Promise<{ count?: number }> })
+        | null;
+      if (!adapter || typeof adapter.syncCommands !== "function") {
+        results.push({
+          sessionId: session.sessionId,
+          platform: session.platform,
+          ok: false,
+          error: "syncCommands is not supported on this adapter"
+        });
+        continue;
+      }
+      const commands = toSyncCommands(all, session.platform, opts);
+      try {
+        const out = await adapter.syncCommands(commands, opts);
+        const count = out && typeof out.count === "number" ? out.count : commands.length;
+        this.logger.info("commands synced", { sessionId: session.sessionId, count });
+        results.push({ sessionId: session.sessionId, platform: session.platform, ok: true, count });
+      } catch (e: any) {
+        const error = String(e?.message || e);
+        this.logger.warn("command sync failed", { sessionId: session.sessionId, error });
+        results.push({ sessionId: session.sessionId, platform: session.platform, ok: false, error });
+      }
+    }
+    return results;
+  }
+
+  /** Snapshot of runtime counters. */
+  metrics(): Omit<BotMetrics, "startedAt"> & { uptimeMs: number } {
+    return {
+      messagesReceived: this.counters.messagesReceived,
+      commandsExecuted: this.counters.commandsExecuted,
+      commandErrors: this.counters.commandErrors,
+      unknownCommands: this.counters.unknownCommands,
+      webhookRequests: this.counters.webhookRequests,
+      errors: this.counters.errors,
+      uptimeMs: Date.now() - this.startedAt
+    };
+  }
+
+  /** Health/status snapshot for monitoring endpoints (`GET /webhooks/health`). */
+  health(): BotHealth {
+    const sessions = this.session.listSessions();
+    const byStatus: Record<string, number> = {};
+    let online = 0;
+    for (const s of sessions) {
+      byStatus[s.status] = (byStatus[s.status] || 0) + 1;
+      if (s.status === "online") online++;
+    }
+    let commands = 0;
+    try {
+      commands = this.commands.registry.listCommands().length;
+    } catch {}
+    let categories = 0;
+    try {
+      categories = this.commands.registry.listCategories().length;
+    } catch {}
+    const mem = process.memoryUsage();
+    const anyFailed = sessions.some((s) => s.status === "failed");
+    const status = sessions.length === 0 ? "idle" : anyFailed && online === 0 ? "degraded" : "running";
+    return {
+      ok: status !== "degraded",
+      status,
+      version: SDK_VERSION,
+      startedAt: this.startedAt,
+      uptimeMs: Date.now() - this.startedAt,
+      sessions: { total: sessions.length, online, byStatus, list: sessions },
+      commands: { total: commands, categories },
+      webhook: { listening: !!this.webhookServer?.listening },
+      memory: { rss: mem.rss, heapUsed: mem.heapUsed, heapTotal: mem.heapTotal },
+      metrics: {
+        messagesReceived: this.counters.messagesReceived,
+        commandsExecuted: this.counters.commandsExecuted,
+        commandErrors: this.counters.commandErrors,
+        unknownCommands: this.counters.unknownCommands,
+        webhookRequests: this.counters.webhookRequests,
+        errors: this.counters.errors
+      }
+    };
   }
 
   getStatus(sessionId: string): SessionStatus | null {

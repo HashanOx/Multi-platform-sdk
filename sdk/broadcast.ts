@@ -3,6 +3,7 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import type { PlatformAdapter, SessionInfo, SessionPlatform } from "./session-types.js";
 import { qualifySessionId } from "./session-types.js";
+import type { Logger } from "./logger.js";
 
 export interface BroadcastRecipient {
   platform: SessionPlatform;
@@ -36,6 +37,8 @@ export interface BroadcastItemResult {
   messageId?: string | null;
   error?: string;
   reason?: string;
+  /** True when the item was already completed in a previous (resumed) run. */
+  resumed?: boolean;
 }
 
 export interface BroadcastProgress {
@@ -56,11 +59,17 @@ export interface BroadcastResult {
   startedAt: number;
   finishedAt: number;
   durationMs: number;
+  /** Job id (use with `stateFile` + `resume: true` to continue after a crash). */
+  jobId: string;
 }
 
 export interface BroadcastOptions {
-  /** Messages per second (default 5; 0 disables throttling). */
+  /** Global messages per second (default 5; 0 disables throttling). */
   ratePerSecond?: number;
+  /** Per-platform messages per second; overrides the global rate for that platform. */
+  platformRateLimits?: Partial<Record<SessionPlatform, number>>;
+  /** Parallel workers (default 1). Throttling still applies across workers. */
+  concurrency?: number;
   /** Retries per recipient after the first failure (default 2). */
   maxRetries?: number;
   /** Base retry delay in ms, doubled each attempt (default 500). */
@@ -75,6 +84,14 @@ export interface BroadcastOptions {
   optOutPatterns?: RegExp[];
   /** Called after every recipient is processed. */
   onProgress?: (progress: BroadcastProgress) => void;
+  /** Checkpoint file: records per-recipient results so a job can be resumed. */
+  stateFile?: string;
+  /** Continue a previous job recorded in `stateFile` (skips already-completed chats). */
+  resume?: boolean;
+  /** Explicit job id (default generated). */
+  jobId?: string;
+  /** Optional structured logger. */
+  logger?: Logger;
 }
 
 /** Anything bot-shaped: `AkanoBot`, or a stub with `getSession` / `listSessions`. */
@@ -83,6 +100,22 @@ export interface BroadcastBotLike {
   listSessions(): SessionInfo[];
   on?(event: string, listener: (...args: any[]) => void): unknown;
   off?(event: string, listener: (...args: any[]) => void): unknown;
+}
+
+interface CheckpointEntry {
+  status: "sent" | "failed" | "skipped";
+  attempts: number;
+  messageId?: string | null;
+  reason?: string;
+  error?: string;
+  at: number;
+}
+
+interface Checkpoint {
+  jobId: string;
+  createdAt: number;
+  updatedAt: number;
+  completed: Record<string, CheckpointEntry>;
 }
 
 const DEFAULT_OPT_OUT: RegExp[] = [/^\/(stop|unsubscribe|optout|opt-out)$/i, /^stop$/i];
@@ -122,28 +155,41 @@ function renderTemplate(tpl: string, vars: Record<string, string>): string {
 }
 
 /**
- * Cross-platform broadcast engine with throttling, retries, opt-out list and
- * per-recipient results.
- *
- * ```js
- * const broadcast = bot.createBroadcast({ ratePerSecond: 8, optOutFile: "./data/optouts.json" })
- * broadcast.attach() // auto opt-out on "/stop"
- * const result = await broadcast.broadcast(
- *   [{ platform: "telegram", chatId: "123", name: "Ada" }],
- *   "Hi {name}, we shipped v2!"
- * )
- * ```
+ * Reservation-based rate limiter. `wait()` claims the next send slot, so
+ * concurrent workers never exceed the configured rate.
+ */
+class SlotLimiter {
+  private nextAt = 0;
+  private readonly intervalMs: number;
+
+  constructor(ratePerSecond: number) {
+    this.intervalMs = ratePerSecond > 0 ? 1000 / ratePerSecond : 0;
+  }
+
+  async wait(): Promise<void> {
+    if (this.intervalMs <= 0) return;
+    const now = Date.now();
+    const slot = Math.max(now, this.nextAt);
+    this.nextAt = slot + this.intervalMs;
+    if (slot > now) await sleep(slot - now);
+  }
+}
+
+/**
+ * Cross-platform broadcast engine with throttling (global + per-platform),
+ * concurrency, retries, opt-outs, checkpoint/resume and per-recipient results.
+ * Accepts unified rich content (`{ image, caption, buttons }`, etc.) as well as
+ * plain strings.
  */
 export class BroadcastEngine extends EventEmitter {
   readonly bot: BroadcastBotLike;
   private readonly opts: BroadcastOptions;
   private optOuts = new Set<string>();
-  private lastSendAt = 0;
 
   constructor(bot: BroadcastBotLike, opts: BroadcastOptions = {}) {
     super();
     this.bot = bot;
-    this.opts = { ratePerSecond: 5, maxRetries: 2, retryDelayMs: 500, dedupe: true, ...opts };
+    this.opts = { ratePerSecond: 5, maxRetries: 2, retryDelayMs: 500, dedupe: true, concurrency: 1, ...opts };
     if (this.opts.optOutFile) this.loadOptOuts(this.opts.optOutFile);
   }
 
@@ -212,10 +258,7 @@ export class BroadcastEngine extends EventEmitter {
     };
   }
 
-  private async resolveContent(
-    message: string | BroadcastMessage,
-    recipient: BroadcastRecipient
-  ): Promise<unknown> {
+  private async resolveContent(message: string | BroadcastMessage, recipient: BroadcastRecipient): Promise<unknown> {
     const vars: Record<string, string> = {
       name: recipient.name ?? "",
       chatId: recipient.chatId,
@@ -259,18 +302,34 @@ export class BroadcastEngine extends EventEmitter {
     return { sessionId, adapter };
   }
 
-  private async throttle(ratePerSecond: number): Promise<void> {
-    if (!ratePerSecond || ratePerSecond <= 0) return;
-    const interval = 1000 / ratePerSecond;
+  private loadCheckpoint(file: string, resume: boolean): Checkpoint | null {
+    try {
+      if (!fs.existsSync(file)) return null;
+      const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Checkpoint;
+      if (!raw || typeof raw !== "object" || typeof raw.completed !== "object") return null;
+      if (!resume) return null;
+      return raw;
+    } catch {
+      return null;
+    }
+  }
+
+  private saveCheckpoint(file: string, cp: Checkpoint, lastSaveAt: number): number {
     const now = Date.now();
-    const wait = Math.max(0, interval - (now - this.lastSendAt));
-    if (wait > 0) await sleep(wait);
-    this.lastSendAt = Date.now();
+    if (now - lastSaveAt < 150) return lastSaveAt;
+    try {
+      cp.updatedAt = now;
+      fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
+      const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(cp, null, 2));
+      fs.renameSync(tmp, file);
+    } catch {}
+    return now;
   }
 
   /**
-   * Send one message to many recipients. Never throws for per-recipient
-   * failures — inspect the returned `results` instead.
+   * Send one message to many recipients. Per-recipient failures never throw —
+   * inspect the returned `results`.
    */
   async broadcast(
     recipients: BroadcastRecipient[],
@@ -282,7 +341,10 @@ export class BroadcastEngine extends EventEmitter {
     const rate = opts.ratePerSecond ?? 5;
     const maxRetries = Math.max(0, opts.maxRetries ?? 2);
     const retryDelayMs = Math.max(0, opts.retryDelayMs ?? 500);
+    const concurrency = Math.min(50, Math.max(1, Math.trunc(opts.concurrency ?? 1)));
+    const jobId = opts.jobId || `job-${startedAt}-${Math.random().toString(36).slice(2, 8)}`;
 
+    // Dedupe recipients, keeping their order.
     const queue: BroadcastRecipient[] = [];
     const seen = new Set<string>();
     for (const raw of recipients || []) {
@@ -295,74 +357,139 @@ export class BroadcastEngine extends EventEmitter {
       }
       queue.push(recipient);
     }
-
     const total = queue.length;
-    const results: BroadcastItemResult[] = [];
+
+    // Checkpoint setup (resumable jobs).
+    const stateFile = opts.stateFile;
+    let checkpoint: Checkpoint | null = null;
+    if (stateFile) {
+      const existing = this.loadCheckpoint(stateFile, !!opts.resume);
+      checkpoint = existing || { jobId, createdAt: startedAt, updatedAt: startedAt, completed: {} };
+      let lastSaveAt = 0;
+      if (!existing) {
+        try {
+          fs.mkdirSync(path.dirname(path.resolve(stateFile)), { recursive: true });
+          fs.writeFileSync(stateFile, JSON.stringify(checkpoint, null, 2));
+        } catch {}
+      }
+      void lastSaveAt;
+    }
+    let lastCheckpointSave = 0;
+    const persistCheckpoint = (force = false): void => {
+      if (!stateFile || !checkpoint) return;
+      if (force) lastCheckpointSave = 0;
+      lastCheckpointSave = this.saveCheckpoint(stateFile, checkpoint, lastCheckpointSave);
+    };
+
+    const globalLimiter = new SlotLimiter(rate);
+    const platformLimiters = new Map<SessionPlatform, SlotLimiter>();
+    for (const [platform, platformRate] of Object.entries(opts.platformRateLimits || {})) {
+      if (typeof platformRate === "number") {
+        platformLimiters.set(platform as SessionPlatform, new SlotLimiter(platformRate));
+      }
+    }
+    const limiterFor = (platform: SessionPlatform): SlotLimiter => platformLimiters.get(platform) || globalLimiter;
+
+    const results: Array<BroadcastItemResult | undefined> = new Array(total);
     let sent = 0;
     let failed = 0;
     let skipped = 0;
+    let cursor = 0;
+    let stopFlag = false;
+    let fatal: unknown;
 
-    const finish = (index: number, result: BroadcastItemResult): void => {
-      results.push(result);
+    const finish = (index: number, result: BroadcastItemResult, cpKey?: string): void => {
+      results[index] = result;
       if (result.status === "sent") sent++;
       else if (result.status === "failed") failed++;
       else skipped++;
+      if (checkpoint && cpKey && !result.resumed) {
+        checkpoint.completed[cpKey] = {
+          status: result.status,
+          attempts: result.attempts,
+          ...(result.messageId !== undefined ? { messageId: result.messageId } : {}),
+          ...(result.reason ? { reason: result.reason } : {}),
+          ...(result.error ? { error: result.error } : {}),
+          at: Date.now()
+        };
+        persistCheckpoint();
+      }
+      const progress: BroadcastProgress = { index, total, result, sent, failed, skipped };
       try {
-        opts.onProgress?.({ index, total, result, sent, failed, skipped });
+        opts.onProgress?.(progress);
       } catch {}
-      this.emit("progress", { index, total, result, sent, failed, skipped });
+      this.emit("progress", progress);
+      if (result.status === "failed" && opts.stopOnError) stopFlag = true;
     };
 
-    for (let i = 0; i < queue.length; i++) {
-      const recipient = queue[i];
-      if (this.optOuts.has(optOutKey(recipient.platform, recipient.chatId))) {
-        finish(i, {
-          platform: recipient.platform,
-          chatId: recipient.chatId,
-          ...(recipient.sessionId ? { sessionId: recipient.sessionId } : {}),
-          status: "skipped",
-          attempts: 0,
-          reason: "opted_out"
-        });
-        continue;
+    const processOne = async (index: number): Promise<void> => {
+      const recipient = queue[index];
+      const key = optOutKey(recipient.platform, recipient.chatId);
+      const base = { platform: recipient.platform, chatId: recipient.chatId };
+
+      // Resume: skip items already completed in a previous run.
+      if (checkpoint && opts.resume) {
+        const done = checkpoint.completed[key];
+        if (done && (done.status === "sent" || done.status === "skipped")) {
+          finish(index, {
+            ...base,
+            status: done.status,
+            attempts: done.attempts || 0,
+            ...(done.messageId !== undefined ? { messageId: done.messageId } : {}),
+            ...(done.reason ? { reason: done.reason } : {}),
+            resumed: true
+          });
+          return;
+        }
+      }
+
+      if (this.optOuts.has(key)) {
+        finish(index, { ...base, status: "skipped", attempts: 0, reason: "opted_out" }, key);
+        return;
       }
 
       const resolved = this.resolveSession(recipient);
       if (!resolved.adapter) {
-        finish(i, {
-          platform: recipient.platform,
-          chatId: recipient.chatId,
-          ...(resolved.sessionId ? { sessionId: resolved.sessionId } : {}),
-          status: "skipped",
-          attempts: 0,
-          reason: resolved.reason || "no_session"
-        });
-        continue;
+        finish(
+          index,
+          {
+            ...base,
+            ...(resolved.sessionId ? { sessionId: resolved.sessionId } : {}),
+            status: "skipped",
+            attempts: 0,
+            reason: resolved.reason || "no_session"
+          },
+          key
+        );
+        return;
       }
 
       let content: unknown;
       try {
         content = await this.resolveContent(message, recipient);
       } catch (e: any) {
-        finish(i, {
-          platform: recipient.platform,
-          chatId: recipient.chatId,
-          sessionId: resolved.sessionId,
-          status: "failed",
-          attempts: 0,
-          error: "render: " + String(e?.message || e)
-        });
-        if (opts.stopOnError) break;
-        continue;
+        finish(
+          index,
+          {
+            ...base,
+            sessionId: resolved.sessionId,
+            status: "failed",
+            attempts: 0,
+            error: "render: " + String(e?.message || e)
+          },
+          key
+        );
+        return;
       }
 
       const maxAttempts = 1 + maxRetries;
       let attempts = 0;
       let messageId: string | null = null;
       let lastError: unknown;
+      const limiter = limiterFor(recipient.platform);
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         attempts = attempt;
-        await this.throttle(rate);
+        await limiter.wait();
         try {
           const out = await resolved.adapter.sendMessage(recipient.chatId, content);
           messageId = extractMessageId(out);
@@ -377,26 +504,57 @@ export class BroadcastEngine extends EventEmitter {
       }
 
       if (lastError === undefined) {
-        finish(i, {
-          platform: recipient.platform,
-          chatId: recipient.chatId,
-          sessionId: resolved.sessionId,
-          status: "sent",
-          attempts,
-          messageId
-        });
+        finish(
+          index,
+          { ...base, sessionId: resolved.sessionId, status: "sent", attempts, messageId },
+          key
+        );
       } else {
-        finish(i, {
-          platform: recipient.platform,
-          chatId: recipient.chatId,
-          sessionId: resolved.sessionId,
-          status: "failed",
-          attempts,
-          error: String((lastError as any)?.message || lastError)
-        });
-        if (opts.stopOnError) break;
+        finish(
+          index,
+          {
+            ...base,
+            sessionId: resolved.sessionId,
+            status: "failed",
+            attempts,
+            error: String((lastError as any)?.message || lastError)
+          },
+          key
+        );
       }
+    };
+
+    try {
+      const workers: Promise<void>[] = [];
+      for (let w = 0; w < Math.min(concurrency, Math.max(1, total)); w++) {
+        workers.push(
+          (async () => {
+            while (!stopFlag && !fatal) {
+              const i = cursor++;
+              if (i >= total) break;
+              await processOne(i);
+            }
+          })()
+        );
+      }
+      await Promise.all(workers);
+    } catch (e) {
+      fatal = e;
     }
+    if (fatal) throw fatal;
+
+    // Include jobs completed before a crash that were not in this queue? No —
+    // results cover this queue; resumed entries are flagged.
+    const finalResults = results.filter((r): r is BroadcastItemResult => !!r);
+    persistCheckpoint(true);
+    opts.logger?.info?.("broadcast finished", {
+      jobId: checkpoint?.jobId || jobId,
+      total,
+      sent,
+      failed,
+      skipped,
+      durationMs: Date.now() - startedAt
+    });
 
     const finishedAt = Date.now();
     return {
@@ -404,10 +562,11 @@ export class BroadcastEngine extends EventEmitter {
       sent,
       failed,
       skipped,
-      results,
+      results: finalResults,
       startedAt,
       finishedAt,
-      durationMs: finishedAt - startedAt
+      durationMs: finishedAt - startedAt,
+      jobId: checkpoint?.jobId || jobId
     };
   }
 }

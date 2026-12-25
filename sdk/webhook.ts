@@ -23,6 +23,10 @@ export interface WebhookAdapter extends PlatformAdapter {
 export interface WebhookBotLike {
   getSession(sessionId: string): PlatformAdapter | null;
   listSessions?(): SessionInfo[];
+  /** Optional health snapshot (AkanoBot provides this). */
+  health?(): unknown;
+  /** Optional metrics snapshot (AkanoBot provides this). */
+  metrics?(): unknown;
 }
 
 export interface WebhookServerOptions {
@@ -170,7 +174,30 @@ export class WebhookServer {
         platform: s.platform,
         status: s.status
       }));
-      send(jsonResponse(200, { ok: true, sessions }));
+      let health: unknown;
+      try {
+        health = typeof this.bot.health === "function" ? this.bot.health() : undefined;
+      } catch {}
+      let metrics: unknown;
+      try {
+        metrics = typeof this.bot.metrics === "function" ? this.bot.metrics() : undefined;
+      } catch {}
+      send(
+        jsonResponse(200, {
+          ok: true,
+          sessions,
+          ...(health !== undefined ? { health } : {}),
+          ...(metrics !== undefined ? { metrics } : {})
+        })
+      );
+      return;
+    }
+    if (method === "GET" && (pathname === `${this.basePath}/metrics` || pathname === "/metrics")) {
+      let metrics: unknown = {};
+      try {
+        metrics = typeof this.bot.metrics === "function" ? this.bot.metrics() : {};
+      } catch {}
+      send(jsonResponse(200, { ok: true, ...(metrics as object) }));
       return;
     }
     if (method !== "POST") {

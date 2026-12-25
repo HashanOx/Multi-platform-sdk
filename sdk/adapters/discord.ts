@@ -5,6 +5,8 @@ import type { IncomingMessageFields } from "../message.js";
 import { textOf } from "../message.js";
 import { scheduleTyping } from "../actions.js";
 import { headerOf, verifyDiscordSignature } from "../webhook.js";
+import { isUnifiedContent, normalizeContent, buildDiscordContent } from "../content.js";
+import type { SyncCommand, DiscordSyncOptions } from "../commands/sync.js";
 import type { WebhookRequest, WebhookResponse } from "../webhook.js";
 
 export interface DiscordWebhookOptions {
@@ -40,6 +42,7 @@ export class DiscordAdapter extends BaseAdapter {
   private readonly intentsOverride?: any;
   private readonly webhookMode: boolean;
   private readonly publicKey: string;
+  private readonly applicationId: string;
   private readonly sentMessages = new Map<string, any>();
 
   constructor(sessionId: string, accountId: string, opts: Partial<SessionOptions> = {}) {
@@ -53,6 +56,7 @@ export class DiscordAdapter extends BaseAdapter {
       rawWh && typeof rawWh === "object" ? (rawWh as DiscordWebhookOptions) : {};
     this.webhookMode = opts.mode === "webhook" || !!rawWh;
     this.publicKey = String(whObj.publicKey || opts.publicKey || "");
+    this.applicationId = String((whObj as any).applicationId || opts.applicationId || "");
   }
 
   /** True when this adapter receives HTTP interactions instead of a gateway connection. */
@@ -103,6 +107,13 @@ export class DiscordAdapter extends BaseAdapter {
       }
     });
     client.on("messageUpdate", (msg: any) => this.emitEvent("message_update", msg));
+    client.on("interactionCreate", (interaction: any) => {
+      try {
+        this.handleGatewayInteraction(interaction);
+      } catch (e: any) {
+        this.emitEvent("error", { message: "interaction: " + String(e?.message || e) });
+      }
+    });
     client.on("error", (err: Error) => {
       if (this.status === "stopped" || this.status === "stopping") return;
       this.emitEvent("error", { message: err.message });
@@ -150,6 +161,18 @@ export class DiscordAdapter extends BaseAdapter {
       },
       reply: async (content: unknown, opts?: unknown) => {
         const extra = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
+        if (isUnifiedContent(content)) {
+          const merged = content.replyTo === undefined ? { ...content, replyTo: msgId } : content;
+          try {
+            if (typeof msg.reply === "function") {
+              const payload = adapter.discordPayload(merged, opts);
+              const r = await msg.reply(payload);
+              adapter.rememberSent(chatId, r);
+              return r;
+            }
+          } catch {}
+          return adapter.sendContent(chatId, merged, opts);
+        }
         try {
           if (typeof msg.reply === "function") {
             const r = await msg.reply({ content: textOf(content), ...extra });
@@ -160,7 +183,9 @@ export class DiscordAdapter extends BaseAdapter {
         return adapter.sendMessage(chatId, content, opts);
       },
       send: async (content: unknown, opts?: unknown) => {
-        const r = await adapter.sendChannel(channel || chatId, content, opts);
+        const r = isUnifiedContent(content)
+          ? await adapter.sendContent(chatId, content, opts)
+          : await adapter.sendChannel(channel || chatId, content, opts);
         adapter.rememberSent(chatId, r);
         return r;
       },
@@ -310,20 +335,18 @@ export class DiscordAdapter extends BaseAdapter {
     let replied = false;
 
     const patchOriginal = async (content: unknown, opts?: unknown) => {
-      const extra = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
       const res = await fetch(`${apiBase}/webhooks/${appId}/${token}/messages/@original`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ content: textOf(content), ...extra })
+        body: JSON.stringify(adapter.discordPayload(content, opts, false))
       });
       return res.ok ? res.json().catch(() => undefined) : undefined;
     };
     const followup = async (content: unknown, opts?: unknown) => {
-      const extra = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
       const res = await fetch(`${apiBase}/webhooks/${appId}/${token}?wait=true`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ content: textOf(content), ...extra })
+        body: JSON.stringify(adapter.discordPayload(content, opts, false))
       });
       return res.ok ? res.json().catch(() => undefined) : undefined;
     };
@@ -420,13 +443,146 @@ export class DiscordAdapter extends BaseAdapter {
     this.removeAllListeners();
   }
 
+  /** Build a Discord message payload from unified content (or legacy text). */
+  private discordPayload(content: unknown, opts?: unknown, keepFiles = true): Record<string, unknown> {
+    const extra = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
+    if (isUnifiedContent(content)) {
+      const c = normalizeContent(content, "discord");
+      const payload = buildDiscordContent(c) as Record<string, unknown>;
+      if (c.replyTo) payload.messageReference = String(c.replyTo);
+      if (!keepFiles && payload.files) delete payload.files;
+      return { ...payload, ...extra };
+    }
+    return { content: textOf(content), ...extra };
+  }
+
+  /** Send unified rich content (text/markdown/media/buttons) on Discord. */
+  async sendContent(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
+    const payload = this.discordPayload(content, opts, true);
+    return this.dispatchPayload(String(chatId), payload, true);
+  }
+
+  private async dispatchPayload(channelId: string, payload: Record<string, unknown>, allowFiles: boolean): Promise<unknown> {
+    if (this.webhookMode) {
+      if (!this.rest) throw new Error("Discord not connected");
+      const files = allowFiles && Array.isArray(payload.files) ? (payload.files as Array<{ attachment: Buffer; name: string }>) : [];
+      const { files: _files, ...body } = payload;
+      const request: any = { body };
+      if (files.length) request.files = files.map((f) => ({ name: f.name, data: f.attachment }));
+      return this.rest.post(Routes.channelMessages(channelId), request);
+    }
+    if (!this.client) throw new Error("Discord not connected");
+    const channel = await this.client.channels.fetch(channelId).catch(() => null);
+    if (!channel || typeof (channel as any).send !== "function") {
+      throw new Error("Discord channel not found or not text-based");
+    }
+    return (channel as any).send(payload);
+  }
+
+  private handleGatewayInteraction(interaction: any): void {
+    if (!interaction) return;
+    const isSlash = typeof interaction.isChatInputCommand === "function" && interaction.isChatInputCommand();
+    const isComponent = typeof interaction.isMessageComponent === "function" && interaction.isMessageComponent();
+    if (!isSlash && !isComponent) return;
+    const name = isSlash ? String(interaction.commandName || "") : String(interaction.customId || "");
+    if (!name) return;
+    const args = isSlash ? flattenInteractionArgs(interaction.options?.data as any[]) : [];
+    const chatId = String(interaction.channelId || "interaction");
+    const user = interaction.user || {};
+    if (user.bot) return;
+    const adapter = this;
+    let replied = false;
+
+    const respond = async (kind: "reply" | "edit" | "followup", content: unknown, opts?: unknown) => {
+      try {
+        const payload = adapter.discordPayload(content, opts, false);
+        if (kind === "reply" && !replied && !interaction.replied && !interaction.deferred) {
+          replied = true;
+          return await interaction.reply(payload);
+        }
+        if (kind === "edit" && (interaction.deferred || interaction.replied)) {
+          replied = true;
+          return await interaction.editReply(payload);
+        }
+        if (!interaction.replied && !interaction.deferred) {
+          replied = true;
+          return await interaction.reply(payload);
+        }
+        replied = true;
+        return await interaction.followUp(payload);
+      } catch {
+        return undefined;
+      }
+    };
+
+    const msg: IncomingMessageFields = {
+      chat: { id: chatId, type: interaction.guildId ? "group" : "private" },
+      sender: {
+        id: String(user.id || ""),
+        name: interactionUserName(user),
+        ...(user.username ? { username: String(user.username) } : {})
+      },
+      message: {
+        id: String(interaction.id || ""),
+        text: "/" + name + (args.length ? " " + args.join(" ") : ""),
+        timestamp: Date.now()
+      },
+      command: { name, args },
+      reply: (content: unknown, opts?: unknown) => respond("reply", content, opts),
+      send: (content: unknown, opts?: unknown) => respond("followup", content, opts),
+      edit: (content: unknown, opts?: unknown) => respond("edit", content, opts),
+      react: async () => undefined,
+      delete: async () => undefined,
+      typing: async () => undefined,
+      read: async () => undefined,
+      forward: async () => undefined,
+      raw: interaction
+    };
+    this.emitMessage(msg);
+  }
+
   async sendMessage(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
+    if (isUnifiedContent(content)) return this.sendContent(chatId, content, opts);
     return this.sendChannel(chatId, content, opts);
   }
 
+  /** Push slash commands to Discord (global by default, or per guild). */
+  async syncCommands(commands: SyncCommand[], opts: DiscordSyncOptions = {}): Promise<{ count: number }> {
+    if (!this.initialized) await this.initialize();
+    const payload = (commands || []).map((c) => ({
+      name: String(c.name).toLowerCase().slice(0, 32),
+      description: String(c.description || c.name).slice(0, 100),
+      type: 1
+    }));
+    const rest = this.rest || new REST({ version: "10" }).setToken(this.token);
+    const appId =
+      opts.applicationId ||
+      this.applicationId ||
+      (this.client as any)?.application?.id ||
+      (this.client as any)?.user?.id;
+    if (!appId) {
+      throw new Error(
+        "Discord applicationId is required to sync slash commands (pass applicationId in the session/webhook options or syncCommands options)"
+      );
+    }
+    const guilds = Array.isArray(opts.guildIds)
+      ? opts.guildIds
+      : opts.guildIds
+        ? [opts.guildIds]
+        : [];
+    if (guilds.length) {
+      for (const gid of guilds) {
+        await rest.put(Routes.applicationGuildCommands(String(appId), String(gid)), { body: payload } as any);
+      }
+    } else {
+      await rest.put(Routes.applicationCommands(String(appId)), { body: payload } as any);
+    }
+    return { count: payload.length };
+  }
+
   getCapabilities(): string[] {
-    if (this.webhookMode) return ["sendMessage", "webhook", "interactions"];
-    return ["sendMessage", "slashCommands", "buttons", "embeds", "components"];
+    if (this.webhookMode) return ["sendMessage", "sendContent", "webhook", "interactions", "syncCommands"];
+    return ["sendMessage", "sendContent", "slashCommands", "buttons", "embeds", "components", "syncCommands"];
   }
 
   get clientInstance(): Client | null {

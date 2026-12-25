@@ -1,27 +1,88 @@
 import cron from "node-cron";
+import { PersistentStore, openStore } from "./store.js";
+import type { StoreOptions } from "./store.js";
 
 export interface ScheduleOptions {
   timezone?: string;
+  /** Persist this job's schedule (requires an attached store; default true). */
+  persist?: boolean;
+}
+
+export interface SchedulerRestoreResult {
+  restored: string[];
+  missing: string[];
+}
+
+interface PersistedJob {
+  expr: string;
+  timezone?: string;
+  createdAt: number;
 }
 
 const jobs = new Map<string, ReturnType<typeof cron.schedule>>();
+const handlers = new Map<string, () => void | Promise<unknown>>();
+let store: PersistentStore | null = null;
+const JOB_PREFIX = "job:";
 
-export function schedule(name: string, expr: string, fn: () => void | Promise<unknown>, opts: ScheduleOptions = {}): ReturnType<typeof cron.schedule> {
+/** Register a named handler so persisted schedules can be restored after a restart. */
+export function registerHandler(name: string, fn: () => void | Promise<unknown>): () => void {
+  const id = String(name);
+  handlers.set(id, fn);
+  return () => {
+    if (handlers.get(id) === fn) handlers.delete(id);
+  };
+}
+
+export function attachStore(target: PersistentStore): void {
+  store = target;
+}
+
+export function detachStore(): void {
+  store = null;
+}
+
+/** Open (or reuse) a persistent store for scheduler metadata. */
+export async function useStore(target?: PersistentStore | StoreOptions): Promise<PersistentStore> {
+  store = await openStore(target);
+  return store;
+}
+
+export function schedule(
+  name: string,
+  expr: string,
+  fn?: () => void | Promise<unknown>,
+  opts: ScheduleOptions = {}
+): ReturnType<typeof cron.schedule> {
+  const id = String(name);
+  const handler = fn || handlers.get(id);
+  if (!handler) {
+    throw new Error(`No handler registered for schedule "${id}" — pass fn or call registerHandler("${id}", fn) first`);
+  }
   if (!cron.validate(expr)) throw new Error("Invalid cron expression: " + expr);
-  stop(name);
-  const job = cron.schedule(expr, () => {
-    void Promise.resolve(fn()).catch(() => {});
-  }, opts.timezone ? { timezone: opts.timezone } : undefined);
-  jobs.set(name, job);
+  stop(id, { persist: false });
+  const job = cron.schedule(
+    expr,
+    () => {
+      void Promise.resolve(handler()).catch(() => {});
+    },
+    opts.timezone ? { timezone: opts.timezone } : undefined
+  );
+  jobs.set(id, job);
+  handlers.set(id, handler);
+  if (store && opts.persist !== false) {
+    store.set(JOB_PREFIX + id, { expr, ...(opts.timezone ? { timezone: opts.timezone } : {}), createdAt: Date.now() } satisfies PersistedJob);
+  }
   return job;
 }
 
-export function stop(name: string): boolean {
-  const job = jobs.get(name);
+export function stop(name: string, opts: { persist?: boolean } = {}): boolean {
+  const id = String(name);
+  if (opts.persist !== false && store) store.delete(JOB_PREFIX + id);
+  const job = jobs.get(id);
   if (!job) return false;
   try { job.stop(); } catch {}
   try { if (typeof (job as any).destroy === "function") (job as any).destroy(); } catch {}
-  jobs.delete(name);
+  jobs.delete(id);
   return true;
 }
 
@@ -29,6 +90,73 @@ export function list(): string[] {
   return [...jobs.keys()];
 }
 
-export function stopAll(): void {
-  for (const name of [...jobs.keys()]) stop(name);
+export function persisted(): string[] {
+  return store ? store.keys(JOB_PREFIX).map((k) => k.slice(JOB_PREFIX.length)) : [];
+}
+
+export function stopAll(opts: { persist?: boolean } = {}): void {
+  for (const name of [...jobs.keys()]) stop(name, opts);
+}
+
+/**
+ * Re-schedule every persisted job whose handler is registered.
+ * Jobs with no registered handler are reported in `missing` (and kept in the store).
+ */
+export async function restore(): Promise<SchedulerRestoreResult> {
+  const restored: string[] = [];
+  const missing: string[] = [];
+  if (!store) return { restored, missing };
+  for (const [key, value] of store.entries(JOB_PREFIX)) {
+    const id = key.slice(JOB_PREFIX.length);
+    const meta = value as PersistedJob;
+    if (!meta || typeof meta.expr !== "string" || !cron.validate(meta.expr)) {
+      missing.push(id);
+      continue;
+    }
+    const handler = handlers.get(id);
+    if (!handler) {
+      missing.push(id);
+      continue;
+    }
+    schedule(id, meta.expr, handler, {
+      ...(meta.timezone ? { timezone: meta.timezone } : {}),
+      persist: false
+    });
+    restored.push(id);
+  }
+  return { restored, missing };
+}
+
+export interface CreateSchedulerOptions {
+  /** Store instance or options (file path / DB URL). */
+  store?: PersistentStore | StoreOptions;
+  /** Automatically restore persisted jobs (default true). */
+  autoRestore?: boolean;
+}
+
+/**
+ * Attach a store (and by default restore persisted jobs). Register handlers
+ * first so restore() can bind them:
+ *
+ * ```js
+ * registerHandler("daily", runDaily)
+ * const sched = await createScheduler({ store: { url: "./data/scheduler.json" } })
+ * sched.schedule("daily", "0 9 * * *", undefined, { timezone: "Asia/Colombo" })
+ * ```
+ */
+export async function createScheduler(opts: CreateSchedulerOptions = {}) {
+  if (opts.store) await useStore(opts.store);
+  const result: SchedulerRestoreResult =
+    opts.autoRestore === false ? { restored: [], missing: [] } : await restore();
+  return {
+    schedule,
+    stop,
+    list,
+    stopAll,
+    restore,
+    persisted,
+    register: registerHandler,
+    store,
+    ...result
+  };
 }

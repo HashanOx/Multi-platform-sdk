@@ -15,6 +15,7 @@ import {
 import { WhatsAppAdapter } from "./adapters/whatsapp.js";
 import { TelegramAdapter } from "./adapters/telegram.js";
 import { DiscordAdapter } from "./adapters/discord.js";
+import { resolveEncryptionKey, encryptJSON, decryptJSON, isEncrypted } from "./crypto.js";
 
 interface SessionEntry {
   adapter: PlatformAdapter;
@@ -31,6 +32,8 @@ export class SessionManager extends EventEmitter {
   private sessions = new Map<string, SessionEntry>();
   private onEvent?: (sessionId: string, event: string, data: unknown) => void;
   private adapterFactory?: SessionManagerOptions["adapterFactory"];
+  private encryptionSetting?: SessionManagerOptions["encryption"];
+  private encryptionKey: string | null = null;
   private shuttingDown = false;
   private lock = new Map<string, Promise<void>>();
 
@@ -39,6 +42,8 @@ export class SessionManager extends EventEmitter {
     this.dir = opts.dir || "./sessions";
     this.onEvent = opts.onEvent;
     this.adapterFactory = opts.adapterFactory;
+    this.encryptionSetting = opts.encryption;
+    this.encryptionKey = resolveEncryptionKey(opts.encryption);
     try {
       fs.mkdirSync(this.dir, { recursive: true });
     } catch {}
@@ -66,6 +71,9 @@ export class SessionManager extends EventEmitter {
     try { fs.mkdirSync(sessionDir, { recursive: true }); } catch {}
     const normalisedOpts = {
       ...opts,
+      ...(opts.encryption === undefined && this.encryptionSetting !== undefined
+        ? { encryption: this.encryptionSetting }
+        : {}),
       session_dir: sessionDir
     } as SessionOptions;
     if (this.adapterFactory) {
@@ -79,11 +87,28 @@ export class SessionManager extends EventEmitter {
       const dir = this.sessionPath(platform, accountId);
       fs.mkdirSync(dir, { recursive: true });
       const meta: Record<string, unknown> = { platform, accountId };
-      for (const key of ["token", "prefix", "pairing", "online", "presence", "session_dir"]) {
+      for (const key of [
+        "token",
+        "prefix",
+        "pairing",
+        "online",
+        "presence",
+        "session_dir",
+        "mode",
+        "webhook",
+        "webhookUrl",
+        "webhookSecret",
+        "publicKey",
+        "botInfo",
+        "intents"
+      ]) {
         if (opts[key] !== undefined) meta[key] = opts[key];
       }
       const file = path.join(dir, META_FILE);
-      fs.writeFileSync(file, JSON.stringify(meta, null, 2), { mode: 0o600 });
+      const text = this.encryptionKey
+        ? encryptJSON(meta, this.encryptionKey)
+        : JSON.stringify(meta, null, 2);
+      fs.writeFileSync(file, text, { mode: 0o600 });
       try { fs.chmodSync(file, 0o600); } catch {}
     } catch {}
   }
@@ -91,7 +116,10 @@ export class SessionManager extends EventEmitter {
   private readMeta(platform: SessionPlatform, accountId: string): SessionOptions | null {
     try {
       const file = path.join(this.sessionPath(platform, accountId), META_FILE);
-      const meta = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+      const text = fs.readFileSync(file, "utf8");
+      const meta = isEncrypted(text)
+        ? decryptJSON<Record<string, unknown>>(text, this.encryptionKey)
+        : (JSON.parse(text) as Record<string, unknown>);
       if (!meta || typeof meta !== "object") return null;
       return { ...(meta as object), platform, accountId } as SessionOptions;
     } catch {
@@ -132,7 +160,8 @@ export class SessionManager extends EventEmitter {
   }
 
   private wireAdapter(sessionId: string, adapter: PlatformAdapter): void {
-    adapter.on("status", (info: SessionInfo) => {
+    adapter.on("status", (data: unknown) => {
+      const info = data as SessionInfo;
       const status = info && (info as any).status;
       if (typeof status === "string") {
         this.updateInfo(sessionId, { status: status as SessionStatus, error: (info as any).error });

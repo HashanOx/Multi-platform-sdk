@@ -36,6 +36,10 @@ Forked from *kutashiakanocanzy/sdk*
 - [Broadcast Engine](#broadcast-engine)
 - [Testing (in-memory harness)](#testing-in-memory-harness)
 - [Scaffolding CLI](#scaffolding-cli)
+- [Command Sync](#command-sync)
+- [Session Encryption](#session-encryption)
+- [Persistent Wizard & Scheduler](#persistent-wizard--scheduler)
+- [Observability & Health](#observability--health)
 - [Configuration](#configuration)
 - [Project Structure](#project-structure)
 - [Troubleshooting](#troubleshooting)
@@ -223,11 +227,19 @@ bot.on("command", ({ command, ctx, result }) => {
 | `bot.closeWebhookServer()` | Stop the webhook server (`shutdown()` does this too) |
 | `bot.handleWebhookRequest(req)` | Handle one webhook request from your own HTTP framework |
 | `bot.createBroadcast(opts?)` | Create a `BroadcastEngine` bound to this bot |
+| `bot.syncCommands(opts?)` | Push the command registry to Telegram menus and Discord slash commands |
+| `bot.health()` | Health snapshot: version, sessions, commands, webhook, memory, metrics |
+| `bot.metrics()` | Runtime counters: messages, commands, errors, webhook requests, uptime |
 | `bot.dispatch(msg)` | Run a normalized incoming message through the command registry |
 | `bot.on("message", fn)` | Every incoming message, already normalized (see below) |
 | `bot.on("command", fn)` | A registered command was matched (`{ command, resolved, ctx, result }`) |
-| `bot.on("command:executed" / "command:error", fn)` | Command finished successfully / with an error |
+| `bot.on("command:executed" / "command:error", fn)` | Command finished successfully / with an error (includes `durationMs`) |
+| `bot.on("command:duration", fn)` | Every matched command's timing: `{ command, resolved, platform, sessionId, durationMs }` |
 | `bot.on("unknown", fn)` | A prefixed message named an unknown command |
+
+Events are typed — `bot.on("message", msg => ...)` infers `IncomingMessage`, and
+`bot.on("command:executed", e => ...)` infers `{ command, resolved, ctx, result, durationMs }`
+(unknown event names fall back to untyped listeners).
 
 ### Incoming messages
 
@@ -334,6 +346,45 @@ Reserved characters are escaped for Telegram MarkdownV2
 (`escapeTelegramMarkdownV2`), and `snake_case` words are left alone. To send
 the Telegram result:
 `ctx.reply(formatMarkdown(text, "telegram"), { parse_mode: "MarkdownV2" })`.
+
+### Unified rich content
+
+`reply()`, `send()`, `sendMessage()`, broadcasts and `ctx.reply()` accept a
+unified content object alongside plain strings — each adapter renders it with
+that platform's native features:
+
+```javascript
+await ctx.reply({
+  markdown: "**Order ready** — [view](https://example.com/order)",
+  image: "https://example.com/photo.jpg",       // or Buffer / { path } / { url, filename }
+  caption: "Your order",                        // optional caption for media
+  buttons: [[{ text: "Track", id: "track:42" }, { text: "Site", url: "https://example.com" }]],
+  silent: true,
+  replyTo: ctx.message.id,                      // quote the incoming message
+  poll: { question: "Lunch?", options: ["Yes", "No"], multiple: false }
+})
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `text` | string | Plain text |
+| `markdown` | string | GitHub-style markdown, formatted per platform (`parseMode` overrides Telegram) |
+| `caption` | string | Media caption (falls back to text/markdown) |
+| `image` / `video` / `document` / `audio` / `sticker` | URL string, `Buffer`, `{ url }`, `{ path }`, `{ buffer, filename }` | First media field wins |
+| `buttons` | `ContentButton[]` or `ContentButton[][]` | `{ text, id?, url?, style? }` — Telegram inline keyboards, Discord components, WhatsApp reply buttons |
+| `poll` | `{ question, options, multiple?, anonymous? }` | Native poll on Telegram + WhatsApp; formatted text on Discord |
+| `replyTo` | message id / `true` | Quote the message |
+| `silent` | boolean | Suppress notification (Telegram `disable_notification`, Discord `SUPPRESS_NOTIFICATIONS`) |
+
+Rendering details per platform:
+
+- **Telegram** — `sendPhoto` / `sendVideo` / `sendDocument` / `sendAudio` / `sendSticker` / `sendPoll`, inline keyboard from `buttons` (`callback_data` = button `id` or text, `url` for links), captions + `parse_mode: "MarkdownV2"` when `markdown` is used.
+- **Discord** — image URLs become embeds, buffers/`{ path }` become attachments, `buttons` become action rows (link buttons = style 5), poll renders as a formatted list; works in gateway, REST (webhook) and interaction replies.
+- **WhatsApp** — media message (`image`/`video`/`document`/`audio`/`sticker` + `caption`), native `poll`, or text + reply `buttons` (up to 3; with media, button labels are appended to the caption).
+
+Pure builders are exported for custom pipelines: `normalizeContent`, `unifiedText`,
+`buildTelegramContent`, `buildDiscordContent`, `buildWhatsAppContent`,
+`isUnifiedContent`.
 
 ## Webhooks (Telegram & Discord)
 
@@ -494,6 +545,38 @@ categories it re-reads. With `watch: true`, edited files are reloaded live.
 - **Cooldowns**: Per-user, per-command `cooldown` in **seconds**
 - **Middleware**: `bot.commands.use(middleware)` for global middleware, or `middleware: [fn]` on a command definition
 - **Dynamic loading**: Hot-reload category files with `watch: true`; `load()` is idempotent and `reload()` replaces loaded categories
+
+### Command sync
+
+Push the command registry to the platform command menus so users see your
+commands in Telegram's menu button and Discord's slash-command picker:
+
+```javascript
+const results = await bot.syncCommands()
+// [{ sessionId: "telegram:main", platform: "telegram", ok: true, count: 4 }, ...]
+// or: await bot.commands.sync(opts)
+
+await bot.syncCommands({
+  platforms: ["discord"],
+  guildIds: ["123456789012345678"],   // guild commands instead of global
+  applicationId: "1234567890",        // needed in Discord webhook mode
+  includeOwnerOnly: false,            // default false
+  includeHidden: false                // default false
+})
+```
+
+- Names are lowercased and filtered per platform: Telegram allows `^[a-z0-9_]{1,32}$`
+  (max 100 commands, descriptions ≤256), Discord allows `^[a-z0-9_-]{1,32}$`
+  (max 100, descriptions ≤100).
+- Commands hidden with `hidden: true`, owner-only commands (unless
+  `includeOwnerOnly: true`) and commands restricted to other platforms are skipped.
+- On Discord, the adapter now also handles **gateway** slash commands and
+  message components (`interactionCreate`) the same way as webhook
+  interactions: they become normalized messages with a pre-parsed `command`,
+  dispatched through the registry without a prefix, and `ctx.reply()` answers
+  via `interaction.reply` / `editReply` / `followUp`.
+- Helpers: `toTelegramCommands`, `toDiscordCommands`, `toSyncCommands`,
+  `isSyncableCommand`.
 
 ## Examples
 
@@ -1501,6 +1584,29 @@ console.log(result.sent, result.failed, result.skipped)
   (`dedupe: false` to keep them).
 - **Failures** never throw — inspect `result.results`; `attempts` counts the
   first try plus retries.
+- **Concurrency**: `concurrency: 4` runs parallel workers while the rate limit
+  is still enforced across all of them; results keep recipient order.
+- **Per-platform rates**: `platformRateLimits: { telegram: 20, discord: 5 }`
+  overrides the global rate for those platforms (e.g. Telegram allows ~30
+  msg/s globally, Discord's channel limit is lower).
+- **Resume after crash**: pass a `stateFile` (and `jobId` if you want to pin it)
+  to checkpoint per-recipient results; call again with `resume: true` and the
+  same `stateFile` to skip chats already delivered (they come back with
+  `resumed: true`) and retry failures. `result.jobId` identifies the job.
+- **Rich content**: pass a unified content object (possibly via
+  `render: (recipient) => ({ image, caption: "Hi " + recipient.name })`) for
+  media/button broadcasts — see [Unified rich content](#unified-rich-content).
+  String templates still work: `"Hi {name}"`, `{chatId}`, `{platform}`, `{key}`.
+
+```javascript
+const result = await broadcast.broadcast(recipients, "Hi {name}!", {
+  concurrency: 4,
+  platformRateLimits: { telegram: 20, discord: 5 },
+  stateFile: "./data/broadcast-job.json",
+  resume: true,               // continues a previous run if the file exists
+  logger: bot.logger
+})
+```
 
 `createBroadcastEngine(bot, opts)` and the `BroadcastEngine` class are exported
 for use without a full `AkanoBot`.
@@ -1582,6 +1688,140 @@ actions), `.env.example`, session directory handling, and a
 add any tokens. Prompts only run on a TTY; in scripts the CLI behaves like
 `--yes`.
 
+## Command Sync
+
+See [Command sync](#command-sync) under commands: `bot.syncCommands(opts?)` /
+`bot.commands.sync(opts)` pushes your registry to Telegram (`setMyCommands`) and
+Discord (application or guild slash commands), and Discord gateway slash/component
+interactions are dispatched through the same command registry.
+
+## Session Encryption
+
+Session data can be encrypted at rest (AES-256-GCM, key derived with scrypt):
+
+```javascript
+process.env.SDK_SESSION_KEY = "a-long-random-passphrase"
+const bot = createBot()                       // env key is picked up automatically
+// or explicitly:
+const bot2 = createBot({ sessions: { dir: "./sessions", encryption: { key: "..." } } })
+// or disabled: encryption: false (even if SDK_SESSION_KEY is set)
+```
+
+What gets encrypted when a key is configured:
+
+- **`session.json`** per session — bot tokens, webhook secrets, prefixes etc.
+  (`mode: "webhook"` and `botInfo` are now persisted too, so webhook sessions
+  recover after a restart.)
+- **WhatsApp auth state** — stored as a single encrypted `auth.enc.json`
+  (via `createAuthState(..., { key })`) instead of plaintext `creds.json`.
+- Files keep `0600` permissions. Reading encrypted data with the wrong or
+  missing key never wipes it: recovery simply skips undecryptable sessions, and
+  auth state throws a clear "encrypted / wrong key" error.
+
+`createAuthState(url, name, { key })` also works standalone with any Database
+backend (JSON, SQLite, Redis, MySQL, Postgres, Mongo). Low-level helpers:
+`encryptString`, `decryptString`, `encryptJSON`, `decryptJSON`, `isEncrypted`,
+`resolveEncryptionKey`.
+
+> Keep the key safe and stable: data encrypted with one key cannot be read with
+> another, and there is no recovery path if it is lost.
+
+## Persistent Wizard & Scheduler
+
+Both the wizard runner and the cron scheduler keep their state in memory by
+default. Attach a `PersistentStore` (JSON file or any `Database` URL) to make
+them survive restarts.
+
+### Persistent wizard
+
+```javascript
+const { PersistentStore, Wizard, WizardRunner } = require("@hashan/sdk")
+
+const store = await PersistentStore.open({ url: "./data/wizards.json" })
+
+const runner = new WizardRunner(() => new Wizard(steps), {
+  send: (key, text) => sendToChat(key, text),
+  onDone: async (key, data) => saveProfile(key, data),
+  store,                       // progress saved after every step
+  maxAgeMs: 24 * 60 * 60 * 1000 // stale wizards are discarded (0 = never)
+})
+
+await runner.start("telegram:12345")
+// ... after a restart, a brand-new runner with the same store resumes:
+// runner.handle("telegram:12345", "answer") continues where it left off
+```
+
+`Wizard` gained `snapshot()` / `restore(state)`. `WizardRunner.active(key)`
+also checks the store (honouring `maxAgeMs`), `handle()` lazily rehydrates the
+wizard, and `cancel()`/completion delete the stored entry.
+
+### Persistent scheduler
+
+```javascript
+const scheduler = require("@hashan/sdk").scheduler
+
+scheduler.registerHandler("daily-report", runDailyReport)   // handlers can't be serialized
+const sched = await scheduler.createScheduler({ store: { url: "./data/scheduler.json" } })
+// ^ attaches the store and re-schedules persisted jobs whose handler is registered:
+//   { restored: ["daily-report"], missing: [] }
+
+sched.schedule("daily-report", "0 9 * * *", undefined, { timezone: "Asia/Colombo" })
+// ^ metadata { expr, timezone } persisted; pass fn to set/replace the handler inline
+
+scheduler.stop("daily-report")     // stops + removes persisted metadata
+scheduler.stopAll({ persist: false }) // stop in memory only (for controlled restarts)
+```
+
+Persisted jobs whose handler is not registered are reported in `missing` and
+kept in the store so you can register the handler and restore later. Module
+helpers (`attachStore`, `detachStore`, `useStore`, `restore`, `persisted`,
+`list`, `stopAll`) are exported for manual control.
+
+## Observability & Health
+
+### Structured logging
+
+```javascript
+const bot = createBot({ logLevel: "info" })   // console logger
+// or bring your own sink:
+const logs = []
+const bot2 = createBot({
+  logger: createLogger({ level: "debug", sink: (record) => logs.push(record) })
+})
+```
+
+`Logger` (`createLogger`, `silentLogger`) supports `error` / `warn` / `info` /
+`debug` / `silent`, `.child(bindings)` for scoped loggers, and pluggable sinks
+(JSON records with `level`, `time`, `msg`, bindings + meta). The bot logs
+session lifecycle events, message receipts (debug), command executions with
+duration, failures and webhook server startup. `bot.logger` is exposed, and
+`bot.createBroadcast()` passes it to the broadcast engine.
+
+### Health and metrics
+
+```javascript
+const health = bot.health()
+// {
+//   ok, status: "idle" | "running" | "degraded", version, startedAt, uptimeMs,
+//   sessions: { total, online, byStatus, list },
+//   commands: { total, categories },
+//   webhook: { listening },
+//   memory: { rss, heapUsed, heapTotal },
+//   metrics: { messagesReceived, commandsExecuted, commandErrors, unknownCommands, webhookRequests, errors }
+// }
+
+const metrics = bot.metrics()
+// { messagesReceived, commandsExecuted, commandErrors, unknownCommands,
+//   webhookRequests, errors, uptimeMs }
+```
+
+- Every matched command emits `command:duration` (`{ command, resolved, platform, sessionId, durationMs }`)
+  and includes `durationMs` on the `command`, `command:executed` and
+  `command:error` events.
+- The webhook server exposes `GET {basePath}/health` (sessions + `health` +
+  `metrics`) and `GET {basePath}/metrics` (flat counters) alongside the existing
+  routes — handy for uptime checks and dashboards.
+
 ## Configuration
 
 `loadConfig()` reads `config.json` in the working directory:
@@ -1619,6 +1859,8 @@ sdk/              text, core, i18n, scheduler, wizard, session, sessions
 sdk/              cards, airich, buttons, antidelete, config
 sdk/              format (markdown formatter), actions (unified actions), webhook (server + signatures)
 sdk/              broadcast (BroadcastEngine), testing (TestBot + MemoryAdapter)
+sdk/              content (unified rich content), crypto (session encryption), store (PersistentStore)
+sdk/              logger (Logger), version; commands/sync (platform command menus)
 bin/              create-hashan-bot scaffolding CLI
 templates/        project templates used by the CLI
 dist/             build output (gitignored): cjs (require) + esm (import)
@@ -1649,7 +1891,13 @@ test/             node:test suites run after build
 
 ## TypeScript
 
-Sources are TypeScript (`strict: false`, typed public APIs). The package ships both module systems plus declarations.
+Sources are TypeScript compiled with `strict: true`, and the package ships both module systems plus declarations.
+
+Bot events are typed through `BotEvents` — `bot.on("message", msg => ...)`,
+`bot.on("command:executed", e => ...)`, `bot.on("command:duration", e => ...)`
+and `bot.once("error", err => ...)` all infer their payloads; custom/unknown
+event names still work through an untyped fallback overload. `bot.health()`
+returns `BotHealth`.
 
 ```javascript
 const { Platform } = require('@hashan/sdk')
@@ -1663,7 +1911,7 @@ import type { PlatformOptions, ButtonInput, HtmlOptions } from '@hashan/sdk'
 ```bash
 npm run build # build:cjs -> dist/cjs, build:esm -> dist/esm
 npm run typecheck # tsc --noEmit
-npm test # build then node --test test/*.test.mjs
+npm test # build then node --test "test/*.test.mjs"
 ```
 
 ```javascript
@@ -1677,4 +1925,4 @@ Deep imports tetap didukung untuk development: `@hashan/sdk/lib/voip`, `@hashan/
 
 - `define()` only gates per-user `cooldown` — for full permission gates (`owner`, `group`, `admin`, `premium`, `reg`, `limit`) use `defineBot()`.
 - WhatsApp `Connection` has no proxy option — `HTTPS_PROXY`/`proxy` only applies to Telegram (`grammy`) and `proxyFetch`/converter fetches.
-- Types: `strict: false`, public APIs typed, WhatsApp raw payloads are largely `any`/`unknown` — validate at runtime.
+- Types: compiled with `strict: true`; WhatsApp raw payloads are still largely `any`/`unknown` — validate at runtime.

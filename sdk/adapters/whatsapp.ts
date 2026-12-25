@@ -1,9 +1,13 @@
+import path from "node:path";
 import { Connection } from "../../lib/connection.js";
+import { createAuthState } from "../../lib/auth.js";
 import type { SessionPlatform, SessionOptions } from "../session-types.js";
 import { BaseAdapter } from "./base.js";
 import type { IncomingMessageFields } from "../message.js";
 import { textOf } from "../message.js";
 import { scheduleTyping } from "../actions.js";
+import { resolveEncryptionKey } from "../crypto.js";
+import { isUnifiedContent, normalizeContent, buildWhatsAppContent } from "../content.js";
 
 function timestampOf(v: any): number {
   if (!v) return Date.now();
@@ -42,11 +46,18 @@ export class WhatsAppAdapter extends BaseAdapter {
 
   async initialize(): Promise<void> {
     if (this.initialized) return;
-    const session_dir = this.opts.session_dir || `./sessions/whatsapp/${this.accountId}`;
+    const baseDir = this.opts.session_dir || `./sessions/whatsapp/${this.accountId}`;
+    let sessionDir: unknown = baseDir;
+    // With an encryption key configured, store auth state encrypted in a single
+    // file instead of plaintext Baileys creds.json files.
+    const encKey = resolveEncryptionKey(this.opts.encryption);
+    if (encKey) {
+      sessionDir = await createAuthState(`json://${path.join(String(baseDir), "auth.enc.json")}`, "auth", { key: encKey });
+    }
     const pairing = this.opts.pairing || { state: false, number: "", code: "" };
     const conn = new Connection({
       plugins_dir: this.opts.plugins_dir || "./plugins",
-      session_dir,
+      session_dir: sessionDir,
       online: !!this.opts.online,
       presence: this.opts.presence,
       pairing,
@@ -113,6 +124,11 @@ export class WhatsAppAdapter extends BaseAdapter {
       sender: { id: senderId, name: senderName },
       message: { id: messageId, text, timestamp: timestampOf(m.messageTimestamp) },
       reply: async (content: unknown, opts?: unknown) => {
+        if (isUnifiedContent(content)) {
+          const r = await adapter.sendContent(chatId, content, opts);
+          adapter.rememberSent(chatId, r);
+          return r;
+        }
         if (typeof m.reply === "function") {
           const r = await m.reply(content, opts);
           adapter.rememberSent(chatId, r);
@@ -121,7 +137,9 @@ export class WhatsAppAdapter extends BaseAdapter {
         return adapter.sendMessage(chatId, content);
       },
       send: async (content: unknown, opts?: unknown) => {
-        const r = await adapter.sendMessage(chatId, content, opts);
+        const r = isUnifiedContent(content)
+          ? await adapter.sendContent(chatId, content, opts)
+          : await adapter.sendMessage(chatId, content, opts);
         adapter.rememberSent(chatId, r);
         return r;
       },
@@ -220,8 +238,19 @@ export class WhatsAppAdapter extends BaseAdapter {
     this.removeAllListeners();
   }
 
+  /** Send unified rich content (text/media/poll/buttons) on WhatsApp. */
+  async sendContent(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
+    if (!this._conn) throw new Error("WhatsApp not connected");
+    const c = normalizeContent(content, "whatsapp");
+    const payload = buildWhatsAppContent(c);
+    const result = await this._conn.sendMessage(chatId, payload, opts);
+    this.rememberSent(String(chatId), result);
+    return result;
+  }
+
   async sendMessage(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
     if (!this._conn) throw new Error("WhatsApp not connected");
+    if (isUnifiedContent(content)) return this.sendContent(chatId, content, opts);
     const result = await this._conn.sendMessage(chatId, content, opts);
     this.rememberSent(String(chatId), result);
     return result;

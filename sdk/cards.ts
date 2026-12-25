@@ -168,7 +168,7 @@ export async function rankCard(opts: RankCard = {}): Promise<Buffer> {
   const svg = `<svg width="${W}" height="${H}">`
     + `<rect x="24" y="24" width="${W - 48}" height="${H - 48}" rx="28" fill="${t.surface}" stroke="${t.outline}" stroke-width="1"/>`
     + `<circle cx="150" cy="150" r="64" fill="none" stroke="${t.outline}" stroke-width="2"/>`
-    + `<text x="248" y="108" font-family="${ROBOTO}" font-size="40" font-weight="700" fill="${t.onSurface}">${esc(shortName(opts.name, 20))}</text>`
+    + `<text x="248" y="108" font-family="${ROBOTO}" font-size="40" font-weight="700" fill="${t.onSurface}">${esc(shortName(opts.name || "", 20))}</text>`
     + `<text x="248" y="150" font-family="${ROBOTO}" font-size="24" fill="${t.secondary}">Level ${level} · Rank #${esc(opts.rank ?? "-")}</text>`
     + m3bar(248, 176, 660, 12, xp / maxXp, t)
     + `<text x="248" y="228" font-family="${ROBOTO}" font-size="20" fill="${t.secondary}">${xp} / ${maxXp} XP · ${pct}%</text>`
@@ -204,7 +204,7 @@ export async function profileCard(opts: ProfileCard = {}): Promise<Buffer> {
   const svg = `<svg width="${W}" height="${H}">`
     + `<rect x="48" y="48" width="${W - 96}" height="${H - 96}" rx="28" fill="${t.surface}" stroke="${t.outline}" stroke-width="1"/>`
     + `<circle cx="200" cy="170" r="72" fill="none" stroke="${t.outline}" stroke-width="2"/>`
-    + `<text x="310" y="160" font-family="${ROBOTO}" font-size="44" font-weight="700" fill="${t.onSurface}">${esc(shortName(opts.name, 18))}</text>`
+    + `<text x="310" y="160" font-family="${ROBOTO}" font-size="44" font-weight="700" fill="${t.onSurface}">${esc(shortName(opts.name || "", 18))}</text>`
     + `<text x="310" y="205" font-family="${ROBOTO}" font-size="24" fill="${t.secondary}">@${esc(opts.id || "")}</text>`
     + rows
     + `<text x="600" y="600" font-family="${ROBOTO}" font-size="20" letter-spacing="3" fill="${t.secondary}" text-anchor="middle">${esc(opts.footer || "")}</text>`

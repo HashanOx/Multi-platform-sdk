@@ -593,7 +593,7 @@ export class Connection extends EventEmitter {
 
   async sendPoll(jid: string, question: string, opts: string[] | { options?: string[] }, quoted?: unknown): Promise<unknown> {
     const o = Array.isArray(opts) ? { options: opts } : opts || {};
-    return WA.poll(this.sock, jid, question, o.options, quoted);
+    return WA.poll(this.sock, jid, question, o.options || [], quoted);
   }
 
   async sendMessageModify(jid: string, text: unknown, quoted?: unknown, preview: Record<string, any> = {}): Promise<unknown> {

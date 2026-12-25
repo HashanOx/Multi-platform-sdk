@@ -6,6 +6,8 @@ import type { SessionPlatform } from "./session-types.js";
 import type { IncomingMessage, IncomingMessageFields, PreParsedCommand } from "./message.js";
 import { textOf } from "./message.js";
 import { scheduleTyping } from "./actions.js";
+import { isUnifiedContent, unifiedText } from "./content.js";
+import type { SyncCommand, SyncCommandsOptions } from "./commands/sync.js";
 import { AkanoBot, createBot } from "./bot.js";
 import type { BotOptions } from "./bot.js";
 
@@ -87,18 +89,22 @@ export class MemoryAdapter extends BaseAdapter {
     return rec;
   }
 
+  private previewText(content: unknown): string {
+    return isUnifiedContent(content) ? unifiedText(content, this.platform) : textOf(content);
+  }
+
   private recordSend(kind: "send" | "reply", chatId: string, content: unknown): OutboxRecord {
-    const rec = this.record(kind, chatId, { content, text: textOf(content) });
+    const rec = this.record(kind, chatId, { content, text: this.previewText(content) });
     this.lastSentId.set(chatId, rec.id);
     return rec;
   }
 
   private editTarget(chatId: string, messageId: string, content: unknown): OutboxRecord {
-    const rec = this.record("edit", chatId, { content, text: textOf(content), targetId: messageId });
+    const rec = this.record("edit", chatId, { content, text: this.previewText(content), targetId: messageId });
     const original = this.outbox.find((r) => r.id === messageId);
     if (original) {
       original.content = content;
-      original.text = textOf(content);
+      original.text = this.previewText(content);
     }
     return rec;
   }
@@ -158,8 +164,19 @@ export class MemoryAdapter extends BaseAdapter {
     return this.makeHandle(String(chatId), rec.id);
   }
 
+  /** Commands pushed to this adapter via `syncCommands` (for tests). */
+  readonly syncedCommands: SyncCommand[] = [];
+  syncedOptions: Record<string, unknown> = {};
+
+  async syncCommands(commands: SyncCommand[], opts: SyncCommandsOptions = {}): Promise<{ count: number }> {
+    this.syncedCommands.length = 0;
+    this.syncedCommands.push(...commands);
+    this.syncedOptions = { ...opts };
+    return { count: commands.length };
+  }
+
   getCapabilities(): string[] {
-    return ["sendMessage", "reply", "edit", "typing", "react", "delete", "forward", "read", "memory"];
+    return ["sendMessage", "reply", "edit", "typing", "react", "delete", "forward", "read", "syncCommands", "memory"];
   }
 
   /** Build a normalized incoming message without emitting it. */

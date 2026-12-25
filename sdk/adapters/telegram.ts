@@ -1,10 +1,13 @@
-import { Bot } from "grammy";
+import { Bot, InputFile } from "grammy";
 import type { SessionPlatform, SessionOptions } from "../session-types.js";
 import { BaseAdapter } from "./base.js";
 import type { IncomingMessageFields } from "../message.js";
 import { chatTypeOf, textOf } from "../message.js";
 import { scheduleTyping } from "../actions.js";
 import { headerOf } from "../webhook.js";
+import { isUnifiedContent, normalizeContent, buildTelegramContent, resolveMediaBuffer } from "../content.js";
+import type { MediaSource } from "../content.js";
+import type { SyncCommand } from "../commands/sync.js";
 import type { WebhookRequest, WebhookResponse } from "../webhook.js";
 
 export interface TelegramWebhookOptions {
@@ -129,6 +132,10 @@ export class TelegramAdapter extends BaseAdapter {
         timestamp: Number(m.date ? m.date * 1000 : Date.now())
       },
       reply: async (content: unknown, opts?: unknown) => {
+        if (isUnifiedContent(content)) {
+          const merged = content.replyTo === undefined ? { ...content, replyTo: msgId } : content;
+          return adapter.sendContent(chatId, merged, opts);
+        }
         try {
           if (typeof ctx.reply === "function") {
             const r = await ctx.reply(textOf(content), (opts as any) || undefined);
@@ -305,12 +312,55 @@ export class TelegramAdapter extends BaseAdapter {
     this.removeAllListeners();
   }
 
+  private toTelegramMedia(source: MediaSource, filename?: string): string | InputFile {
+    const resolved = resolveMediaBuffer(source);
+    if (resolved.url) return resolved.url;
+    return new InputFile(resolved.buffer as Buffer, filename || resolved.filename);
+  }
+
+  /** Send unified rich content (text/markdown/media/buttons/poll). */
+  async sendContent(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
+    if (!this.bot) throw new Error("Telegram not connected");
+    const c = normalizeContent(content, "telegram");
+    const payload = buildTelegramContent(String(chatId), c);
+    const extra = {
+      ...payload.extra,
+      ...(opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {})
+    } as Record<string, unknown>;
+    const api = this.bot.api as any;
+    let result: any;
+    if (payload.method === "sendPoll") {
+      result = await api.sendPoll(payload.chatId, payload.question || "", payload.options || [], extra);
+    } else if (payload.method === "sendMessage") {
+      result = await api.sendMessage(payload.chatId, payload.text || "", Object.keys(extra).length ? extra : undefined);
+    } else {
+      const media = this.toTelegramMedia(payload.media as MediaSource, payload.filename);
+      const params: Record<string, unknown> = { ...(payload.caption ? { caption: payload.caption } : {}), ...extra };
+      result = await api[payload.method](payload.chatId, media, params);
+    }
+    this.rememberSent(payload.chatId, result);
+    return result;
+  }
+
   async sendMessage(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
     if (!this.bot) throw new Error("Telegram not connected");
+    if (isUnifiedContent(content)) return this.sendContent(chatId, content, opts);
     const extra = opts && typeof opts === "object" ? (opts as any) : undefined;
     const result = await this.bot.api.sendMessage(String(chatId), textOf(content), extra);
     this.rememberSent(String(chatId), result);
     return result;
+  }
+
+  /** Push the bot command menu to Telegram (`setMyCommands`). */
+  async syncCommands(commands: SyncCommand[]): Promise<{ count: number }> {
+    if (!this.bot) await this.initialize();
+    if (!this.bot) throw new Error("Telegram not connected");
+    const payload = (commands || []).map((c) => ({
+      command: String(c.name).toLowerCase(),
+      description: String(c.description || c.name).slice(0, 256)
+    }));
+    await (this.bot.api as any).setMyCommands(payload);
+    return { count: payload.length };
   }
 
   getCapabilities(): string[] {
@@ -319,7 +369,9 @@ export class TelegramAdapter extends BaseAdapter {
       "sendPhoto",
       "sendVideo",
       "sendDocument",
+      "sendContent",
       "setMyCommands",
+      "syncCommands",
       this.webhookMode ? "webhook" : "polling"
     ];
   }

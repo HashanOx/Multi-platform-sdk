@@ -2,7 +2,7 @@
   "compilerOptions": {
     "target": "ES2022",
     "moduleResolution": "nodenext",
-    "strict": false,
+    "strict": true,
     "declaration": true,
     "declarationMap": false,
     "sourceMap": false,

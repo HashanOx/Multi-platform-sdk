@@ -1,5 +1,6 @@
 import { Database } from "./database.js";
 import { need } from "../sdk/loader.js";
+import { decryptString, encryptString, resolveEncryptionKey } from "../sdk/crypto.js";
 
 export type AuthProtocol = "json" | "sqlite" | "mongodb" | "redis" | "mysql" | "pg";
 
@@ -27,7 +28,16 @@ function baileys(): any {
   }
 }
 
-export async function createAuthState(databaseUrl?: string | null, name = "auth"): Promise<AuthHandle> {
+export interface CreateAuthStateOptions {
+  /** Encrypt credentials/keys at rest (falls back to `SDK_SESSION_KEY`). */
+  key?: string | boolean;
+}
+
+export async function createAuthState(
+  databaseUrl?: string | null,
+  name = "auth",
+  opts: CreateAuthStateOptions = {}
+): Promise<AuthHandle> {
   const B = baileys();
   if (typeof B.initAuthCreds !== "function" || !B.BufferJSON) {
     throw new Error("Baileys auth helpers are not available.");
@@ -36,6 +46,7 @@ export async function createAuthState(databaseUrl?: string | null, name = "auth"
   const { database } = Database.create(databaseUrl || null, name);
   const toSafe = (value: unknown) => JSON.parse(JSON.stringify(value, BufferJSON.replacer));
   const revive = (value: unknown) => JSON.parse(JSON.stringify(value), BufferJSON.reviver);
+  const encryptionKey = resolveEncryptionKey(opts.key === false ? false : { key: typeof opts.key === "string" ? opts.key : undefined });
 
   let raw: any = {};
   try {
@@ -43,18 +54,30 @@ export async function createAuthState(databaseUrl?: string | null, name = "auth"
   } catch {
     raw = {};
   }
-  let creds: unknown = raw && raw.creds ? revive(raw.creds) : null;
+
+  // Encrypted payloads look like { encrypted: "<enc:v1:...>" }; plaintext ones
+  // store { creds, keys } directly. Wrong/missing key throws (never wipes).
+  let loaded: any = raw;
+  if (raw && typeof raw.encrypted === "string") {
+    loaded = JSON.parse(decryptString(raw.encrypted, encryptionKey));
+  }
+  let creds: unknown = loaded && loaded.creds ? revive(loaded.creds) : null;
   // Keys are kept as JSON-safe markers in memory and revived on read.
   let keys: Record<string, Record<string, unknown>> =
-    raw && raw.keys && typeof raw.keys === "object" ? raw.keys : {};
+    loaded && loaded.keys && typeof loaded.keys === "object" ? loaded.keys : {};
   if (!creds || typeof creds !== "object") {
     creds = initAuthCreds();
     keys = {};
-    await database.save({ creds: toSafe(creds), keys: toSafe(keys) });
+    await persist();
   }
 
   async function persist(): Promise<void> {
-    await database.save({ creds: toSafe(creds), keys: toSafe(keys) });
+    const payload = { creds: toSafe(creds), keys: toSafe(keys) };
+    if (encryptionKey) {
+      await database.save({ encrypted: encryptString(JSON.stringify(payload), encryptionKey) });
+    } else {
+      await database.save(payload);
+    }
   }
 
   return {

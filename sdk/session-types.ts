@@ -1,4 +1,5 @@
 import type { WebhookRequest, WebhookResponse } from "./webhook.js";
+import type { EncryptionSetting } from "./crypto.js";
 
 export type SessionPlatform = "whatsapp" | "telegram" | "discord";
 
@@ -33,12 +34,16 @@ export interface SessionOptions {
   online?: boolean;
   presence?: boolean | Record<string, unknown>;
   prefix?: string;
+  /** Encrypt session data at rest (`true` → SDK_SESSION_KEY env, `{ key }` → explicit, `false` → off). */
+  encryption?: EncryptionSetting;
   [key: string]: unknown;
 }
 
 export interface SessionManagerOptions {
   dir?: string;
   onEvent?: (sessionId: string, event: string, data: unknown) => void;
+  /** Encrypt session metadata/auth at rest (`true` → SDK_SESSION_KEY env). */
+  encryption?: EncryptionSetting;
   /**
    * Optional custom adapter factory (used by the test harness to plug in
    * in-memory adapters instead of real platform connections).
