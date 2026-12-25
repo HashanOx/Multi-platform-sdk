@@ -237,9 +237,12 @@ class ShowcaseManager {
       this._log("info", `${sid || "session"} removed`, { sessionId: sid });
     });
     bot.on("session:reconnecting", (data) => {
-      this._log("warn", `${(data && data.sessionId) || "session"} reconnecting`, {
-        sessionId: data && data.sessionId
-      });
+      const detail = data && data.message;
+      this._log(
+        "warn",
+        `${(data && data.sessionId) || "session"} reconnecting${detail ? `: ${truncate(detail, 200)}` : ""}`,
+        { sessionId: data && data.sessionId }
+      );
     });
     bot.on("session:disconnected", (data) => {
       this._log("warn", `${(data && data.sessionId) || "session"} disconnected`, {

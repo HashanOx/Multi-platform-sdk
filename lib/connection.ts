@@ -186,6 +186,18 @@ export class Connection extends EventEmitter {
     } catch {}
   }
 
+  private waLogLevel(): string {
+    const configured = (this.opts as any).logLevel || process.env.BAILEYS_LOG_LEVEL || "silent";
+    return String(configured || "silent");
+  }
+
+  private traceEvent(label: string, payload: Record<string, unknown>): void {
+    if (this.waLogLevel() === "silent") return;
+    try {
+      console.log(`[WA ${label}] ${JSON.stringify(payload)}`);
+    } catch {}
+  }
+
   async connect(): Promise<unknown> {
     if (this.connecting) return this.connecting;
     if (this.sock && !this.closed) {
@@ -273,7 +285,7 @@ export class Connection extends EventEmitter {
       Object.assign(
         {
           version,
-          logger: pino({ level: "silent" }),
+          logger: pino({ level: this.waLogLevel() }),
           browser: this.opts.browser || (B.Browsers ? B.Browsers.macOS("Chrome") : ["macOS", "Chrome", "1.0"]),
           auth: {
             creds: state.creds,
@@ -324,6 +336,18 @@ export class Connection extends EventEmitter {
     }
     this.extendSock(sock, B);
     sock.ev.on("creds.update", saveCreds);
+    sock.ev.on("creds.update", (update: any) => {
+      try {
+        const creds = update || {};
+        this.traceEvent("creds.update", {
+          registered: creds.registered === true,
+          hasMe: !!(creds.me && creds.me.id),
+          hasAccount: !!creds.account,
+          signalIdentities: Array.isArray(creds.signalIdentities) ? creds.signalIdentities.length : 0,
+          hasPairingCode: !!creds.pairingCode
+        });
+      } catch {}
+    });
     for (const ev of FORWARD_EVENTS) {
       sock.ev.on(ev, (data: unknown) => {
         try {
@@ -422,6 +446,7 @@ export class Connection extends EventEmitter {
         if (this.closed || this.sock !== sock) return;
         const code = String(rawCode || "").toUpperCase();
         const formatted = code.match(/.{1,4}/g)?.join("-") || code;
+        this.traceEvent("pairing-code", { ok: true, attempt: i, hasCode: !!code });
         this.emit("prepare", {
           display: "pairing",
           message: "Pairing code: " + formatted,
@@ -432,7 +457,9 @@ export class Connection extends EventEmitter {
         return;
       } catch (e: any) {
         if (this.closed || this.sock !== sock) return;
-        if (i === 5) this.emitError({ message: "Pairing failed: " + ((e && e.message) || e) });
+        const detail = (e && e.message) || String(e);
+        this.traceEvent("pairing-code", { ok: false, attempt: i, error: detail.slice(0, 200) });
+        if (i === 5) this.emitError({ message: "Pairing failed: " + detail });
         else await new Promise((r) => setTimeout(r, 3000));
       }
     }
@@ -441,6 +468,20 @@ export class Connection extends EventEmitter {
   async onConnectionUpdate(update: any, B: any, _state: unknown): Promise<void> {
     void _state;
     const { connection, lastDisconnect, qr, isNewLogin } = update || {};
+    this.traceEvent("connection.update", {
+      connection: connection || null,
+      isNewLogin: !!isNewLogin,
+      hasQr: !!qr,
+      code: lastDisconnect?.error?.output?.statusCode ?? null,
+      error: lastDisconnect?.error?.message || null,
+      passkeyRequired: !!(update && (update as any).passkeyRequired)
+    });
+    if (update && (update as any).passkeyRequired) {
+      this.emitError({
+        message:
+          "WhatsApp requested a passkey confirmation to link this device; passkey linking is not supported by Baileys yet."
+      });
+    }
     if (isNewLogin) {
       this.emit("prepare", {
         display: "paired",
