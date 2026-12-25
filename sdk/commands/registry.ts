@@ -241,9 +241,11 @@ export class CommandRegistry extends EventEmitter {
     // Cooldowns are expressed in seconds (matches define() and the README).
     const seconds = Number(cmd.cooldown) || 0;
     if (seconds <= 0 || !ctx.sender.id) return { ok: true };
-    const remainingMs = this.cooldowns.get(ctx.sender.id, cmd.name);
+    // Cooldowns are per session + user so two accounts/platforms stay isolated.
+    const userKey = `${ctx.sessionId}:${ctx.sender.id}`;
+    const remainingMs = this.cooldowns.get(userKey, cmd.name);
     if (remainingMs > 0) return { ok: false, remaining: Math.ceil(remainingMs / 1000) };
-    this.cooldowns.set(ctx.sender.id, cmd.name, seconds * 1000);
+    this.cooldowns.set(userKey, cmd.name, seconds * 1000);
     return { ok: true };
   }
 
