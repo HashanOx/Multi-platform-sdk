@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Upgraded `@whiskeysockets/baileys` from `v7.0.0-rc14` to `7.3.0`. The release
+  includes the pairing-code fixes (waiting for the `companion_hello` reply,
+  checking the `primary_hello` notification stage, fixing the pairing nonce and
+  handling interrupted pairing), which fixes phone-number pairing completing
+  with `pair-success` followed by the expected `restartRequired` reconnect.
 - License changed from MIT to **MPL-2.0**: `LICENSE` now contains the full
   Mozilla Public License 2.0 text, `package.json` reports `MPL-2.0`, and the
   README badge and package metadata test were updated.

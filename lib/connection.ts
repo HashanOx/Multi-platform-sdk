@@ -440,7 +440,13 @@ export class Connection extends EventEmitter {
 
   async onConnectionUpdate(update: any, B: any, _state: unknown): Promise<void> {
     void _state;
-    const { connection, lastDisconnect, qr } = update || {};
+    const { connection, lastDisconnect, qr, isNewLogin } = update || {};
+    if (isNewLogin) {
+      this.emit("prepare", {
+        display: "paired",
+        message: "Device linked — reconnecting with the new credentials..."
+      });
+    }
     if (qr) {
       this.handshakeReady = true;
       if (!this.wantsPairingCode()) {

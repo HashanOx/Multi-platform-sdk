@@ -360,6 +360,10 @@ class ShowcaseManager {
       this._log("info", `Pairing code for ${sid}: ${formatted}`, { sessionId: sid });
       return;
     }
+    if (display === "paired") {
+      this._log("success", `${sid} linked on phone — reconnecting...`, { sessionId: sid });
+      return;
+    }
     if (display === "qr" && data.qr) {
       const entry = {
         type: "qr",
