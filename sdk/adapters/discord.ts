@@ -1,8 +1,32 @@
-import { Client, GatewayIntentBits } from "discord.js";
+import { Client, GatewayIntentBits, REST, Routes } from "discord.js";
 import type { SessionPlatform, SessionOptions } from "../session-types.js";
 import { BaseAdapter } from "./base.js";
 import type { IncomingMessageFields } from "../message.js";
 import { textOf } from "../message.js";
+import { scheduleTyping } from "../actions.js";
+import { headerOf, verifyDiscordSignature } from "../webhook.js";
+import type { WebhookRequest, WebhookResponse } from "../webhook.js";
+
+export interface DiscordWebhookOptions {
+  /** Application public key from the Discord Developer Portal (required for interaction verification). */
+  publicKey?: string;
+}
+
+function flattenInteractionArgs(options: any[] | undefined): string[] {
+  const out: string[] = [];
+  if (!Array.isArray(options)) return out;
+  for (const opt of options) {
+    if (!opt || typeof opt !== "object") continue;
+    if (Array.isArray(opt.options)) out.push(...flattenInteractionArgs(opt.options));
+    if (opt.value !== undefined && opt.value !== null) out.push(String(opt.value));
+  }
+  return out;
+}
+
+function interactionUserName(user: any): string {
+  if (!user) return "User";
+  return String(user.globalName || user.global_name || user.username || "User");
+}
 
 export class DiscordAdapter extends BaseAdapter {
   readonly platform: SessionPlatform = "discord";
@@ -10,9 +34,13 @@ export class DiscordAdapter extends BaseAdapter {
   readonly accountId: string;
 
   private client: Client | null = null;
+  private rest: REST | null = null;
   private token: string = "";
   private initialized = false;
   private readonly intentsOverride?: any;
+  private readonly webhookMode: boolean;
+  private readonly publicKey: string;
+  private readonly sentMessages = new Map<string, any>();
 
   constructor(sessionId: string, accountId: string, opts: Partial<SessionOptions> = {}) {
     super();
@@ -20,11 +48,30 @@ export class DiscordAdapter extends BaseAdapter {
     this.accountId = accountId;
     this.token = String(opts.token || "");
     this.intentsOverride = opts.intents as any;
+    const rawWh: unknown = opts.webhook;
+    const whObj: DiscordWebhookOptions =
+      rawWh && typeof rawWh === "object" ? (rawWh as DiscordWebhookOptions) : {};
+    this.webhookMode = opts.mode === "webhook" || !!rawWh;
+    this.publicKey = String(whObj.publicKey || opts.publicKey || "");
+  }
+
+  /** True when this adapter receives HTTP interactions instead of a gateway connection. */
+  get isWebhookMode(): boolean {
+    return this.webhookMode;
+  }
+
+  private rememberSent(chatId: string, result: any): void {
+    if (result && typeof result === "object") this.sentMessages.set(chatId, result);
   }
 
   async initialize(): Promise<void> {
     if (this.initialized) return;
     if (!this.token) throw new Error(`Discord token required for ${this.sessionId}`);
+    if (this.webhookMode) {
+      this.rest = new REST({ version: "10" }).setToken(this.token);
+      this.initialized = true;
+      return;
+    }
     const intents = this.intentsOverride || [
       GatewayIntentBits.Guilds,
       GatewayIntentBits.GuildMessages,
@@ -104,22 +151,85 @@ export class DiscordAdapter extends BaseAdapter {
       reply: async (content: unknown, opts?: unknown) => {
         const extra = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
         try {
-          if (typeof msg.reply === "function") return await msg.reply({ content: textOf(content), ...extra });
+          if (typeof msg.reply === "function") {
+            const r = await msg.reply({ content: textOf(content), ...extra });
+            adapter.rememberSent(chatId, r);
+            return r;
+          }
         } catch {}
-        return adapter.sendMessage(chatId, content);
+        return adapter.sendMessage(chatId, content, opts);
       },
-      send: (content: unknown, opts?: unknown) => adapter.sendChannel(channel || chatId, content, opts),
+      send: async (content: unknown, opts?: unknown) => {
+        const r = await adapter.sendChannel(channel || chatId, content, opts);
+        adapter.rememberSent(chatId, r);
+        return r;
+      },
+      edit: async (content: unknown, opts?: unknown) => {
+        try {
+          const extra = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
+          const targetId =
+            typeof opts === "string"
+              ? opts
+              : extra.messageId !== undefined
+                ? String(extra.messageId)
+                : undefined;
+          if (!targetId) {
+            const last = adapter.sentMessages.get(chatId);
+            if (last && typeof last.edit === "function") {
+              const { messageId: _m, ...rest } = extra;
+              return await last.edit({ content: textOf(content), ...rest });
+            }
+          }
+          const target =
+            targetId && channel && channel.messages && typeof channel.messages.fetch === "function"
+              ? await channel.messages.fetch(targetId)
+              : null;
+          if (target && typeof target.edit === "function") {
+            const { messageId: _m, ...rest } = extra;
+            return await target.edit({ content: textOf(content), ...rest });
+          }
+        } catch {}
+        return undefined;
+      },
       react: async (emoji: string) => {
         try {
           if (typeof msg.react === "function") return await msg.react(emoji);
         } catch {}
         return undefined;
       },
-      delete: async () => {
+      delete: async (messageId?: string) => {
         try {
-          if (typeof msg.delete === "function") return await msg.delete();
+          if (!messageId) {
+            if (typeof msg.delete === "function") return await msg.delete();
+            return undefined;
+          }
+          const target = channel?.messages?.fetch ? await channel.messages.fetch(messageId) : null;
+          return target?.delete ? await target.delete() : undefined;
         } catch {}
         return undefined;
+      },
+      typing: async (durationMs?: number) => {
+        const fire = () => (channel && typeof channel.sendTyping === "function" ? channel.sendTyping() : undefined);
+        let first: unknown;
+        try {
+          first = await fire();
+        } catch {}
+        const loop = scheduleTyping(fire, durationMs);
+        return loop ? { sent: true, loop } : first;
+      },
+      read: async () => undefined,
+      forward: async (targetChatId: string) => {
+        try {
+          if (!adapter.client) return undefined;
+          if (typeof msg.forward !== "function") return undefined;
+          const target = await adapter.client.channels.fetch(String(targetChatId)).catch(() => null);
+          if (!target) return undefined;
+          const r = await msg.forward(target);
+          adapter.rememberSent(String(targetChatId), r);
+          return r;
+        } catch {
+          return undefined;
+        }
       },
       raw: msg
     };
@@ -127,6 +237,16 @@ export class DiscordAdapter extends BaseAdapter {
   }
 
   private async sendChannel(channelOrId: any, content: unknown, opts?: unknown): Promise<unknown> {
+    const extra = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
+
+    if (this.webhookMode) {
+      if (!this.rest) throw new Error("Discord not connected");
+      const channelId = typeof channelOrId === "string" ? channelOrId : String(channelOrId?.id || channelOrId);
+      return this.rest.post(Routes.channelMessages(channelId), {
+        body: { content: textOf(content), ...extra }
+      });
+    }
+
     let channel = channelOrId;
     if (typeof channelOrId === "string" || !channelOrId || typeof channelOrId.send !== "function") {
       if (!this.client) throw new Error("Discord not connected");
@@ -135,12 +255,136 @@ export class DiscordAdapter extends BaseAdapter {
     if (!channel || typeof channel.send !== "function") {
       throw new Error("Discord channel not found or not text-based");
     }
-    const extra = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
     return channel.send({ content: textOf(content), ...extra });
+  }
+
+  /**
+   * Process one Discord HTTP interaction request.
+   * Verifies the Ed25519 signature, answers PING, and converts slash/component
+   * interactions into normalized incoming messages (pre-parsed `command`).
+   */
+  async handleWebhook(req: WebhookRequest): Promise<WebhookResponse> {
+    if (!this.publicKey) {
+      return { status: 500, body: { ok: false, error: "discord publicKey is not configured for webhook mode" } };
+    }
+    const raw =
+      typeof req.body === "string" || Buffer.isBuffer(req.body) ? req.body : JSON.stringify(req.body ?? {});
+    const signature = headerOf(req.headers, "x-signature-ed25519");
+    const timestamp = headerOf(req.headers, "x-signature-timestamp");
+    if (!verifyDiscordSignature(this.publicKey, signature, timestamp, raw)) {
+      return { status: 401, body: { ok: false, error: "invalid request signature" } };
+    }
+    let payload: any;
+    try {
+      payload = typeof raw === "string" || Buffer.isBuffer(raw) ? JSON.parse(String(raw)) : raw;
+    } catch {
+      return { status: 400, body: { ok: false, error: "invalid json" } };
+    }
+    if (!payload || typeof payload !== "object") {
+      return { status: 400, body: { ok: false, error: "invalid interaction" } };
+    }
+    if (payload.type === 1) return { status: 200, body: { type: 1 } }; // PING
+    if (payload.type === 2 || payload.type === 3) {
+      // Acknowledge with DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE right away; the
+      // normalized message is emitted and commands answer through followups.
+      this.handleInteraction(payload);
+      return { status: 200, body: { type: 5 } };
+    }
+    return { status: 400, body: { ok: false, error: "unsupported interaction type" } };
+  }
+
+  private handleInteraction(payload: any): void {
+    const data = payload.data || {};
+    const name = payload.type === 3 ? String(data.custom_id || "") : String(data.name || "");
+    if (!name) return;
+    const args = payload.type === 3 ? [] : flattenInteractionArgs(data.options);
+    const chatId = String(payload.channel_id || payload.channel?.id || "interaction");
+    const user = payload.member?.user || payload.user || {};
+    const senderId = String(user.id || "");
+    if (user.bot) return;
+
+    const adapter = this;
+    const appId = String(payload.application_id || "");
+    const token = String(payload.token || "");
+    const apiBase = "https://discord.com/api/v10";
+    let replied = false;
+
+    const patchOriginal = async (content: unknown, opts?: unknown) => {
+      const extra = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
+      const res = await fetch(`${apiBase}/webhooks/${appId}/${token}/messages/@original`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: textOf(content), ...extra })
+      });
+      return res.ok ? res.json().catch(() => undefined) : undefined;
+    };
+    const followup = async (content: unknown, opts?: unknown) => {
+      const extra = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
+      const res = await fetch(`${apiBase}/webhooks/${appId}/${token}?wait=true`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ content: textOf(content), ...extra })
+      });
+      return res.ok ? res.json().catch(() => undefined) : undefined;
+    };
+
+    const msg: IncomingMessageFields = {
+      chat: { id: chatId, type: payload.guild_id ? "group" : "private" },
+      sender: {
+        id: senderId,
+        name: interactionUserName(user),
+        ...(user.username ? { username: String(user.username) } : {})
+      },
+      message: {
+        id: String(payload.id || ""),
+        text: "/" + name + (args.length ? " " + args.join(" ") : ""),
+        timestamp: Date.now()
+      },
+      command: { name, args },
+      reply: async (content: unknown, opts?: unknown) => {
+        try {
+          if (!replied) {
+            replied = true;
+            return await patchOriginal(content, opts);
+          }
+          return await followup(content, opts);
+        } catch {
+          return undefined;
+        }
+      },
+      send: async (content: unknown, opts?: unknown) => {
+        try {
+          return await followup(content, opts);
+        } catch {
+          return undefined;
+        }
+      },
+      edit: async (content: unknown, opts?: unknown) => {
+        try {
+          return await patchOriginal(content, opts);
+        } catch {
+          return undefined;
+        }
+      },
+      react: async () => undefined,
+      delete: async () => undefined,
+      typing: async () => undefined,
+      read: async () => undefined,
+      forward: async () => undefined,
+      raw: payload
+    };
+    this.emitMessage(msg);
   }
 
   async connect(): Promise<void> {
     if (this.status === "online") return;
+    if (this.webhookMode) {
+      if (!this.rest) await this.initialize();
+      this.setStatus("connecting");
+      if (this.status === "connecting" || this.status === "starting") this.setStatus("online");
+      this.emitEvent("ready", { message: "discord webhook ready" });
+      return;
+    }
     if (!this.client) await this.initialize();
     if (!this.client) throw new Error("Discord client not initialized");
     this.setStatus("connecting");
@@ -163,6 +407,7 @@ export class DiscordAdapter extends BaseAdapter {
       await this.client?.destroy();
     } catch {}
     this.client = null;
+    this.rest = null;
     this.initialized = false;
     this.setStatus("stopped");
   }
@@ -170,15 +415,17 @@ export class DiscordAdapter extends BaseAdapter {
   async destroy(): Promise<void> {
     await this.disconnect();
     this.client = null;
+    this.rest = null;
     this.initialized = false;
     this.removeAllListeners();
   }
 
-  async sendMessage(chatId: string, content: unknown): Promise<unknown> {
-    return this.sendChannel(chatId, content);
+  async sendMessage(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
+    return this.sendChannel(chatId, content, opts);
   }
 
   getCapabilities(): string[] {
+    if (this.webhookMode) return ["sendMessage", "webhook", "interactions"];
     return ["sendMessage", "slashCommands", "buttons", "embeds", "components"];
   }
 

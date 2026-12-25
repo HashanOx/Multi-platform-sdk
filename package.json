@@ -1,7 +1,7 @@
 {
   "name": "@hashan/sdk",
-  "version": "1.0.0",
-  "description": "Multi-platform bot SDK in TypeScript: WhatsApp (Baileys), Telegram (grammy), Discord (discord.js) \u2014 sessions, plugins, rich messages",
+  "version": "1.1.0",
+  "description": "Multi-platform bot SDK in TypeScript: WhatsApp (Baileys), Telegram (grammy), Discord (discord.js) — sessions, plugins, webhooks, unified actions, broadcast, test harness, CLI",
   "keywords": [
     "sdk",
     "baileys",
@@ -17,7 +17,12 @@
     "telegram",
     "discord",
     "rich-messages",
-    "bot-sdk"
+    "bot-sdk",
+    "webhook",
+    "broadcast",
+    "test-harness",
+    "cli",
+    "scaffold"
   ],
   "license": "MIT",
   "author": "Hashan",
@@ -52,7 +57,9 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "bin",
+    "templates"
   ],
   "engines": {
     "node": ">=20"
@@ -124,5 +131,8 @@
     "prepare": "npm run build",
     "test:only": "node --test \"test/*.test.mjs\""
   },
-  "type": "commonjs"
+  "type": "commonjs",
+  "bin": {
+    "create-hashan-bot": "bin/create-hashan-bot.js"
+  }
 }

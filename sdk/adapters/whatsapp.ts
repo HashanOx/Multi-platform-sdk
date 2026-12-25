@@ -2,6 +2,8 @@ import { Connection } from "../../lib/connection.js";
 import type { SessionPlatform, SessionOptions } from "../session-types.js";
 import { BaseAdapter } from "./base.js";
 import type { IncomingMessageFields } from "../message.js";
+import { textOf } from "../message.js";
+import { scheduleTyping } from "../actions.js";
 
 function timestampOf(v: any): number {
   if (!v) return Date.now();
@@ -23,6 +25,13 @@ export class WhatsAppAdapter extends BaseAdapter {
   private _conn: Connection | null = null;
   private initialized = false;
   private readonly opts: Partial<SessionOptions>;
+  private readonly lastSent = new Map<string, any>();
+
+  private rememberSent(chatId: string, result: any): void {
+    if (!result || typeof result !== "object") return;
+    if (result.key && typeof result.key === "object") this.lastSent.set(chatId, result.key);
+    else if (typeof result.id === "string") this.lastSent.set(chatId, result);
+  }
 
   constructor(sessionId: string, accountId: string, opts: Partial<SessionOptions> = {}) {
     super();
@@ -104,10 +113,36 @@ export class WhatsAppAdapter extends BaseAdapter {
       sender: { id: senderId, name: senderName },
       message: { id: messageId, text, timestamp: timestampOf(m.messageTimestamp) },
       reply: async (content: unknown, opts?: unknown) => {
-        if (typeof m.reply === "function") return m.reply(content, opts);
+        if (typeof m.reply === "function") {
+          const r = await m.reply(content, opts);
+          adapter.rememberSent(chatId, r);
+          return r;
+        }
         return adapter.sendMessage(chatId, content);
       },
-      send: (content: unknown) => adapter.sendMessage(chatId, content),
+      send: async (content: unknown, opts?: unknown) => {
+        const r = await adapter.sendMessage(chatId, content, opts);
+        adapter.rememberSent(chatId, r);
+        return r;
+      },
+      edit: async (content: unknown, opts?: unknown) => {
+        if (!adapter._conn) return undefined;
+        let targetKey = rawKey;
+        if (typeof opts === "string" || typeof opts === "number") {
+          targetKey = { ...(rawKey || {}), id: String(opts) };
+        } else if (opts && typeof opts === "object" && (opts as any).messageId !== undefined) {
+          targetKey = { ...(rawKey || {}), id: String((opts as any).messageId) };
+        } else if (adapter.lastSent.has(chatId)) {
+          targetKey = adapter.lastSent.get(chatId);
+        }
+        try {
+          const r = await adapter._conn.sendMessage(chatId, { text: textOf(content), edit: targetKey });
+          adapter.rememberSent(chatId, r);
+          return r;
+        } catch {
+          return undefined;
+        }
+      },
       react: async (emoji: string) => {
         if (typeof m.react === "function") return m.react(emoji);
         if (!adapter._conn) return undefined;
@@ -119,6 +154,36 @@ export class WhatsAppAdapter extends BaseAdapter {
           ? { ...(rawKey || {}), id: messageIdOverride }
           : rawKey;
         return adapter._conn.sendMessage(chatId, { delete: key });
+      },
+      typing: async (durationMs?: number) => {
+        const sock = adapter._conn?.conn;
+        if (!sock) return undefined;
+        const fire = () => (typeof sock.sendPresenceUpdate === "function" ? sock.sendPresenceUpdate("composing", chatId) : undefined);
+        let first: unknown;
+        try {
+          first = await fire();
+        } catch {}
+        const loop = scheduleTyping(fire, durationMs);
+        return loop ? { sent: true, loop } : first;
+      },
+      read: async () => {
+        try {
+          const sock = adapter._conn?.conn;
+          if (sock && rawKey && typeof sock.readMessages === "function") {
+            return await sock.readMessages([rawKey]);
+          }
+        } catch {}
+        return undefined;
+      },
+      forward: async (targetChatId: string) => {
+        if (!adapter._conn) return undefined;
+        try {
+          const r = await adapter._conn.sendMessage(String(targetChatId), { forward: m });
+          adapter.rememberSent(String(targetChatId), r);
+          return r;
+        } catch {
+          return undefined;
+        }
       },
       raw: m
     };
@@ -155,15 +220,18 @@ export class WhatsAppAdapter extends BaseAdapter {
     this.removeAllListeners();
   }
 
-  async sendMessage(chatId: string, content: unknown): Promise<unknown> {
+  async sendMessage(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
     if (!this._conn) throw new Error("WhatsApp not connected");
-    return this._conn.sendMessage(chatId, content);
+    const result = await this._conn.sendMessage(chatId, content, opts);
+    this.rememberSent(String(chatId), result);
+    return result;
   }
 
   getCapabilities(): string[] {
     return [
       "sendMessage",
       "reply",
+      "edit",
       "sendFile",
       "sendSticker",
       "sendPoll",
@@ -171,6 +239,8 @@ export class WhatsAppAdapter extends BaseAdapter {
       "groupAdmin",
       "broadcast",
       "typing",
+      "read",
+      "forward",
       "qr",
       "pairing"
     ];

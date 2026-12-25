@@ -3,6 +3,20 @@ import type { SessionPlatform, SessionOptions } from "../session-types.js";
 import { BaseAdapter } from "./base.js";
 import type { IncomingMessageFields } from "../message.js";
 import { chatTypeOf, textOf } from "../message.js";
+import { scheduleTyping } from "../actions.js";
+import { headerOf } from "../webhook.js";
+import type { WebhookRequest, WebhookResponse } from "../webhook.js";
+
+export interface TelegramWebhookOptions {
+  /** Public HTTPS URL Telegram should POST updates to (`setWebhook`). */
+  url?: string;
+  /** Secret token checked against `X-Telegram-Bot-Api-Secret-Token`. */
+  secret?: string;
+  /** Call `setWebhook` on connect (default `true` when `url` is set). */
+  autoSet?: boolean;
+  allowedUpdates?: string[];
+  dropPendingUpdates?: boolean;
+}
 
 export class TelegramAdapter extends BaseAdapter {
   readonly platform: SessionPlatform = "telegram";
@@ -13,18 +27,46 @@ export class TelegramAdapter extends BaseAdapter {
   private token: string = "";
   private initialized = false;
   private polling = false;
+  private readonly webhookMode: boolean;
+  private readonly webhook: TelegramWebhookOptions;
+  private readonly botInfo?: Record<string, unknown>;
+  private readonly lastSent = new Map<string, number>();
 
   constructor(sessionId: string, accountId: string, opts: Partial<SessionOptions> = {}) {
     super();
     this.sessionId = sessionId;
     this.accountId = accountId;
     this.token = String(opts.token || "");
+    const rawWh: unknown = opts.webhook;
+    const whObj: TelegramWebhookOptions =
+      rawWh && typeof rawWh === "object" ? (rawWh as TelegramWebhookOptions) : {};
+    this.webhookMode = opts.mode === "webhook" || rawWh === true || !!rawWh || !!(opts.webhookUrl as string);
+    this.webhook = {
+      url: String(whObj.url || opts.webhookUrl || ""),
+      secret: String(whObj.secret || opts.webhookSecret || ""),
+      autoSet: whObj.autoSet !== false,
+      ...(whObj.allowedUpdates ? { allowedUpdates: whObj.allowedUpdates } : {}),
+      dropPendingUpdates: !!whObj.dropPendingUpdates
+    };
+    if (opts.botInfo && typeof opts.botInfo === "object") {
+      this.botInfo = opts.botInfo as Record<string, unknown>;
+    }
+  }
+
+  /** True when this adapter receives updates through HTTP webhooks instead of polling. */
+  get isWebhookMode(): boolean {
+    return this.webhookMode;
+  }
+
+  private rememberSent(chatId: string, result: any): void {
+    const id = result && typeof result === "object" ? result.message_id : undefined;
+    if (typeof id === "number") this.lastSent.set(chatId, id);
   }
 
   async initialize(): Promise<void> {
     if (this.initialized) return;
     if (!this.token) throw new Error(`Telegram token required for ${this.sessionId}`);
-    const bot = new Bot(this.token);
+    const bot = new Bot(this.token, this.botInfo ? ({ botInfo: this.botInfo } as any) : undefined);
     this.bot = bot;
 
     const onUpdate = (ctx: any) => {
@@ -55,6 +97,20 @@ export class TelegramAdapter extends BaseAdapter {
     const msgId = String(m.message_id ?? "");
     const api = ctx.api || this.bot?.api;
     const adapter = this;
+    const messageIdNum = Number(msgId);
+
+    const editTarget = (opts?: unknown): number => {
+      if (typeof opts === "string" || typeof opts === "number") return Number(opts);
+      if (opts && typeof opts === "object" && (opts as any).messageId !== undefined) {
+        return Number((opts as any).messageId);
+      }
+      return adapter.lastSent.get(chatId) ?? messageIdNum;
+    };
+    const editExtra = (opts?: unknown): Record<string, unknown> => {
+      if (!opts || typeof opts !== "object") return {};
+      const { messageId: _ignored, ...rest } = opts as Record<string, unknown>;
+      return rest;
+    };
 
     const msg: IncomingMessageFields = {
       chat: {
@@ -74,11 +130,23 @@ export class TelegramAdapter extends BaseAdapter {
       },
       reply: async (content: unknown, opts?: unknown) => {
         try {
-          if (typeof ctx.reply === "function") return await ctx.reply(textOf(content), (opts as any) || undefined);
+          if (typeof ctx.reply === "function") {
+            const r = await ctx.reply(textOf(content), (opts as any) || undefined);
+            adapter.rememberSent(chatId, r);
+            return r;
+          }
         } catch {}
-        return adapter.sendMessage(chatId, content);
+        return adapter.sendMessage(chatId, content, opts);
       },
-      send: (content: unknown) => adapter.sendMessage(chatId, content),
+      send: (content: unknown, opts?: unknown) => adapter.sendMessage(chatId, content, opts),
+      edit: async (content: unknown, opts?: unknown) => {
+        if (!api) return undefined;
+        try {
+          return await api.editMessageText(chatId, editTarget(opts), textOf(content), editExtra(opts));
+        } catch {
+          return undefined;
+        }
+      },
       react: async (emoji: string) => {
         try {
           if (typeof ctx.react === "function") return await ctx.react(emoji);
@@ -91,6 +159,27 @@ export class TelegramAdapter extends BaseAdapter {
         } catch {}
         return undefined;
       },
+      typing: async (durationMs?: number) => {
+        if (!api) return undefined;
+        const fire = () => api.sendChatAction(chatId, "typing");
+        let first: unknown;
+        try {
+          first = await fire();
+        } catch {}
+        const loop = scheduleTyping(fire, durationMs);
+        return loop ? { sent: true, loop } : first;
+      },
+      read: async () => undefined,
+      forward: async (targetChatId: string) => {
+        if (!api) return undefined;
+        try {
+          const r = await api.forwardMessage(String(targetChatId), chatId, Number(msgId));
+          adapter.rememberSent(String(targetChatId), r);
+          return r;
+        } catch {
+          return undefined;
+        }
+      },
       raw: ctx
     };
     this.emitMessage(msg);
@@ -101,6 +190,29 @@ export class TelegramAdapter extends BaseAdapter {
     if (!this.bot) await this.initialize();
     if (!this.bot) throw new Error("Telegram bot not initialized");
     this.setStatus("connecting");
+
+    if (this.webhookMode) {
+      try {
+        if (!this.bot.isInited()) await this.bot.init();
+        if (this.webhook.url && this.webhook.autoSet) {
+          await this.bot.api.setWebhook(this.webhook.url, {
+            ...(this.webhook.secret ? { secret_token: this.webhook.secret } : {}),
+            ...(this.webhook.allowedUpdates ? { allowed_updates: this.webhook.allowedUpdates } : {}),
+            ...(this.webhook.dropPendingUpdates ? { drop_pending_updates: true } : {})
+          } as any);
+        }
+      } catch (e: any) {
+        const msg = String(e?.message || e);
+        this.setStatus("failed", msg);
+        throw e;
+      }
+      if (this.status === "connecting" || this.status === "starting" || this.status === "reconnecting") {
+        this.setStatus("online");
+      }
+      this.emitEvent("ready", { message: "telegram webhook ready" });
+      return;
+    }
+
     try {
       await this.bot.init();
     } catch (e: any) {
@@ -129,6 +241,52 @@ export class TelegramAdapter extends BaseAdapter {
     }
   }
 
+  /**
+   * Process one webhook POST (used by `WebhookServer` / `bot.handleWebhookRequest`).
+   * Verifies the secret token when configured and feeds the update to grammY.
+   */
+  async handleWebhook(req: WebhookRequest): Promise<WebhookResponse> {
+    if (!this.bot) await this.initialize();
+    if (!this.bot) return { status: 503, body: { ok: false, error: "telegram not initialized" } };
+
+    if (this.webhook.secret) {
+      const got = headerOf(req.headers, "x-telegram-bot-api-secret-token");
+      if (got !== this.webhook.secret) {
+        return { status: 401, body: { ok: false, error: "invalid secret token" } };
+      }
+    }
+
+    let update: any;
+    if (typeof req.body === "string" || Buffer.isBuffer(req.body)) {
+      try {
+        update = JSON.parse(String(req.body));
+      } catch {
+        return { status: 400, body: { ok: false, error: "invalid json" } };
+      }
+    } else if (req.body && typeof req.body === "object") {
+      update = req.body;
+    } else {
+      return { status: 400, body: { ok: false, error: "empty body" } };
+    }
+    if (!update || typeof update !== "object" || update.update_id === undefined) {
+      return { status: 400, body: { ok: false, error: "invalid update" } };
+    }
+
+    if (!this.bot.isInited()) {
+      try {
+        await this.bot.init();
+      } catch (e: any) {
+        return { status: 503, body: { ok: false, error: "telegram not initialized: " + String(e?.message || e) } };
+      }
+    }
+    try {
+      await this.bot.handleUpdate(update);
+    } catch (e: any) {
+      this.emitEvent("error", { message: "webhook: " + String(e?.message || e) });
+    }
+    return { status: 200, body: { ok: true } };
+  }
+
   async disconnect(): Promise<void> {
     this.setStatus("stopping");
     try {
@@ -147,13 +305,23 @@ export class TelegramAdapter extends BaseAdapter {
     this.removeAllListeners();
   }
 
-  async sendMessage(chatId: string, content: unknown): Promise<unknown> {
+  async sendMessage(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
     if (!this.bot) throw new Error("Telegram not connected");
-    return this.bot.api.sendMessage(String(chatId), textOf(content));
+    const extra = opts && typeof opts === "object" ? (opts as any) : undefined;
+    const result = await this.bot.api.sendMessage(String(chatId), textOf(content), extra);
+    this.rememberSent(String(chatId), result);
+    return result;
   }
 
   getCapabilities(): string[] {
-    return ["sendMessage", "sendPhoto", "sendVideo", "sendDocument", "setMyCommands", "polling"];
+    return [
+      "sendMessage",
+      "sendPhoto",
+      "sendVideo",
+      "sendDocument",
+      "setMyCommands",
+      this.webhookMode ? "webhook" : "polling"
+    ];
   }
 
   get botInstance(): Bot | null {

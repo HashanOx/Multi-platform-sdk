@@ -1,5 +1,7 @@
 # Project notes
 
+- **Do not use sub agents.** Handle all work directly in this session.
+
 ## Test environment
 `node_modules` is installed in this environment (Node 22). `npm run build` compiles CJS + ESM into `dist/`, `npm run typecheck` runs `tsc --noEmit`, and `npm run test:only` runs `node --test "test/*.test.mjs"` against the built output. `npm test` runs build + tests together.
 
@@ -66,3 +68,17 @@ TypeScript SDK; build: `npm run build`; tests: `node --test "test/*.test.mjs"` a
 - `sdk/define.ts` — WhatsApp ctx uses parsed args; `defineBot` exposes `.telegram`/`.discord`/`.whatsapp` handlers.
 - Telegram helpers, WhatsApp tallyPoll, rich code highlight, airich `is_trusted`, Discord poll object, `sndAlb` media shorthand, card avatars, session deep-clone defaults, `loadConfig` root export + upward config search, scheduler destroy, wizard timer cleanup.
 - `test/regressions.test.mjs` — regression coverage for the above.
+
+## v1.1.0 additions (webhooks, unified actions, broadcast, test harness, CLI)
+- `sdk/format.ts` — unified markdown formatter: `formatMarkdown`/`markdown`/`formatFor` (whatsapp, telegram MarkdownV2, discord, plain), `escapeTelegramMarkdownV2`.
+- `sdk/actions.ts` — `UnifiedActions` interface + `scheduleTyping` helper. `IncomingMessage` and `CommandContext` now expose `edit`, `typing`, `read`, `forward` in addition to reply/send/react/delete.
+- Adapters — all three implement the new actions (Telegram tracks last sent id, edits via `editMessageText`; Discord gateway edits last message or fetches by id; WhatsApp uses `{text, edit: key}` keys). `sendMessage` accepts an optional `opts` passthrough.
+- `sdk/webhook.ts` — `WebhookServer`/`createWebhookServer`, `verifyDiscordSignature` (Ed25519 via node:crypto), `readRequestBody`, `headerOf`. Routes: `POST {basePath}/telegram/:accountId`, `POST {basePath}/discord/:accountId`, `GET {basePath}/health`; Express-style `bot.handleWebhookRequest(req)`.
+- Telegram webhook mode — session opts `mode: "webhook"` or `webhook: { url?, secret?, autoSet?, allowedUpdates?, dropPendingUpdates? }`; `connect()` calls `setWebhook` when `url` is set and never polls; `handleWebhook()` verifies `X-Telegram-Bot-Api-Secret-Token`, feeds `bot.handleUpdate`. `opts.botInfo` supported (used by tests to avoid network).
+- Discord webhook (HTTP interactions) mode — `mode: "webhook"` + `webhook: { publicKey }`; answers PING, verifies signatures, acks interactions with `{type:5}`, emits normalized messages with pre-parsed `command` (slash type 2 / component type 3); replies use interaction webhook endpoints; sending uses REST (no gateway client).
+- `sdk/bot.ts` — pre-parsed `msg.command` bypasses prefix parsing (ctx.prefix = "/"); webhook server methods `startWebhookServer`/`closeWebhookServer`/`handleWebhookRequest` (shutdown closes server); `createBroadcast(opts)`; `SessionManagerOptions.adapterFactory` passed through for test harness; `AddSessionOptions.accountId` now optional (only `id` is required).
+- `sdk/session-manager.ts` / `session-types.ts` — optional `adapterFactory` on SessionManagerOptions; optional `handleWebhook` on PlatformAdapter.
+- `sdk/broadcast.ts` — `BroadcastEngine`/`createBroadcastEngine`, template `{name}/{chatId}/{platform}/{key}` + vars, render functions, raw content, rate limiting (`ratePerSecond`), retries with exponential backoff, dedupe, persistent opt-outs (`optOutFile`), `attach()` auto opt-out on /stop|/unsubscribe|stop, progress events.
+- `sdk/testing.ts` — `MemoryAdapter`/`createMemoryAdapter` (records every outgoing action to an outbox), `TestBot`/`createTestBot` (in-memory AkanoBot with all 3 platforms, `tb.send()`, `tb.command()`, `outboxFor`, `lastReply`, `replies`, `close()` removes temp dir).
+- `bin/create-hashan-bot.js` + `templates/` — scaffolding CLI (`--platforms`, `--prefix`, `--yes`, `--no-install`, `--no-git`, `--force`); template conditional blocks via `// @if telegram` / `@endif` markers. `package.json` now has `bin`, `files: [dist, bin, templates]`, version 1.1.0.
+- Tests: `test/unified.test.mjs`, `test/webhook.test.mjs`, `test/broadcast.test.mjs`, `test/testing.test.mjs`, `test/cli.test.mjs` — 184 tests total, all passing. Generated scaffold verified end-to-end by linking the local SDK and running `node --test "test/*.test.mjs"` (note: Node 22 here rejects `node --test test/`, so the template uses the glob form).

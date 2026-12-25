@@ -30,6 +30,7 @@ export class SessionManager extends EventEmitter {
   readonly dir: string;
   private sessions = new Map<string, SessionEntry>();
   private onEvent?: (sessionId: string, event: string, data: unknown) => void;
+  private adapterFactory?: SessionManagerOptions["adapterFactory"];
   private shuttingDown = false;
   private lock = new Map<string, Promise<void>>();
 
@@ -37,6 +38,7 @@ export class SessionManager extends EventEmitter {
     super();
     this.dir = opts.dir || "./sessions";
     this.onEvent = opts.onEvent;
+    this.adapterFactory = opts.adapterFactory;
     try {
       fs.mkdirSync(this.dir, { recursive: true });
     } catch {}
@@ -62,10 +64,14 @@ export class SessionManager extends EventEmitter {
       ? opts.session_dir
       : this.sessionPath(platform, accountId);
     try { fs.mkdirSync(sessionDir, { recursive: true }); } catch {}
-    return new Adapter(sessionId, accountId, {
+    const normalisedOpts = {
       ...opts,
       session_dir: sessionDir
-    } as SessionOptions);
+    } as SessionOptions;
+    if (this.adapterFactory) {
+      return this.adapterFactory(platform, sessionId, accountId, normalisedOpts);
+    }
+    return new Adapter(sessionId, accountId, normalisedOpts);
   }
 
   private saveMeta(platform: SessionPlatform, accountId: string, opts: SessionOptions): void {

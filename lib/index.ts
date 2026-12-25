@@ -74,6 +74,11 @@ export { SessionManager, createSessionManager } from "../sdk/session-manager.js"
 export { AkanoBot, createBot } from "../sdk/bot.js";
 export { CommandRegistry, createCommandRegistry, CommandLoader, createCommandLoader } from "../sdk/commands/index.js";
 export { textOf, chatTypeOf } from "../sdk/message.js";
+export { formatMarkdown, markdown, formatFor, escapeTelegramMarkdownV2, normalizeMarkdownFormat } from "../sdk/format.js";
+export { WebhookServer, createWebhookServer, verifyDiscordSignature } from "../sdk/webhook.js";
+export { BroadcastEngine, createBroadcastEngine, isOptOutMessage, optOutKey } from "../sdk/broadcast.js";
+export { TestBot, createTestBot, MemoryAdapter, createMemoryAdapter } from "../sdk/testing.js";
+export { scheduleTyping } from "../sdk/actions.js";
 export * as message from "../sdk/message.js";
 export { loadConfig } from "../sdk/config.js";
 export * as senders from "../sdk/senders.js";
@@ -113,6 +118,18 @@ export default {
   createCommandRegistry: sdk.createCommandRegistry,
   CommandLoader: sdk.CommandLoader,
   createCommandLoader: sdk.createCommandLoader,
+  formatMarkdown: sdk.formatMarkdown,
+  markdown: sdk.markdown,
+  formatFor: sdk.formatFor,
+  WebhookServer: sdk.WebhookServer,
+  createWebhookServer: sdk.createWebhookServer,
+  verifyDiscordSignature: sdk.verifyDiscordSignature,
+  BroadcastEngine: sdk.BroadcastEngine,
+  createBroadcastEngine: sdk.createBroadcastEngine,
+  TestBot: sdk.TestBot,
+  createTestBot: sdk.createTestBot,
+  MemoryAdapter: sdk.MemoryAdapter,
+  createMemoryAdapter: sdk.createMemoryAdapter,
   loadConfig,
   Config: loadConfig()
 };

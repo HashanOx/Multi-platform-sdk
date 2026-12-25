@@ -3,6 +3,10 @@ import { SessionManager } from "./session-manager.js";
 import { CommandRegistry } from "./commands/registry.js";
 import { CommandLoader } from "./commands/loader.js";
 import { qualifySessionId } from "./session-types.js";
+import { WebhookServer, createWebhookServer } from "./webhook.js";
+import type { WebhookRequest, WebhookResponse, WebhookServerOptions } from "./webhook.js";
+import { BroadcastEngine } from "./broadcast.js";
+import type { BroadcastOptions } from "./broadcast.js";
 import type {
   SessionPlatform,
   SessionStatus,
@@ -27,7 +31,8 @@ export interface BotOptions {
   onEvent?: (sessionId: string, event: string, data: unknown) => void;
 }
 
-export type AddSessionOptions = SessionOptions & {
+export type AddSessionOptions = Omit<SessionOptions, "accountId"> & {
+  accountId?: string;
   /** Alias for `accountId` (documented shorthand). */
   id?: string;
   /** Alias for `session_dir`. */
@@ -69,13 +74,15 @@ export class AkanoBot extends EventEmitter {
   readonly telegram: PlatformHandle;
   readonly discord: PlatformHandle;
   private shuttingDown = false;
+  private webhookServer: WebhookServer | null = null;
 
   constructor(opts: BotOptions = {}) {
     super();
     const sessionsDir = opts.sessions?.dir || opts.sessions?.directory || "./sessions";
     this.session = new SessionManager({
       dir: sessionsDir,
-      onEvent: opts.onEvent
+      onEvent: opts.onEvent,
+      adapterFactory: opts.sessions?.adapterFactory
     });
 
     const prefix = opts.commands?.prefix ?? opts.prefix ?? ".";
@@ -151,7 +158,7 @@ export class AkanoBot extends EventEmitter {
   private async addSession(platform: SessionPlatform, opts: AddSessionOptions): Promise<PlatformAdapter> {
     const { id, auth, ...rest } = opts || ({} as AddSessionOptions);
     const accountId = String(rest.accountId || id || "");
-    const session_dir = rest.session_dir || auth;
+    const session_dir = typeof rest.session_dir === "string" && rest.session_dir ? rest.session_dir : auth;
     return this.session.add({
       ...rest,
       ...(session_dir ? { session_dir } : {}),
@@ -178,7 +185,14 @@ export class AkanoBot extends EventEmitter {
 
     this.emit("message", msg);
 
-    const parsed = this.commands.registry.parse(msg.message.text, prefix);
+    const parsed = msg.command
+      ? {
+          command: String(msg.command.name).toLowerCase(),
+          args: Array.isArray(msg.command.args) ? msg.command.args.map(String) : [],
+          prefix: "/",
+          raw: "/" + msg.command.name
+        }
+      : this.commands.registry.parse(msg.message.text, prefix);
     if (!parsed) return null;
 
     const cmd = this.commands.registry.resolveCommand(parsed.command);
@@ -201,6 +215,10 @@ export class AkanoBot extends EventEmitter {
       send: msg.send,
       react: msg.react,
       delete: msg.delete,
+      edit: msg.edit,
+      typing: msg.typing,
+      read: msg.read,
+      forward: msg.forward,
       raw: msg.raw
     };
 
@@ -263,7 +281,45 @@ export class AkanoBot extends EventEmitter {
 
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    await this.closeWebhookServer();
     await this.session.shutdown();
+  }
+
+  /**
+   * Start an HTTP server that receives platform webhooks and routes them to
+   * the matching session adapter (`/webhooks/telegram/:accountId`,
+   * `/webhooks/discord/:accountId`, `GET /webhooks/health`).
+   */
+  async startWebhookServer(opts: WebhookServerOptions = {}): Promise<{ port: number; host: string; basePath: string }> {
+    if (this.webhookServer) await this.webhookServer.close();
+    const server = createWebhookServer(this, opts);
+    this.webhookServer = server;
+    const info = await server.listen(opts.port, opts.host);
+    this.emit("webhook:listening", info);
+    return info;
+  }
+
+  /** Stop the webhook HTTP server started by `startWebhookServer()`. */
+  async closeWebhookServer(): Promise<void> {
+    const server = this.webhookServer;
+    this.webhookServer = null;
+    if (server) await server.close();
+  }
+
+  /**
+   * Handle one webhook request yourself (for Express/Fastify/other HTTP
+   * frameworks). `req.url` must end with `/telegram/:accountId` or
+   * `/discord/:accountId`; for Discord pass the raw body string so the
+   * signature can be verified.
+   */
+  async handleWebhookRequest(req: WebhookRequest, opts: WebhookServerOptions = {}): Promise<WebhookResponse> {
+    const server = new WebhookServer(this, opts);
+    return server.handleRequest(req);
+  }
+
+  /** Create a cross-platform broadcast engine bound to this bot. */
+  createBroadcast(opts: BroadcastOptions = {}): BroadcastEngine {
+    return new BroadcastEngine(this, opts);
   }
 
   getStatus(sessionId: string): SessionStatus | null {

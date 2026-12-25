@@ -31,6 +31,11 @@ Forked from *kutashiakanocanzy/sdk*
 - [Runtime](#runtime)
 - [Database Auth and Sessions](#database-auth-and-sessions)
 - [Tools](#tools)
+- [Unified Actions & Markdown](#unified-actions--markdown)
+- [Webhooks (Telegram & Discord)](#webhooks-telegram--discord)
+- [Broadcast Engine](#broadcast-engine)
+- [Testing (in-memory harness)](#testing-in-memory-harness)
+- [Scaffolding CLI](#scaffolding-cli)
 - [Configuration](#configuration)
 - [Project Structure](#project-structure)
 - [Troubleshooting](#troubleshooting)
@@ -214,6 +219,10 @@ bot.on("command", ({ command, ctx, result }) => {
 | `bot.getSession(sessionId)` | Get the platform adapter |
 | `bot.listSessions()` | List all session info |
 | `bot.recover()` | Recover persisted sessions on startup (uses each session's `session.json` metadata + stored auth) |
+| `bot.startWebhookServer(opts?)` | Start the HTTP webhook server (`port`, `host`, `basePath`) |
+| `bot.closeWebhookServer()` | Stop the webhook server (`shutdown()` does this too) |
+| `bot.handleWebhookRequest(req)` | Handle one webhook request from your own HTTP framework |
+| `bot.createBroadcast(opts?)` | Create a `BroadcastEngine` bound to this bot |
 | `bot.dispatch(msg)` | Run a normalized incoming message through the command registry |
 | `bot.on("message", fn)` | Every incoming message, already normalized (see below) |
 | `bot.on("command", fn)` | A registered command was matched (`{ command, resolved, ctx, result }`) |
@@ -235,7 +244,12 @@ via the session's `prefix` option) and executes the matching command.
 | `msg.sender` | `{ id, name, username? }` |
 | `msg.message` | `{ id, text, timestamp }` |
 | `msg.reply(content)` / `msg.send(content)` | Reply to the message / send to the chat |
+| `msg.edit(content, id?)` | Edit the last message the bot sent to the chat (or a specific message id) |
+| `msg.typing(durationMs?)` | Typing indicator; pass a duration to keep it refreshed |
+| `msg.read()` | Mark the message as read (best-effort; no-op where unsupported) |
+| `msg.forward(chatId)` | Forward the message to another chat |
 | `msg.react(emoji)` / `msg.delete(id?)` | React / delete the message |
+| `msg.command` | Pre-parsed `{ name, args }` from Discord slash/component interactions (bypasses the prefix) |
 | `msg.raw` | The original platform object |
 
 You can also call `await bot.dispatch(normalizedMessage)` yourself (for example
@@ -258,6 +272,159 @@ Session metadata (`platform`, `accountId`, `token`, `prefix`, `pairing`, ...) is
 saved to `<sessions dir>/<platform>/<accountId>/session.json` (mode 0600) when
 a session is added, so `bot.recover()` can bring Telegram and Discord sessions
 back after a restart. On WhatsApp, `creds.json` is used as well.
+
+## Unified Actions & Markdown
+
+Every normalized incoming message — and every command context — has the same
+action surface on WhatsApp, Telegram and Discord, so one command works
+everywhere:
+
+| Action | Description |
+|---|---|
+| `reply(content, opts?)` | Reply (quoted where supported) |
+| `send(content, opts?)` | Send to the same chat |
+| `edit(content, idOrOpts?)` | Edit the last message the bot sent to the chat — or a specific id via `edit(text, "id")` / `edit(text, { messageId })` |
+| `delete(id?)` / `react(emoji)` | Delete / react |
+| `typing(durationMs?)` | Typing indicator; with a duration it refreshes until elapsed and returns `{ sent, loop }` (`loop.stop()`) |
+| `read()` | Mark as read (best-effort; no-op where the platform has no API) |
+| `forward(chatId)` | Forward the message to another chat |
+
+```javascript
+bot.commands.register({
+  name: "slow",
+  async execute(ctx) {
+    await ctx.typing(2000)
+    await ctx.reply("Working...")
+    await ctx.edit("Done ✅")   // edits the message sent above, on every platform
+  }
+}, "general")
+```
+
+> Actions are best-effort: when a platform cannot do something (e.g. Telegram
+> bots have no "mark as read" API) the call resolves to `undefined` instead of
+> throwing.
+
+### Markdown formatter
+
+Write one message in standard markdown and let `formatMarkdown()` render it in
+each platform's native dialect:
+
+```javascript
+const { formatMarkdown, formatFor } = require("@hashan/sdk")
+
+formatMarkdown("Hello **world** — [docs](https://example.com)", "whatsapp")
+// "Hello *world* — docs (https://example.com)"
+formatMarkdown("Hello **world**!", "telegram")   // MarkdownV2: "Hello *world*\\!"
+formatMarkdown("Hello **world**", "discord")     // "Hello **world**"
+
+const tg = formatFor("telegram")                 // bound formatter
+```
+
+| Input | WhatsApp | Telegram | Discord | plain |
+|---|---|---|---|---|
+| `**bold**` | `*bold*` | `*bold*` | `**bold**` | `bold` |
+| `*italic*` | `_italic_` | `_italic_` | `_italic_` | `italic` |
+| `~~strike~~` | `~strike~` | `~strike~` | `~~strike~~` | `strike` |
+| `` `code` `` | unchanged | escaped | unchanged | `code` |
+| `[label](url)` | `label (url)` | `[label](url)` | `label (url)` | `label (url)` |
+| `# Heading` | bold | bold | bold | text |
+| fenced code | ```` ```code``` ```` | ```` ```lang ...``` ```` | ```` ```lang ...``` ```` | code |
+
+Reserved characters are escaped for Telegram MarkdownV2
+(`escapeTelegramMarkdownV2`), and `snake_case` words are left alone. To send
+the Telegram result:
+`ctx.reply(formatMarkdown(text, "telegram"), { parse_mode: "MarkdownV2" })`.
+
+## Webhooks (Telegram & Discord)
+
+Telegram and Discord can receive updates over HTTP instead of polling / a
+gateway connection. Add the session with `mode: "webhook"`, then either use the
+built-in server or hand requests to `bot.handleWebhookRequest()` from Express,
+Fastify, etc.
+
+### Telegram webhook
+
+```javascript
+const bot = createBot()
+await bot.telegram.add({
+  id: "main",
+  token: process.env.TELEGRAM_TOKEN,
+  mode: "webhook",
+  webhook: {
+    url: "https://your-host.example/webhooks/telegram/main", // set via setWebhook on connect
+    secret: "a-random-secret",   // checked against X-Telegram-Bot-Api-Secret-Token
+    autoSet: true,               // default true when url is set
+    allowedUpdates: ["message", "callback_query"],
+    dropPendingUpdates: false
+  }
+})
+await bot.start("telegram:main")
+const { port, basePath } = await bot.startWebhookServer({ port: 3000 })
+// POST {basePath}/telegram/main → grammY handleUpdate → normalized message → commands
+```
+
+If your proxy already set the webhook, omit `url` (or pass `autoSet: false`).
+On `connect()` the adapter calls `setWebhook` only when `url` is given; it
+never starts long polling in webhook mode. If Telegram's secret token is not
+configured, no header check is performed.
+
+### Discord interactions (webhook mode)
+
+Discord webhook mode receives signed HTTP interactions (slash commands and
+components) instead of connecting to the gateway. Point an Interactions
+Endpoint URL in the Developer Portal at `/webhooks/discord/<accountId>` and
+pass the app's **public key**:
+
+```javascript
+await bot.discord.add({
+  id: "main",
+  token: process.env.DISCORD_TOKEN,
+  mode: "webhook",
+  webhook: { publicKey: "your-app-public-key-hex" }
+})
+await bot.start("discord:main")
+```
+
+- `PING` (type 1) is answered automatically with `{ type: 1 }`.
+- Slash commands (type 2) and components (type 3) are acknowledged with a
+  deferred response (`{ type: 5 }`) and emitted as normalized messages with a
+  pre-parsed `command: { name, args }` — the command registry runs them without
+  a prefix, and `ctx.reply(...)` / `ctx.edit(...)` answer through the
+  interaction webhook (`@original` first, followups after).
+- Signatures are verified with Ed25519 (`verifyDiscordSignature`); unsigned or
+  tampered requests get `401`.
+- Sending messages in webhook mode uses the Discord REST API directly (no
+  gateway client is created).
+
+### Server routes
+
+`bot.startWebhookServer({ port, host, basePath })` (defaults: `3000`,
+`0.0.0.0`, `/webhooks`) serves:
+
+| Route | Description |
+|---|---|
+| `POST /webhooks/telegram/:accountId` | Telegram update → `telegram:accountId` session |
+| `POST /webhooks/discord/:accountId` | Discord interaction → `discord:accountId` session |
+| `GET /webhooks/health` | `{ ok: true, sessions: [...] }` |
+
+Mount it in your own framework instead:
+
+```javascript
+// Express example (use express.raw() for Discord so the signature body stays intact)
+app.post("/hooks/:kind/:account", async (req, res) => {
+  const out = await bot.handleWebhookRequest({
+    body: req.rawBody,                 // string/Buffer keeps Discord signatures valid
+    headers: req.headers,
+    method: req.method,
+    url: `/webhooks/${req.params.kind}/${req.params.account}`
+  })
+  res.status(out.status).json(out.body)
+})
+```
+
+`bot.shutdown()` closes the webhook server too. Lower-level pieces
+(`WebhookServer`, `createWebhookServer`, `verifyDiscordSignature`,
+`readRequestBody`) are exported for custom setups.
 
 ## Category-Based Commands
 
@@ -311,6 +478,10 @@ categories it re-reads. With `watch: true`, edited files are reloaded live.
 | `ctx.command` | `{ name, aliases }` |
 | `ctx.reply(content)` | Send a reply |
 | `ctx.send(content)` | Send a message |
+| `ctx.edit(content, id?)` | Edit the last message sent to this chat (or a specific id) |
+| `ctx.typing(durationMs?)` | Typing indicator; refreshes until `durationMs` elapses |
+| `ctx.read()` | Mark the incoming message as read (best-effort) |
+| `ctx.forward(chatId)` | Forward the incoming message to another chat |
 | `ctx.react(emoji)` | React to message |
 | `ctx.delete(messageId?)` | Delete message |
 | `ctx.raw` | Raw platform object |
@@ -1287,6 +1458,130 @@ await Converter.toPTT('in.mp3', 'out.ogg')
 await Exif.writeExifImg('in.webp', { packname: 'akano', author: 'bot' })
 ```
 
+## Broadcast Engine
+
+Cross-platform broadcast with throttling, retries, opt-outs and per-recipient
+results:
+
+```javascript
+const broadcast = bot.createBroadcast({
+  ratePerSecond: 8,                       // default 5; 0 disables throttling
+  maxRetries: 2,                          // default 2 (backoff = retryDelayMs * 2^(n-1), default 500ms)
+  optOutFile: "./data/optouts.json",      // persist opt-outs across restarts
+  stopOnError: false
+})
+
+broadcast.attach()   // listen to bot messages: "/stop", "/unsubscribe" or "stop" opts the chat out
+broadcast.on("optout", ({ platform, chatId }) => console.log("opted out:", platform, chatId))
+
+const result = await broadcast.broadcast(
+  [
+    { platform: "telegram", chatId: "123456", name: "Ada" },
+    { platform: "discord", chatId: "987654", name: "Bob", accountId: "support" },
+    { platform: "whatsapp", chatId: "628123@s.whatsapp.net", name: "Citra", vars: { plan: "pro" } }
+  ],
+  "Hi {name}, your {plan} plan is ready! Reply STOP to opt out.",
+  { onProgress: (p) => console.log(p.index + 1, "/", p.total, p.result.status) }
+)
+
+console.log(result.sent, result.failed, result.skipped)
+// result.results = [{ platform, chatId, sessionId, status: "sent"|"failed"|"skipped", attempts, messageId?, error?, reason? }]
+```
+
+- **Session resolution**: pass `sessionId` or `accountId`; otherwise the bot
+  picks the single online session for that platform (skips with `no_session` /
+  `ambiguous_session` when it cannot).
+- **Templates**: `{name}`, `{chatId}`, `{platform}`, `{key}`, plus `vars` — or
+  pass `{ render: (recipient) => content }` for full control, or
+  `{ content: object }` for raw platform content.
+- **Opt-outs**: `optOut(platform, chatId)`, `optIn(...)`,
+  `isOptedOut(...)`, `getOptOuts()`; opted-out chats are skipped
+  (`reason: "opted_out"`). `attach()` returns a detach function.
+- **Dedupe**: duplicate `platform:chatId` recipients are dropped by default
+  (`dedupe: false` to keep them).
+- **Failures** never throw — inspect `result.results`; `attempts` counts the
+  first try plus retries.
+
+`createBroadcastEngine(bot, opts)` and the `BroadcastEngine` class are exported
+for use without a full `AkanoBot`.
+
+## Testing (in-memory harness)
+
+`createTestBot()` gives you a real `AkanoBot` wired to in-memory adapters — no
+tokens, no network, no session files left behind:
+
+```javascript
+const { createTestBot } = require("@hashan/sdk")
+
+const tb = await createTestBot({ prefix: "!", owners: ["owner-1"] })
+
+tb.command("ping", { execute: (ctx) => ctx.reply("Pong!") })
+tb.command("slow", {
+  async execute(ctx) {
+    await ctx.typing()
+    await ctx.reply("step 1")
+    await ctx.edit("step 2")
+  }
+})
+
+const res = await tb.send("!ping", { platform: "telegram", chatId: "c1", userId: "u1", userName: "Ada" })
+res.matched                                  // true
+tb.lastReply().text                          // "Pong!"
+tb.outboxFor({ kind: "edit" })[0].targetId   // id of the reply it edited
+
+await tb.send("!slow", { platform: "discord", chatId: "d1" })
+tb.outboxFor({ chatId: "d1" }).map((r) => r.kind) // ["typing", "reply", "edit"]
+
+// Slash-style pre-parsed command
+await tb.send({ text: "/ping", command: { name: "ping", args: [] } })
+
+await tb.close()
+```
+
+`TestBot` API:
+
+| Member | Description |
+|---|---|
+| `tb.send(textOrInput, overrides?)` | Simulate an incoming message; runs it through `bot.dispatch()` and returns `{ matched, result, error, message }` |
+| `tb.command(name, def, category?)` | Register a command (same options as `bot.commands.register`) |
+| `tb.outbox` / `tb.outboxFor(filter)` | All outgoing actions recorded (`kind`: `send`, `reply`, `edit`, `delete`, `react`, `typing`, `read`, `forward`) |
+| `tb.lastReply(chatId?)` / `tb.replies(chatId?)` | Last / all reply+send records (`text`, `content`, `chatId`, `platform`, `targetId`, ...) |
+| `tb.adapters` | The per-platform `MemoryAdapter` instances |
+| `tb.bot` | The underlying `AkanoBot` (register categories, load command dirs, events, ...) |
+| `tb.clearOutbox()` / `tb.close()` | Reset recorded actions / shut down + remove temp dir |
+
+Options: `{ prefix, owners, commands: { dir }, platforms: ["telegram"], accountId: "test", ... }`
+— `platforms` defaults to all three. Lower-level `MemoryAdapter` /
+`createMemoryAdapter(platform)` expose `buildIncoming()`, `inject()` (emits a
+`message` event) and `connect()` for custom tests.
+
+## Scaffolding CLI
+
+Generate a ready-to-run bot project in seconds:
+
+```bash
+npx @hashan/sdk create-hashan-bot my-bot --platforms telegram,discord --prefix "!"
+# or from a checkout:
+node bin/create-hashan-bot.js my-bot
+```
+
+| Flag | Description |
+|---|---|
+| `--platforms <list>` | `telegram,discord,whatsapp` (default: all) |
+| `--prefix <p>` | Command prefix (default `!`) |
+| `--yes`, `-y` | Accept defaults, no prompts |
+| `--no-install` | Skip `npm install` |
+| `--no-git` | Skip `git init` |
+| `--force` | Write into a non-empty directory |
+| `--help` / `--version` | Usage / version |
+
+The generated project includes `src/index.js` (wired for the platforms you
+picked), `src/commands/` (general + owner-only demo commands using the unified
+actions), `.env.example`, session directory handling, and a
+`test/bot.test.mjs` that uses `createTestBot` so `npm test` works before you
+add any tokens. Prompts only run on a TTY; in scripts the CLI behaves like
+`--yes`.
+
 ## Configuration
 
 `loadConfig()` reads `config.json` in the working directory:
@@ -1322,6 +1617,10 @@ sdk/common/       anti, converter, cooldown, permission, proxy, queue
 sdk/              define, platform-class, loader, runtime, menu, verify
 sdk/              text, core, i18n, scheduler, wizard, session, sessions
 sdk/              cards, airich, buttons, antidelete, config
+sdk/              format (markdown formatter), actions (unified actions), webhook (server + signatures)
+sdk/              broadcast (BroadcastEngine), testing (TestBot + MemoryAdapter)
+bin/              create-hashan-bot scaffolding CLI
+templates/        project templates used by the CLI
 dist/             build output (gitignored): cjs (require) + esm (import)
 test/             node:test suites run after build
 ```

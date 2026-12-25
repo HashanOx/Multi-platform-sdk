@@ -1,10 +1,17 @@
 import type { SessionPlatform } from "./session-types.js";
+import type { UnifiedActions } from "./actions.js";
+
+/** A command already parsed by the platform (e.g. a Discord slash command). */
+export interface PreParsedCommand {
+  name: string;
+  args: string[];
+}
 
 /**
  * A platform-independent incoming message emitted by every adapter.
  * Emitted as the `message` event on adapters, SessionManager and AkanoBot.
  */
-export interface IncomingMessage {
+export interface IncomingMessage extends UnifiedActions {
   platform: SessionPlatform;
   sessionId: string;
   accountId: string;
@@ -23,10 +30,8 @@ export interface IncomingMessage {
     text: string;
     timestamp: number;
   };
-  reply: (content: unknown, opts?: unknown) => Promise<unknown>;
-  send: (content: unknown, opts?: unknown) => Promise<unknown>;
-  react: (emoji: string) => Promise<unknown>;
-  delete: (messageId?: string) => Promise<unknown>;
+  /** Pre-parsed commands (Discord slash/component interactions) bypass the prefix parser. */
+  command?: PreParsedCommand;
   raw: unknown;
 }
 

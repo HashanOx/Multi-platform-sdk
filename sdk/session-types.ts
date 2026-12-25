@@ -1,3 +1,5 @@
+import type { WebhookRequest, WebhookResponse } from "./webhook.js";
+
 export type SessionPlatform = "whatsapp" | "telegram" | "discord";
 
 export type SessionStatus =
@@ -37,6 +39,16 @@ export interface SessionOptions {
 export interface SessionManagerOptions {
   dir?: string;
   onEvent?: (sessionId: string, event: string, data: unknown) => void;
+  /**
+   * Optional custom adapter factory (used by the test harness to plug in
+   * in-memory adapters instead of real platform connections).
+   */
+  adapterFactory?: (
+    platform: SessionPlatform,
+    sessionId: string,
+    accountId: string,
+    opts: SessionOptions
+  ) => PlatformAdapter;
 }
 
 export interface PlatformAdapter {
@@ -48,8 +60,10 @@ export interface PlatformAdapter {
   connect(): Promise<void>;
   disconnect(): Promise<void>;
   destroy(): Promise<void>;
-  sendMessage(chatId: string, content: unknown): Promise<unknown>;
+  sendMessage(chatId: string, content: unknown, opts?: unknown): Promise<unknown>;
   getCapabilities(): string[];
+  /** Present on adapters that can receive HTTP webhooks (Telegram, Discord). */
+  handleWebhook?(req: WebhookRequest): Promise<WebhookResponse>;
   on(event: string, listener: (data: unknown) => void): void;
   off(event: string, listener: (data: unknown) => void): void;
 }

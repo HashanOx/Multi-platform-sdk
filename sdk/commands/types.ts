@@ -14,6 +14,14 @@ export interface CommandContext {
   send: (content: unknown, opts?: unknown) => Promise<unknown>;
   react: (emoji: string) => Promise<unknown>;
   delete: (messageId?: string) => Promise<unknown>;
+  /** Edit a previously sent message (defaults to the last message sent to this chat). */
+  edit: (content: unknown, opts?: unknown) => Promise<unknown>;
+  /** Show a typing indicator; refreshes until `durationMs` elapses when given. */
+  typing: (durationMs?: number) => Promise<unknown>;
+  /** Mark the incoming message as read (best-effort). */
+  read: () => Promise<unknown>;
+  /** Forward the incoming message to another chat. */
+  forward: (chatId: string) => Promise<unknown>;
   raw: unknown;
 }
 

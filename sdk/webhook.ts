@@ -1,0 +1,240 @@
+import http from "node:http";
+import crypto from "node:crypto";
+import type { SessionPlatform, PlatformAdapter, SessionInfo } from "./session-types.js";
+
+/** A platform-agnostic webhook request (works for Node http or pre-parsed bodies). */
+export interface WebhookRequest {
+  body: string | Buffer | Record<string, unknown>;
+  headers: Record<string, string | string[] | undefined>;
+  method?: string;
+  url?: string;
+}
+
+export interface WebhookResponse {
+  status: number;
+  body?: unknown;
+  headers?: Record<string, string>;
+}
+
+export interface WebhookAdapter extends PlatformAdapter {
+  handleWebhook?(req: WebhookRequest): Promise<WebhookResponse>;
+}
+
+export interface WebhookBotLike {
+  getSession(sessionId: string): PlatformAdapter | null;
+  listSessions?(): SessionInfo[];
+}
+
+export interface WebhookServerOptions {
+  /** Base path for webhook routes (default `"/webhooks"`). */
+  basePath?: string;
+  /** Bind host (default `"0.0.0.0"`). */
+  host?: string;
+  /** Default port for `listen()` (default `3000`). */
+  port?: number;
+  /** Optional hook called after every handled HTTP request. */
+  onRequest?: (info: { method: string; path: string; status: number }) => void;
+}
+
+/** Case-insensitive header lookup for Node-style header bags. */
+export function headerOf(headers: Record<string, string | string[] | undefined>, name: string): string {
+  if (!headers) return "";
+  const want = name.toLowerCase();
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() !== want) continue;
+    const v = headers[key];
+    return Array.isArray(v) ? String(v[0] ?? "") : String(v ?? "");
+  }
+  return "";
+}
+
+const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
+
+/**
+ * Verify a Discord interaction HTTP request signature (Ed25519).
+ * `publicKeyHex` is the application's public key from the Discord Developer Portal.
+ */
+export function verifyDiscordSignature(
+  publicKeyHex: string,
+  signatureHex: string,
+  timestamp: string,
+  body: string | Buffer
+): boolean {
+  try {
+    if (!publicKeyHex || !signatureHex || !timestamp) return false;
+    const pub = Buffer.from(publicKeyHex, "hex");
+    if (pub.length !== 32) return false;
+    const sig = Buffer.from(signatureHex, "hex");
+    if (sig.length !== 64) return false;
+    const key = crypto.createPublicKey({
+      key: Buffer.concat([ED25519_SPKI_PREFIX, pub]),
+      format: "der",
+      type: "spki"
+    });
+    const msg = Buffer.concat([Buffer.from(timestamp), Buffer.isBuffer(body) ? body : Buffer.from(String(body))]);
+    return crypto.verify(null, msg, key, sig);
+  } catch {
+    return false;
+  }
+}
+
+/** Read a Node request body into a UTF-8 string with a size limit. */
+export function readRequestBody(req: http.IncomingMessage, limit = 1_000_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer | string) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += buf.length;
+      if (size > limit) {
+        reject(new Error("request body too large"));
+        try {
+          req.destroy();
+        } catch {}
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", (err) => reject(err));
+  });
+}
+
+function jsonResponse(status: number, body: unknown, headers?: Record<string, string>): WebhookResponse {
+  return { status, body, ...(headers ? { headers } : {}) };
+}
+
+/**
+ * Tiny HTTP server that routes platform webhook POSTs to the matching
+ * session adapter:
+ *
+ *   POST {basePath}/telegram/{accountId}  → TelegramAdapter.handleWebhook
+ *   POST {basePath}/discord/{accountId}   → DiscordAdapter.handleWebhook
+ *   GET  {basePath}/health                → { ok, sessions }
+ *
+ * You can also call `handleRequest()` yourself from Express/Fastify instead of
+ * using the built-in server.
+ */
+export class WebhookServer {
+  readonly bot: WebhookBotLike;
+  readonly basePath: string;
+  private readonly opts: WebhookServerOptions;
+  private server: http.Server | null = null;
+
+  constructor(bot: WebhookBotLike, opts: WebhookServerOptions = {}) {
+    this.bot = bot;
+    this.opts = opts;
+    let base = String(opts.basePath || "/webhooks").trim();
+    if (!base.startsWith("/")) base = "/" + base;
+    if (base.length > 1 && base.endsWith("/")) base = base.slice(0, -1);
+    this.basePath = base;
+  }
+
+  /** Handle a parsed webhook request (no live HTTP server required). */
+  async handleRequest(req: WebhookRequest): Promise<WebhookResponse> {
+    const pathname = String(req.url || "/").split("?")[0];
+    const m = /(?:^|\/)(telegram|discord)\/([^/]+)\/?$/.exec(pathname);
+    if (!m) return jsonResponse(404, { ok: false, error: "not found" });
+    const platform = m[1] as SessionPlatform;
+    let accountId = m[2];
+    try {
+      accountId = decodeURIComponent(accountId);
+    } catch {}
+    const sessionId = `${platform}:${accountId}`;
+    const adapter = this.bot.getSession(sessionId) as WebhookAdapter | null;
+    if (!adapter) return jsonResponse(404, { ok: false, error: `session not found: ${sessionId}` });
+    if (typeof adapter.handleWebhook !== "function") {
+      return jsonResponse(400, { ok: false, error: `session does not support webhooks: ${sessionId}` });
+    }
+    try {
+      return await adapter.handleWebhook({ ...req, url: pathname });
+    } catch (e: any) {
+      return jsonResponse(500, { ok: false, error: String(e?.message || e) });
+    }
+  }
+
+  /** Node http request handler. */
+  async handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const method = String(req.method || "GET").toUpperCase();
+    const pathname = String(req.url || "/").split("?")[0];
+    const send = (out: WebhookResponse) => {
+      const headers: Record<string, string> = { "content-type": "application/json", ...(out.headers || {}) };
+      res.writeHead(out.status, headers);
+      res.end(out.body === undefined ? "" : JSON.stringify(out.body));
+      this.opts.onRequest?.({ method, path: pathname, status: out.status });
+    };
+
+    if (method === "GET" && (pathname === `${this.basePath}/health` || pathname === "/health")) {
+      const sessions = (this.bot.listSessions?.() || []).map((s) => ({
+        sessionId: s.sessionId,
+        platform: s.platform,
+        status: s.status
+      }));
+      send(jsonResponse(200, { ok: true, sessions }));
+      return;
+    }
+    if (method !== "POST") {
+      send(jsonResponse(405, { ok: false, error: "method not allowed" }));
+      return;
+    }
+    let body: string;
+    try {
+      body = await readRequestBody(req);
+    } catch (e: any) {
+      send(jsonResponse(413, { ok: false, error: String(e?.message || e) }));
+      return;
+    }
+    const out = await this.handleRequest({ body, headers: req.headers, method, url: req.url });
+    send(out);
+  }
+
+  /** Start the HTTP server. Resolves once it is listening. */
+  async listen(port?: number, host?: string): Promise<{ port: number; host: string; basePath: string }> {
+    if (this.server) throw new Error("WebhookServer is already listening");
+    const p = port ?? this.opts.port ?? 3000;
+    const h = host ?? this.opts.host ?? "0.0.0.0";
+    const server = http.createServer((req, res) => {
+      this.handle(req, res).catch((err: any) => {
+        try {
+          res.writeHead(500, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: String(err?.message || err) }));
+        } catch {}
+      });
+    });
+    this.server = server;
+    await new Promise<void>((resolve, reject) => {
+      const onError = (err: Error) => reject(err);
+      server.once("error", onError);
+      server.listen(p, h, () => {
+        server.off("error", onError);
+        resolve();
+      });
+    });
+    const addr = server.address();
+    const actualPort = addr && typeof addr === "object" ? addr.port : p;
+    return { port: actualPort, host: h, basePath: this.basePath };
+  }
+
+  /** Stop the HTTP server, if running. */
+  async close(): Promise<void> {
+    const server = this.server;
+    this.server = null;
+    if (!server) return;
+    await new Promise<void>((resolve) => {
+      try {
+        server.close(() => resolve());
+        if (typeof (server as any).closeAllConnections === "function") (server as any).closeAllConnections();
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  get listening(): boolean {
+    return !!this.server && this.server.listening;
+  }
+}
+
+export function createWebhookServer(bot: WebhookBotLike, opts: WebhookServerOptions = {}): WebhookServer {
+  return new WebhookServer(bot, opts);
+}
