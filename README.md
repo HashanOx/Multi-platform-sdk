@@ -9,7 +9,7 @@ Forked from *kutashiakanocanzy*
 [![CI](https://github.com/HashanOx/Multi-platform-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/HashanOx/Multi-platform-sdk/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@hashan/sdk.svg)](https://www.npmjs.com/package/@hashan/sdk)
 [![node](https://img.shields.io/node/v/@hashan/sdk.svg)](https://www.npmjs.com/package/@hashan/sdk)
-[![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+[![license](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](./LICENSE)
 
 *CJS + ESM + `.d.ts`. Connection, session, plugins, serialize and media convert handled — you just write commands.*
 

@@ -50,7 +50,8 @@ describe("package integrity", () => {
   it("publish metadata is complete and points at HashanOx/Multi-platform-sdk", () => {
     assert.deepEqual([...pkg.files].sort(), ["bin", "dist", "templates"]);
     assert.equal(pkg.publishConfig.access, "public");
-    assert.equal(pkg.license, "MIT");
+    assert.equal(pkg.license, "MPL-2.0");
+    assert.match(fs.readFileSync("LICENSE", "utf8"), /Mozilla Public License Version 2\.0/);
     assert.equal(pkg.engines.node, ">=22");
     assert.equal(pkg.version.split(".")[0], "2");
     for (const sub of ["./legacy", "./tools"]) {
