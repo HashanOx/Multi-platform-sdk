@@ -106,7 +106,7 @@
     "moment": "^2.31.0",
     "moment-timezone": "^0.6.0",
     "node-cron": "^4.2.1",
-    "node-id3": "0.2.7",
+    "node-id3": "0.2.9",
     "node-webpmux": "^3.2.1",
     "opusscript": "0.1.1",
     "pino": "^9.7.0",
