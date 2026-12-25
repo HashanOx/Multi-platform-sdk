@@ -1,0 +1,91 @@
+export type SessionPlatform = "whatsapp" | "telegram" | "discord";
+
+export type SessionStatus =
+  | "stopped"
+  | "starting"
+  | "connecting"
+  | "awaiting_auth"
+  | "online"
+  | "reconnecting"
+  | "offline"
+  | "logged_out"
+  | "failed"
+  | "stopping";
+
+export interface SessionInfo {
+  sessionId: string;
+  platform: SessionPlatform;
+  accountId: string;
+  status: SessionStatus;
+  updatedAt: number;
+  error?: string;
+}
+
+export interface SessionOptions {
+  platform?: SessionPlatform;
+  accountId: string;
+  dir?: string;
+  token?: string;
+  pairing?: { state?: boolean; number?: string; code?: string };
+  session_dir?: string;
+  online?: boolean;
+  presence?: boolean | Record<string, unknown>;
+  prefix?: string;
+  [key: string]: unknown;
+}
+
+export interface SessionManagerOptions {
+  dir?: string;
+  onEvent?: (sessionId: string, event: string, data: unknown) => void;
+}
+
+export interface PlatformAdapter {
+  readonly platform: SessionPlatform;
+  readonly sessionId: string;
+  readonly accountId: string;
+  readonly status: SessionStatus;
+  initialize(): Promise<void>;
+  connect(): Promise<void>;
+  disconnect(): Promise<void>;
+  destroy(): Promise<void>;
+  sendMessage(chatId: string, content: unknown): Promise<unknown>;
+  getCapabilities(): string[];
+  on(event: string, listener: (data: unknown) => void): void;
+  off(event: string, listener: (data: unknown) => void): void;
+}
+
+export function qualifySessionId(platform: SessionPlatform, accountId: string): string {
+  return `${platform}:${accountId}`;
+}
+
+export function parseSessionId(sessionId: string): { platform: SessionPlatform; accountId: string } | null {
+  const m = /^(whatsapp|telegram|discord):(.+)$/.exec(String(sessionId));
+  if (!m) return null;
+  return { platform: m[1] as SessionPlatform, accountId: m[2] };
+}
+
+export function validateAccountId(accountId: string): boolean {
+  if (!accountId || typeof accountId !== "string") return false;
+  if (accountId.length < 1 || accountId.length > 128) return false;
+  if (accountId === "." || accountId === "..") return false;
+  // Allow alphanumeric, dash, underscore, dot only
+  return /^[A-Za-z0-9._-]+$/.test(accountId);
+}
+
+export const VALID_TRANSITIONS: Record<SessionStatus, SessionStatus[]> = {
+  stopped: ["starting", "connecting", "stopping", "failed"],
+  starting: ["connecting", "awaiting_auth", "online", "stopping", "failed", "stopped"],
+  connecting: ["online", "awaiting_auth", "reconnecting", "stopping", "failed", "stopped"],
+  awaiting_auth: ["online", "failed", "stopping", "stopped", "logged_out"],
+  online: ["reconnecting", "offline", "stopping", "failed"],
+  reconnecting: ["online", "offline", "stopping", "failed", "stopped"],
+  offline: ["connecting", "online", "stopping", "failed", "stopped"],
+  logged_out: ["starting", "stopping", "stopped", "failed"],
+  failed: ["starting", "stopping", "stopped"],
+  stopping: ["stopped", "failed"]
+};
+
+export function isValidTransition(from: SessionStatus, to: SessionStatus): boolean {
+  const allowed = VALID_TRANSITIONS[from];
+  return !!allowed && allowed.includes(to);
+}
