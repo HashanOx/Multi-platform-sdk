@@ -130,10 +130,7 @@ describe("Scheduler persistence", () => {
     const store = await PersistentStore.open({ url: file });
     scheduler.attachStore(store);
 
-    let runs = 0;
-    scheduler.registerHandler("daily", () => {
-      runs++;
-    });
+    scheduler.registerHandler("daily", () => {});
     const job = scheduler.schedule("daily", "0 9 * * *", undefined, { timezone: "Asia/Colombo" });
     assert.ok(job);
     assert.deepEqual(scheduler.list(), ["daily"]);

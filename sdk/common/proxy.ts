@@ -33,7 +33,7 @@ export function parseNoProxy(): string[] {
 export function shouldProxy(targetUrl: string): boolean {
   const list = parseNoProxy();
   if (list.length === 0) return true;
-  let host = "";
+  let host: string;
   try {
     host = new URL(targetUrl).hostname.toLowerCase();
   } catch {
@@ -86,7 +86,7 @@ export function getProxyAgent(targetUrl = "https://web.whatsapp.com", opts: Prox
     try {
       const { HttpProxyAgent } = need("https-proxy-agent");
       return new HttpProxyAgent(proxyUrl);
-    } catch {  }
+    } catch {}
     return undefined;
   }
 }
@@ -106,7 +106,7 @@ export async function proxyFetch(url: string, opts: RequestInit & ProxyOptions =
     try {
       const { ProxyAgent } = need("undici");
       (opts as Record<string, unknown>).dispatcher = new ProxyAgent(proxyUrl);
-    } catch {  }
+    } catch {}
   }
   return fetch(url, opts);
 }

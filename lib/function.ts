@@ -4,7 +4,7 @@ import * as text from "../sdk/text.js";
 import * as menu from "../sdk/menu.js";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
-import { need } from "../sdk/loader.js";
+import { fileTypeFromBuffer } from "../sdk/common/filetype.js";
 
 export function delay(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
@@ -104,8 +104,8 @@ export async function getFile(src: unknown): Promise<FileInfo> {
   }
   let type = { mime: "application/octet-stream", ext: "bin" };
   try {
-    const FileType = need("file-type");
-    type = (await FileType.fromBuffer(data)) || type;
+    const detected = await fileTypeFromBuffer(data);
+    if (detected && detected.mime && detected.ext) type = { mime: detected.mime, ext: detected.ext };
   } catch {  }
   return { data, mime: type.mime, ext: type.ext };
 }

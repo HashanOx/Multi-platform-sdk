@@ -1,10 +1,5 @@
 import { EventEmitter } from "node:events";
-import type {
-  SessionPlatform,
-  SessionStatus,
-  SessionInfo,
-  PlatformAdapter
-} from "../session-types.js";
+import type { SessionPlatform, SessionStatus, SessionInfo, PlatformAdapter } from "../session-types.js";
 import { isValidTransition } from "../session-types.js";
 import type { IncomingMessage, IncomingMessageFields } from "../message.js";
 

@@ -87,7 +87,9 @@ function parseArgs(argv) {
 }
 
 function normaliseName(raw) {
-  const name = String(raw || "").trim().toLowerCase();
+  const name = String(raw || "")
+    .trim()
+    .toLowerCase();
   if (!name) fail("project name is required");
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(name)) {
     fail(
@@ -98,7 +100,9 @@ function normaliseName(raw) {
 }
 
 function parsePlatforms(raw) {
-  const value = String(raw || "").trim().toLowerCase();
+  const value = String(raw || "")
+    .trim()
+    .toLowerCase();
   if (!value || value === "all") return [...ALL_PLATFORMS];
   const parts = [...new Set(value.split(/[\s,]+/).filter(Boolean))];
   const invalid = parts.filter((p) => !ALL_PLATFORMS.includes(p));
@@ -125,7 +129,7 @@ async function promptMissing(opts) {
       opts.platforms = answer || "all";
     }
     if (!opts.prefix) {
-      const answer = (await rl.question('Command prefix (!): ')).trim();
+      const answer = (await rl.question("Command prefix (!): ")).trim();
       opts.prefix = answer || "!";
     }
   } finally {
@@ -181,7 +185,9 @@ function writeProject(targetDir, opts) {
   if (fs.existsSync(targetDir)) {
     const entries = fs.readdirSync(targetDir);
     if (entries.length > 0 && !opts.force) {
-      fail(`directory "${path.basename(targetDir)}" already exists and is not empty (use --force to overwrite)`);
+      fail(
+        `directory "${path.basename(targetDir)}" already exists and is not empty (use --force to overwrite)`
+      );
     }
   }
   fs.mkdirSync(targetDir, { recursive: true });

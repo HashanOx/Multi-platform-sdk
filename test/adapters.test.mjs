@@ -10,7 +10,9 @@ import { qualifySessionId } from "../dist/cjs/sdk/session-types.js";
 const testDir = "./.test-adapter-sessions";
 
 afterEach(() => {
-  try { fs.rmSync(testDir, { recursive: true, force: true }); } catch {}
+  try {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  } catch {}
 });
 
 describe("WhatsAppAdapter", () => {
@@ -39,7 +41,7 @@ describe("WhatsAppAdapter", () => {
     const adapter = new WhatsAppAdapter(qualifySessionId("whatsapp", "ev1"), "ev1", {
       session_dir: path.join(testDir, "whatsapp", "ev1")
     });
-    let statuses = [];
+    const statuses = [];
     adapter.on("status", (info) => statuses.push(info.status));
     await adapter.initialize();
     await adapter.connect();

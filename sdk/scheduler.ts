@@ -56,7 +56,9 @@ export function schedule(
   const id = String(name);
   const handler = fn || handlers.get(id);
   if (!handler) {
-    throw new Error(`No handler registered for schedule "${id}" — pass fn or call registerHandler("${id}", fn) first`);
+    throw new Error(
+      `No handler registered for schedule "${id}" — pass fn or call registerHandler("${id}", fn) first`
+    );
   }
   if (!cron.validate(expr)) throw new Error("Invalid cron expression: " + expr);
   stop(id, { persist: false });
@@ -70,7 +72,11 @@ export function schedule(
   jobs.set(id, job);
   handlers.set(id, handler);
   if (store && opts.persist !== false) {
-    store.set(JOB_PREFIX + id, { expr, ...(opts.timezone ? { timezone: opts.timezone } : {}), createdAt: Date.now() } satisfies PersistedJob);
+    store.set(JOB_PREFIX + id, {
+      expr,
+      ...(opts.timezone ? { timezone: opts.timezone } : {}),
+      createdAt: Date.now()
+    } satisfies PersistedJob);
   }
   return job;
 }
@@ -80,8 +86,12 @@ export function stop(name: string, opts: { persist?: boolean } = {}): boolean {
   if (opts.persist !== false && store) store.delete(JOB_PREFIX + id);
   const job = jobs.get(id);
   if (!job) return false;
-  try { job.stop(); } catch {}
-  try { if (typeof (job as any).destroy === "function") (job as any).destroy(); } catch {}
+  try {
+    job.stop();
+  } catch {}
+  try {
+    if (typeof (job as any).destroy === "function") (job as any).destroy();
+  } catch {}
   jobs.delete(id);
   return true;
 }

@@ -16,7 +16,9 @@
 export type MarkdownFormat = "whatsapp" | "telegram" | "discord" | "plain";
 
 export function normalizeMarkdownFormat(target: unknown): MarkdownFormat {
-  const t = String(target == null ? "" : target).trim().toLowerCase();
+  const t = String(target == null ? "" : target)
+    .trim()
+    .toLowerCase();
   if (t === "wa" || t === "whatsapp") return "whatsapp";
   if (t === "tg" || t === "telegram") return "telegram";
   if (t === "dc" || t === "discord") return "discord";

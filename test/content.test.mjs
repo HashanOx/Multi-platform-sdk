@@ -71,7 +71,10 @@ describe("normalizeContent", () => {
     assert.equal(media.caption, "cap");
     assert.equal(media.text, "");
 
-    const rows = normalizeContent({ buttons: [{ text: "One" }, [{ text: "Two" }, { text: "Three" }]] }, "discord");
+    const rows = normalizeContent(
+      { buttons: [{ text: "One" }, [{ text: "Two" }, { text: "Three" }]] },
+      "discord"
+    );
     assert.equal(rows.buttons.length, 2);
     assert.equal(rows.buttons[1].length, 2);
   });
@@ -84,7 +87,12 @@ describe("Telegram content builder", () => {
       normalizeContent(
         {
           markdown: "Hello **world**!",
-          buttons: [[{ text: "Yes", id: "y" }, { text: "Docs", url: "https://x.io" }]],
+          buttons: [
+            [
+              { text: "Yes", id: "y" },
+              { text: "Docs", url: "https://x.io" }
+            ]
+          ],
           silent: true,
           replyTo: "42"
         },
@@ -131,7 +139,10 @@ describe("Discord content builder", () => {
       normalizeContent(
         {
           markdown: "**hi**",
-          buttons: [{ text: "Go", id: "go" }, { text: "Site", url: "https://x.io", style: "secondary" }],
+          buttons: [
+            { text: "Go", id: "go" },
+            { text: "Site", url: "https://x.io", style: "secondary" }
+          ],
           silent: true
         },
         "discord"
@@ -158,7 +169,10 @@ describe("Discord content builder", () => {
     assert.deepEqual(image.embeds, [{ image: { url: "https://e.com/a.png" } }]);
 
     const buffer = buildDiscordContent(
-      normalizeContent({ image: { buffer: Buffer.from("pngbytes"), filename: "pic.png" }, caption: "cap" }, "discord")
+      normalizeContent(
+        { image: { buffer: Buffer.from("pngbytes"), filename: "pic.png" }, caption: "cap" },
+        "discord"
+      )
     );
     assert.equal(buffer.files.length, 1);
     assert.equal(buffer.files[0].name, "pic.png");

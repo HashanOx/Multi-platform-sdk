@@ -35,7 +35,7 @@ export function encodePcm(pcmBuffer: Buffer, sampleRate?: number, channels?: num
   } finally {
     try {
       enc.delete();
-    } catch {  }
+    } catch {}
   }
   return Buffer.concat(out);
 }
@@ -47,6 +47,6 @@ export function decodeOpus(packet: Buffer, sampleRate?: number, channels?: numbe
   } finally {
     try {
       dec.delete();
-    } catch {  }
+    } catch {}
   }
 }

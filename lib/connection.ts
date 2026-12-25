@@ -145,7 +145,7 @@ export class Connection extends EventEmitter {
 
   loadPlugins(): void {
     const dir = this.pluginDir();
-    let files: string[] = [];
+    let files: string[];
     try {
       files = fs.readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => path.join(dir, f));
     } catch {

@@ -1,0 +1,100 @@
+# Changelog
+
+All notable changes to `@hashan/sdk` are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Development hardening: ESLint (flat config, TypeScript-aware), Prettier,
+  `.editorconfig`, GitHub Actions CI (Node 20/22), tag-driven publish workflow
+  with npm provenance, Dependabot, coverage gate for `dist/cjs/sdk`, package
+  integrity tests, `CONTRIBUTING.md`, `SECURITY.md` and this `CHANGELOG.md`.
+- `package.json`: `publishConfig.access = "public"`, `verify`/`lint`/`format`/
+  `test:coverage`/`prepublishOnly` scripts, homepage and bugs links to
+  `HashanOx/sdk`.
+
+### Changed
+
+- **Node.js >= 22 required** (Node 20 reached end-of-life in April 2026); CI runs
+  Node 22 and 24.
+- Dependency hardening: `file-type` upgraded to 22.4.0 (ESM-only, loaded through
+  an ESM-safe helper that also supports the old CJS API), `sharp` 0.35.6 and
+  `form-data` 4.0.7 (security fixes), `mongodb` and Discord voice packages
+  (`@discordjs/voice`, `@discordjs/opus`) moved to optional peer dependencies —
+  install them only when you use those features. `npm audit --omit=dev` is clean.
+- `typescript` moved from `dependencies` to `devDependencies`.
+- Performance: root import ~990 ms → ~100 ms and ~165 MB → ~84 MB RSS; `createBot()`
+  path 346 ms → ~24 ms. Baileys, sharp, grammY/discord.js adapters now load
+  lazily; scrypt-derived session keys are cached; auth writes are coalesced;
+  per-message logger/options allocations removed.
+- Repository metadata and generated-project docs link to `HashanOx/sdk`; fork
+  attribution in README simplified to "Forked from kutashiakanocanzy".
+
+### Fixed
+
+- `converter.ts` no longer statically imports `sharp`; ffmpeg duration helper
+  avoids an async Promise executor; corrupt-database errors include `cause`.
+
+## [1.2.0] - 2026-12-25
+
+### Added
+
+- **Strict TypeScript**: `strict: true` across the build, typed `BotEvents`
+  overloads for `bot.on/once/off/emit`, and a strict-DTS compile fixture test.
+- **Persistence**: `PersistentStore` (JSON file or any Database URL), serializable
+  wizard snapshots (`Wizard.snapshot()/restore()`) with resumable
+  `WizardRunner` state + `maxAgeMs`, and persisted scheduler jobs with
+  `registerHandler` / `restore` / `createScheduler`.
+- **Command sync**: `bot.syncCommands()` pushes commands to Telegram
+  `setMyCommands` and Discord slash commands (global/guild); Discord gateway
+  slash commands and components now dispatch through the command registry.
+- **Unified rich content**: `UnifiedContent` objects (`markdown`, media,
+  captions, buttons, polls, silent, replyTo) rendered natively per platform,
+  with pure builders for custom pipelines.
+- **Session encryption at rest**: AES-256-GCM for `session.json` and WhatsApp
+  auth state (`SDK_SESSION_KEY` / `sessions.encryption`).
+- **Broadcast v2**: `concurrency`, `platformRateLimits`, checkpoint/resume via
+  `stateFile`/`resume`/`jobId`, rich media broadcasts, logger integration.
+- **Observability**: `Logger`/`createLogger`, `bot.health()`, `bot.metrics()`,
+  `command:duration` events with `durationMs`, webhook `/metrics` endpoint.
+- Performance: lazy-loaded Baileys/sharp/adapters, cached scrypt key, coalesced
+  auth writes, hot-path trims; 38 new tests (222 total).
+
+### Changed
+
+- `AddSessionOptions.accountId` is optional when `id` is provided.
+- Session metadata now also persists `mode`, webhook settings, `publicKey` and
+  `botInfo` so webhook sessions recover after restart.
+
+## [1.1.0] - 2026-12-25
+
+### Added
+
+- Webhook mode for Telegram (secret-token verified updates) and Discord (HTTP
+  interactions with Ed25519 verification, PING, deferred responses, slash and
+  component commands), plus `WebhookServer`, `bot.startWebhookServer()` and
+  `bot.handleWebhookRequest()`.
+- Unified message actions on all platforms: `edit`, `typing(durationMs?)`,
+  `read`, `forward`, alongside reply/send/react/delete.
+- `formatMarkdown` / `formatFor` unified markdown formatter for WhatsApp,
+  Telegram MarkdownV2, Discord and plain text.
+- `BroadcastEngine` cross-platform broadcasts with throttling, retries, dedupe,
+  persistent opt-outs and `attach()` auto opt-out.
+- In-memory test harness: `createTestBot`, `TestBot`, `MemoryAdapter`.
+- `create-hashan-bot` scaffolding CLI with project templates and generated tests.
+- 43 new tests (184 total).
+
+## [1.0.0] - 2026-12-24
+
+### Added
+
+- Initial production release of the multi-platform bot SDK: WhatsApp (Baileys),
+  Telegram (grammy) and Discord (discord.js) via unified adapters, session
+  manager (`createBot`), category-based command registry with permissions,
+  cooldowns and middleware, plugins, rich messages, voice helpers, database auth
+  and sessions, tools (menus, i18n, scheduler, cards, AI rich messages, wizard,
+  anti-delete, scraper, proxy, converters), examples and 141 tests.

@@ -52,7 +52,9 @@ export class WhatsAppAdapter extends BaseAdapter {
     // file instead of plaintext Baileys creds.json files.
     const encKey = resolveEncryptionKey(this.opts.encryption);
     if (encKey) {
-      sessionDir = await createAuthState(`json://${path.join(String(baseDir), "auth.enc.json")}`, "auth", { key: encKey });
+      sessionDir = await createAuthState(`json://${path.join(String(baseDir), "auth.enc.json")}`, "auth", {
+        key: encKey
+      });
     }
     const pairing = this.opts.pairing || { state: false, number: "", code: "" };
     const conn = new Connection({
@@ -69,8 +71,10 @@ export class WhatsAppAdapter extends BaseAdapter {
 
     conn.on("prepare", (data: any) => {
       const display = data && data.display;
-      if ((display === "qr" || display === "pairing") &&
-          (this.status === "connecting" || this.status === "starting" || this.status === "awaiting_auth")) {
+      if (
+        (display === "qr" || display === "pairing") &&
+        (this.status === "connecting" || this.status === "starting" || this.status === "awaiting_auth")
+      ) {
         this.setStatus("awaiting_auth");
       }
       this.emitEvent("prepare", data);
@@ -110,7 +114,11 @@ export class WhatsAppAdapter extends BaseAdapter {
     const m = payload && payload.m ? payload.m : payload || {};
     const chatId = String(m.chat || m.key?.remoteJid || "");
     const isGroup = m.isGroup === true || chatId.endsWith("@g.us");
-    const chatType: "group" | "channel" | "private" = isGroup ? "group" : /@newsletter$/i.test(chatId) ? "channel" : "private";
+    const chatType: "group" | "channel" | "private" = isGroup
+      ? "group"
+      : /@newsletter$/i.test(chatId)
+        ? "channel"
+        : "private";
     const senderRaw = String(m.sender || m.key?.participant || chatId);
     const senderId = senderRaw.split("@")[0].split(":")[0];
     const senderName = String(m.name || m.pushName || senderId || "User");
@@ -168,15 +176,16 @@ export class WhatsAppAdapter extends BaseAdapter {
       },
       delete: async (messageIdOverride?: string) => {
         if (!adapter._conn) return undefined;
-        const key = messageIdOverride
-          ? { ...(rawKey || {}), id: messageIdOverride }
-          : rawKey;
+        const key = messageIdOverride ? { ...(rawKey || {}), id: messageIdOverride } : rawKey;
         return adapter._conn.sendMessage(chatId, { delete: key });
       },
       typing: async (durationMs?: number) => {
         const sock = adapter._conn?.conn;
         if (!sock) return undefined;
-        const fire = () => (typeof sock.sendPresenceUpdate === "function" ? sock.sendPresenceUpdate("composing", chatId) : undefined);
+        const fire = () =>
+          typeof sock.sendPresenceUpdate === "function"
+            ? sock.sendPresenceUpdate("composing", chatId)
+            : undefined;
         let first: unknown;
         try {
           first = await fire();

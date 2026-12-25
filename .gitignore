@@ -3,3 +3,4 @@ dist/
 .polydev
 sessions/
 data/
+coverage/

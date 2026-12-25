@@ -61,15 +61,23 @@ export class SessionManager extends EventEmitter {
     throw new Error(`Unknown platform: ${platform}`);
   }
 
-  private async createAdapter(sessionId: string, platform: SessionPlatform, accountId: string, opts: SessionOptions): Promise<PlatformAdapter> {
+  private async createAdapter(
+    sessionId: string,
+    platform: SessionPlatform,
+    accountId: string,
+    opts: SessionOptions
+  ): Promise<PlatformAdapter> {
     const Adapter = await this.loadAdapter(platform);
     try {
       fs.mkdirSync(this.sessionPath(platform, accountId), { recursive: true });
     } catch {}
-    const sessionDir = typeof opts.session_dir === "string" && opts.session_dir
-      ? opts.session_dir
-      : this.sessionPath(platform, accountId);
-    try { fs.mkdirSync(sessionDir, { recursive: true }); } catch {}
+    const sessionDir =
+      typeof opts.session_dir === "string" && opts.session_dir
+        ? opts.session_dir
+        : this.sessionPath(platform, accountId);
+    try {
+      fs.mkdirSync(sessionDir, { recursive: true });
+    } catch {}
     const normalisedOpts = {
       ...opts,
       ...(opts.encryption === undefined && this.encryptionSetting !== undefined
@@ -106,11 +114,11 @@ export class SessionManager extends EventEmitter {
         if (opts[key] !== undefined) meta[key] = opts[key];
       }
       const file = path.join(dir, META_FILE);
-      const text = this.encryptionKey
-        ? encryptJSON(meta, this.encryptionKey)
-        : JSON.stringify(meta, null, 2);
+      const text = this.encryptionKey ? encryptJSON(meta, this.encryptionKey) : JSON.stringify(meta, null, 2);
       fs.writeFileSync(file, text, { mode: 0o600 });
-      try { fs.chmodSync(file, 0o600); } catch {}
+      try {
+        fs.chmodSync(file, 0o600);
+      } catch {}
     } catch {}
   }
 
@@ -133,16 +141,25 @@ export class SessionManager extends EventEmitter {
     // promise so a failed operation never poisons the next waiter, and each
     // waiter chains onto the latest tail so they cannot overlap.
     const prev = this.lock.get(sessionId);
+    // Assigned after `run` is created, but only read from the async finally block.
+    // eslint-disable-next-line prefer-const
     let current!: Promise<void>;
     const run = (async () => {
-      if (prev) { try { await prev; } catch {} }
+      if (prev) {
+        try {
+          await prev;
+        } catch {}
+      }
       try {
         return await fn();
       } finally {
         if (this.lock.get(sessionId) === current) this.lock.delete(sessionId);
       }
     })();
-    current = run.then(() => {}, () => {});
+    current = run.then(
+      () => {},
+      () => {}
+    );
     this.lock.set(sessionId, current);
     return run;
   }
@@ -173,7 +190,10 @@ export class SessionManager extends EventEmitter {
       const entry = this.sessions.get(sessionId);
       const online = entry && (entry.info.status === "online" || entry.info.status === "reconnecting");
       if (entry && !online) {
-        this.updateInfo(sessionId, { status: "failed", error: String((data && data.error) || (data && data.message) || data) });
+        this.updateInfo(sessionId, {
+          status: "failed",
+          error: String((data && data.error) || (data && data.message) || data)
+        });
       } else if (entry && data && (data.error || data.message)) {
         this.updateInfo(sessionId, { error: String(data.error || data.message) });
       }
@@ -300,7 +320,8 @@ export class SessionManager extends EventEmitter {
       // Remove persisted session data so it is not resurrected by recover().
       try {
         const parsed = parseSessionId(sessionId);
-        if (parsed) fs.rmSync(this.sessionPath(parsed.platform, parsed.accountId), { recursive: true, force: true });
+        if (parsed)
+          fs.rmSync(this.sessionPath(parsed.platform, parsed.accountId), { recursive: true, force: true });
       } catch {}
       this.emitSession(sessionId, "destroyed", {});
       return true;
@@ -327,9 +348,10 @@ export class SessionManager extends EventEmitter {
     const recovered: string[] = [];
     const failed: { sessionId: string; error: string }[] = [];
 
-    let dirs: string[] = [];
+    let dirs: string[];
     try {
-      dirs = fs.readdirSync(this.dir, { withFileTypes: true })
+      dirs = fs
+        .readdirSync(this.dir, { withFileTypes: true })
         .filter((e) => e.isDirectory())
         .map((e) => e.name);
     } catch {
@@ -340,9 +362,10 @@ export class SessionManager extends EventEmitter {
       const platform = platformName as SessionPlatform;
       if (!PLATFORMS.includes(platform)) continue;
       const platformDir = path.join(this.dir, platformName);
-      let accounts: string[] = [];
+      let accounts: string[];
       try {
-        accounts = fs.readdirSync(platformDir, { withFileTypes: true })
+        accounts = fs
+          .readdirSync(platformDir, { withFileTypes: true })
           .filter((e) => e.isDirectory())
           .map((e) => e.name);
       } catch {
@@ -359,14 +382,22 @@ export class SessionManager extends EventEmitter {
         if (!meta) {
           if (platform !== "whatsapp") continue;
           let hasCreds = false;
-          try { hasCreds = fs.existsSync(path.join(platformDir, accountId, "creds.json")); } catch {}
+          try {
+            hasCreds = fs.existsSync(path.join(platformDir, accountId, "creds.json"));
+          } catch {}
           if (!hasCreds) continue;
         }
 
         const sessionOpts: SessionOptions = meta || { platform, accountId };
         try {
           const adapter = await this.createAdapter(sessionId, platform, accountId, sessionOpts);
-          const info: SessionInfo = { sessionId, platform, accountId, status: "stopped", updatedAt: Date.now() };
+          const info: SessionInfo = {
+            sessionId,
+            platform,
+            accountId,
+            status: "stopped",
+            updatedAt: Date.now()
+          };
           this.sessions.set(sessionId, { adapter, info, opts: sessionOpts });
           this.wireAdapter(sessionId, adapter);
 
@@ -376,7 +407,10 @@ export class SessionManager extends EventEmitter {
             await adapter.connect();
             const actual = adapter.status;
             this.updateInfo(sessionId, {
-              status: actual === "online" || actual === "awaiting_auth" || actual === "connecting" ? actual : "online",
+              status:
+                actual === "online" || actual === "awaiting_auth" || actual === "connecting"
+                  ? actual
+                  : "online",
               error: undefined
             });
             recovered.push(sessionId);

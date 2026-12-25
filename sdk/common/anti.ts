@@ -1,4 +1,9 @@
-export const LINK_PATTERNS: RegExp[] = [/chat\.whatsapp\.com\/[^\s]+/gi, /https?:\/\/[^\s]*t\.me\/[^\s]+/gi, /https?:\/\/[^\s]*wa\.me\/[^\s]+/gi, /https?:\/\/[^\s]*telegram\.me\/[^\s]+/gi];
+export const LINK_PATTERNS: RegExp[] = [
+  /chat\.whatsapp\.com\/[^\s]+/gi,
+  /https?:\/\/[^\s]*t\.me\/[^\s]+/gi,
+  /https?:\/\/[^\s]*wa\.me\/[^\s]+/gi,
+  /https?:\/\/[^\s]*telegram\.me\/[^\s]+/gi
+];
 export const VRX_T = 5000;
 
 export function isLink(text: unknown): boolean {

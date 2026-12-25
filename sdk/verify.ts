@@ -45,7 +45,11 @@ interface SockLike {
   decodeJid: (jid: string) => string;
   sendMessage: (jid: string, content: unknown) => Promise<{ key?: { id?: string } }>;
   reply: (chat: string, text: string, msg?: unknown) => Promise<unknown>;
-  groupRequestParticipantsUpdate?: (group: string, users: string[], action: string) => Promise<{ status?: unknown }[]>;
+  groupRequestParticipantsUpdate?: (
+    group: string,
+    users: string[],
+    action: string
+  ) => Promise<{ status?: unknown }[]>;
   findUserId?: (jid: string) => Promise<{ phoneNumber?: string } | null>;
   [key: string]: any;
 }
@@ -76,11 +80,21 @@ export function generateCaptcha(length?: number): string {
 }
 
 function formatCaptchaMessage(code: string, minutes: number): string {
-  return "Verification\n\n" + `Code: ${code}\n\n` + "Reply to this message with the code above.\n\n" + `Valid for ${minutes} minutes.`;
+  return (
+    "Verification\n\n" +
+    `Code: ${code}\n\n` +
+    "Reply to this message with the code above.\n\n" +
+    `Valid for ${minutes} minutes.`
+  );
 }
 
 function formatQuestionMessage(question: string, minutes: number): string {
-  return "Verification\n\n" + `Question: ${question}\n\n` + "Reply to this message with the answer above.\n\n" + `Valid for ${minutes} minutes.`;
+  return (
+    "Verification\n\n" +
+    `Question: ${question}\n\n` +
+    "Reply to this message with the answer above.\n\n" +
+    `Valid for ${minutes} minutes.`
+  );
 }
 
 export interface Verifier {
@@ -99,7 +113,10 @@ export function createVerifier(opts: VerifierOptions = {}): Verifier {
   );
   const state: Record<string, VerificationRecord> = opts.state || {};
   const chats = opts.chats || {};
-  const getChat = typeof chats === "function" ? chats : (jid: string) => (chats as Record<string, Record<string, unknown>>)[jid] || {};
+  const getChat =
+    typeof chats === "function"
+      ? chats
+      : (jid: string) => (chats as Record<string, Record<string, unknown>>)[jid] || {};
   const rawSave = typeof opts.save === "function" ? opts.save : async () => {};
   const save = (): Promise<unknown> => {
     try {
@@ -164,7 +181,8 @@ export function createVerifier(opts: VerifierOptions = {}): Verifier {
     if (typeof sock.findUserId !== "function") return jid;
     try {
       const info = await sock.findUserId(jid);
-      if (info && typeof info.phoneNumber === "string" && info.phoneNumber.includes("@")) return info.phoneNumber;
+      if (info && typeof info.phoneNumber === "string" && info.phoneNumber.includes("@"))
+        return info.phoneNumber;
     } catch {}
     return jid;
   }
@@ -203,7 +221,9 @@ export function createVerifier(opts: VerifierOptions = {}): Verifier {
         changed = true;
         continue;
       }
-      const isTerminal = [STATUS.VERIFIED, STATUS.APPROVED, STATUS.FAILED, STATUS.EXPIRED].includes(verification.status as VerificationStatus);
+      const isTerminal = [STATUS.VERIFIED, STATUS.APPROVED, STATUS.FAILED, STATUS.EXPIRED].includes(
+        verification.status as VerificationStatus
+      );
       const isStale = now > (verification.expiresAt || 0);
       if (isTerminal || (verification.status === STATUS.PENDING && isStale)) {
         delete state[key];
@@ -245,15 +265,21 @@ export function createVerifier(opts: VerifierOptions = {}): Verifier {
       }
     } catch {}
     try {
-      const metadata = fetchGroupMetadata ? await fetchGroupMetadata(groupJid, sock) : await (sock as any).groupMetadata(groupJid);
+      const metadata = fetchGroupMetadata
+        ? await fetchGroupMetadata(groupJid, sock)
+        : await (sock as any).groupMetadata(groupJid);
       const found = metadata?.participants?.find(
         (u: any) =>
           (typeof u.id === "string" && sock.decodeJid(u.id) === userJid) ||
           (typeof u.lid === "string" && u.lid === userJid) ||
-          (typeof u.lid === "string" && userLid !== null && (u.lid === userLid || sock.decodeJid(u.lid) === userLid)) ||
-          (typeof u.phoneNumber === "string" && (u.phoneNumber === userJid || sock.decodeJid(u.phoneNumber) === userJid))
+          (typeof u.lid === "string" &&
+            userLid !== null &&
+            (u.lid === userLid || sock.decodeJid(u.lid) === userLid)) ||
+          (typeof u.phoneNumber === "string" &&
+            (u.phoneNumber === userJid || sock.decodeJid(u.phoneNumber) === userJid))
       );
-      if (found && typeof found.phoneNumber === "string" && found.phoneNumber.includes("@")) userJid = found.phoneNumber;
+      if (found && typeof found.phoneNumber === "string" && found.phoneNumber.includes("@"))
+        userJid = found.phoneNumber;
     } catch {}
     const key = stateKey(groupJid, userJid);
     if (action === "revoked" || action === "rejected") {
@@ -323,7 +349,9 @@ export function createVerifier(opts: VerifierOptions = {}): Verifier {
     if (Date.now() > verification.expiresAt) {
       delete state[key];
       await save().catch(() => {});
-      await sock.reply(m.chat || "", "Verification expired.\n\nPlease send a new join request to get a new code.", m).catch(() => {});
+      await sock
+        .reply(m.chat || "", "Verification expired.\n\nPlease send a new join request to get a new code.", m)
+        .catch(() => {});
       return true;
     }
     const answer = (m.text || "").trim();
@@ -334,11 +362,17 @@ export function createVerifier(opts: VerifierOptions = {}): Verifier {
       if (verification.attempts >= config.maxAttempts) {
         delete state[key];
         await save().catch(() => {});
-        await sock.reply(m.chat || "", "Verification failed.\n\nYou have run out of attempts.", m).catch(() => {});
+        await sock
+          .reply(m.chat || "", "Verification failed.\n\nYou have run out of attempts.", m)
+          .catch(() => {});
       } else {
         await save().catch(() => {});
         await sock
-          .reply(m.chat || "", `Wrong code.\n\nAttempt: ${verification.attempts}/${config.maxAttempts}\nPlease reply to the verification message with the correct code.`, m)
+          .reply(
+            m.chat || "",
+            `Wrong code.\n\nAttempt: ${verification.attempts}/${config.maxAttempts}\nPlease reply to the verification message with the correct code.`,
+            m
+          )
           .catch(() => {});
       }
       return true;
@@ -348,7 +382,11 @@ export function createVerifier(opts: VerifierOptions = {}): Verifier {
     let approved = false;
     try {
       if (typeof sock.groupRequestParticipantsUpdate === "function") {
-        const result = await sock.groupRequestParticipantsUpdate(verification.groupJid, [verification.userJid], "approve");
+        const result = await sock.groupRequestParticipantsUpdate(
+          verification.groupJid,
+          [verification.userJid],
+          "approve"
+        );
         approved = Array.isArray(result) && result.every((r) => r && String(r.status) === "200");
       }
     } catch (e) {
@@ -358,7 +396,13 @@ export function createVerifier(opts: VerifierOptions = {}): Verifier {
     delete state[key];
     await save().catch(() => {});
     await sock
-      .reply(m.chat || "", approved ? "Verification successful.\n\nYour join request has been approved." : "Verification failed.\n\nPlease send a new join request to get a new code.", m)
+      .reply(
+        m.chat || "",
+        approved
+          ? "Verification successful.\n\nYour join request has been approved."
+          : "Verification failed.\n\nPlease send a new join request to get a new code.",
+        m
+      )
       .catch(() => {});
     return true;
   }

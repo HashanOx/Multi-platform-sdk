@@ -10,12 +10,22 @@ const wa = sdk.sdk.whatsapp;
 describe("sendMetaMsg", () => {
   it("builds text/code/table sections", async () => {
     let sent = null;
-    const sock = { relayMessage: async (chat, msg) => { sent = msg; return {}; } };
-    await wa.sendMetaMsg(sock, "c@s.whatsapp.net", [
-      { text: "Hello" },
-      { code: "console.log(1)", language: "javascript" },
-      { table: { title: "T", headers: ["A", "B"], rows: [["1", "2"]] } }
-    ], { title: "Demo", footer: "FT" });
+    const sock = {
+      relayMessage: async (chat, msg) => {
+        sent = msg;
+        return {};
+      }
+    };
+    await wa.sendMetaMsg(
+      sock,
+      "c@s.whatsapp.net",
+      [
+        { text: "Hello" },
+        { code: "console.log(1)", language: "javascript" },
+        { table: { title: "T", headers: ["A", "B"], rows: [["1", "2"]] } }
+      ],
+      { title: "Demo", footer: "FT" }
+    );
     const rr = sent.botForwardedMessage.message.richResponseMessage;
     const data = JSON.parse(Buffer.from(rr.unifiedResponse.data, "base64").toString());
     const kinds = data.sections.map((s) => s.view_model.primitive.__typename);
@@ -55,7 +65,13 @@ describe("carousel", () => {
     };
     await assert.rejects(
       wa.carousel(sock, "c@s.whatsapp.net", [
-        { image: "https://x/a.jpg", title: "Card 1", body: "B1", footer: "F1", buttons: [{ id: "a", text: "A" }] }
+        {
+          image: "https://x/a.jpg",
+          title: "Card 1",
+          body: "B1",
+          footer: "F1",
+          buttons: [{ id: "a", text: "A" }]
+        }
       ])
     );
     assert.equal(sent, null);
@@ -63,8 +79,14 @@ describe("carousel", () => {
   });
 
   it("maps button builders for slides", async () => {
-    assert.deepEqual(wa.normInteractive(["a", "A"]), { name: "quick_reply", buttonParamsJson: '{"display_text":"A","id":"a"}' });
-    assert.deepEqual(wa.normInteractive(wa.url("https://x", "Open")), { name: "cta_url", buttonParamsJson: '{"display_text":"Open","url":"https://x"}' });
+    assert.deepEqual(wa.normInteractive(["a", "A"]), {
+      name: "quick_reply",
+      buttonParamsJson: '{"display_text":"A","id":"a"}'
+    });
+    assert.deepEqual(wa.normInteractive(wa.url("https://x", "Open")), {
+      name: "cta_url",
+      buttonParamsJson: '{"display_text":"Open","url":"https://x"}'
+    });
     const single = wa.normInteractive(wa.section("Menu", [["nasi", "Nasi"]]));
     assert.equal(single.name, "single_select");
     assert.ok(single.buttonParamsJson.includes("nasi"));

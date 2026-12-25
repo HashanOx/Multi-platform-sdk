@@ -1,8 +1,6 @@
 if (process.env.NODE_ENV !== "production") {
   import("dotenv/config").catch(() => {});
 }
-import fs from "node:fs";
-import path from "node:path";
 import * as Func from "./function.js";
 import * as Exif from "./exif.js";
 import { Spam } from "./spam.js";

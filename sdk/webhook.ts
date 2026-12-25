@@ -75,7 +75,10 @@ export function verifyDiscordSignature(
       format: "der",
       type: "spki"
     });
-    const msg = Buffer.concat([Buffer.from(timestamp), Buffer.isBuffer(body) ? body : Buffer.from(String(body))]);
+    const msg = Buffer.concat([
+      Buffer.from(timestamp),
+      Buffer.isBuffer(body) ? body : Buffer.from(String(body))
+    ]);
     return crypto.verify(null, msg, key, sig);
   } catch {
     return false;

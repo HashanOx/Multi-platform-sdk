@@ -113,3 +113,12 @@ TypeScript SDK; build: `npm run build`; tests: `node --test "test/*.test.mjs"` a
 - Root require now ~102ms / 84MB RSS (was 990ms / 165MB). `createBot` path ~24ms.
 - Added `test/lazy-perf.test.mjs`: child-process probes assert root/bot imports don't load baileys/sharp/discord.js/grammy; exercises lazy senders (Baileys), cards + converter.resize (sharp), Config equality, crypto LRU eviction correctness, and coalesced auth persistence (plain + encrypted, concurrent + awaited). 228 tests total.
 - Verified CJS + ESM smoke scripts (real telegram webhook adapter, cards, senders) and scaffolded-project tests against the updated SDK.
+
+## Development hardening pass
+- Tooling: ESLint 10 flat config (`eslint.config.mjs`, typescript-eslint scoped to `*.ts`, `no-this-alias` allows `adapter`/`self`), Prettier (`printWidth 110`, no trailing commas) formatting `sdk/`, `test/`, `bin/`, `index.ts`, `eslint.config.mjs` (`lib/` legacy excluded via `.prettierignore`), `.editorconfig`.
+- Scripts: `lint`, `lint:fix`, `format`, `format:check`, `test:coverage` (Node `--experimental-test-coverage` with include `dist/cjs/sdk/**/*.js`, thresholds lines 55 / functions 50 / branches 55), `verify` (lint + format:check + typecheck + coverage), `prepublishOnly: npm run verify`; `test`/`test:only` use unquoted `test/*.test.mjs` so shell expands on Node 20 as well.
+- CI: `.github/workflows/ci.yml` (Node 22 & 24: npm ci, lint, format:check, typecheck, build, tests, coverage gate on 22), `.github/workflows/publish.yml` (tag `v*`, npm publish --provenance, NPM_TOKEN), `.github/dependabot.yml`.
+- Deps/security: Node engines >= 22; `file-type` 22.4.0 (ESM-only) via `sdk/common/filetype.ts` native dynamic import helper (supports old CJS API too); `sharp` 0.35.6, `form-data` 4.0.7; `mongodb` and `@discordjs/voice`/`@discordjs/opus` moved to optional peer deps; `typescript` moved to devDependencies; `publishConfig.access = public`; fresh package-lock → `npm audit` = 0 vulnerabilities.
+- Lint fixes: removed unused imports/vars, dead assignments, async Promise executor in converter `getMediaDuration`, `preserve-caught-error` cause in database, `_`-prefixed unused callback params; tests updated accordingly.
+- Docs: `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md` (Unreleased + 1.0.0–1.2.0), README badges + Development section; `test/package.test.mjs` verifies exports/bin/publish metadata/scripts/hardening files; `test/filetype.test.mjs`. 235 tests total.
+- Note: `test:coverage` numbers ~59% lines across `dist/cjs/sdk` (new modules 88–100%, legacy helpers lower).

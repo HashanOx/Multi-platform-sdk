@@ -175,7 +175,9 @@ export class WizardRunner {
     const result = wizard.next(text);
     if (result.done === true) {
       const session = this.sessions.get(id);
-      try { if (session?.timer) clearTimeout(session.timer); } catch {}
+      try {
+        if (session?.timer) clearTimeout(session.timer);
+      } catch {}
       this.drop(id);
       await this.opts.onDone?.(id, (result as { data: Record<string, unknown> }).data);
       return true;

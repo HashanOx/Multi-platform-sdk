@@ -99,7 +99,11 @@ export class SpamDetection {
       return setSticky("PERMANENT", `Spam detected (${count}x). Permanently limited.`, this.HOLD_TIMER);
     }
     if (count >= this.HOLD_THRESHOLD) {
-      return setSticky("HOLD", `Slow down! ${count} commands in ${this.RESET_TIMER / 1000}s.`, this.HOLD_TIMER);
+      return setSticky(
+        "HOLD",
+        `Slow down! ${count} commands in ${this.RESET_TIMER / 1000}s.`,
+        this.HOLD_TIMER
+      );
     }
     if (count >= this.NOT_T) {
       record.state = "NOTIFY";

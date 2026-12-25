@@ -17,8 +17,17 @@ export async function send(sock: any, chat: string, content: unknown, quoted?: u
   return sock.sendMessage(chat, content, quoted ? { quoted } : {});
 }
 
-export async function forward(sock: any, chat: string, msg: unknown, force = true, options?: Record<string, unknown>): Promise<unknown> {
-  return sock.sendMessage(chat, Object.assign({ forward: msg, forceForward: force !== false }, options || {}));
+export async function forward(
+  sock: any,
+  chat: string,
+  msg: unknown,
+  force = true,
+  options?: Record<string, unknown>
+): Promise<unknown> {
+  return sock.sendMessage(
+    chat,
+    Object.assign({ forward: msg, forceForward: force !== false }, options || {})
+  );
 }
 
 export async function reply(sock: any, chat: string, text: unknown, quoted?: unknown): Promise<unknown> {
@@ -32,21 +41,44 @@ export interface SendContext {
   mentions?: string[];
 }
 
-export async function sendWithContext(sock: any, chat: string, content: unknown, ctx: SendContext = {}): Promise<unknown> {
+export async function sendWithContext(
+  sock: any,
+  chat: string,
+  content: unknown,
+  ctx: SendContext = {}
+): Promise<unknown> {
   if (ctx.forward) {
     return sock.sendMessage(chat, { forward: ctx.forward, forceForward: ctx.forceForward !== false });
   }
   const text = typeof content === "string" ? { text: content } : ((content || {}) as Record<string, unknown>);
   if (ctx.mentions && ctx.mentions.length && text && typeof text === "object") {
-    (text as Record<string, unknown>).contextInfo = Object.assign({}, (text as Record<string, unknown>).contextInfo, { mentionedJid: ctx.mentions });
+    (text as Record<string, unknown>).contextInfo = Object.assign(
+      {},
+      (text as Record<string, unknown>).contextInfo,
+      { mentionedJid: ctx.mentions }
+    );
   }
   return send(sock, chat, text, ctx.quoted);
 }
 
-export async function poll(sock: any, chat: string, question: string, options: string[], quoted?: unknown): Promise<unknown> {
-  const values = (options || []).map((s) => String(s).slice(0, 100)).filter(Boolean).slice(0, 12);
+export async function poll(
+  sock: any,
+  chat: string,
+  question: string,
+  options: string[],
+  quoted?: unknown
+): Promise<unknown> {
+  const values = (options || [])
+    .map((s) => String(s).slice(0, 100))
+    .filter(Boolean)
+    .slice(0, 12);
   if (!question || values.length < 2) throw new Error("Poll needs a question and at least 2 options.");
-  return send(sock, chat, { poll: { name: String(question).slice(0, 300), values, selectableCount: 1 } }, quoted);
+  return send(
+    sock,
+    chat,
+    { poll: { name: String(question).slice(0, 300), values, selectableCount: 1 } },
+    quoted
+  );
 }
 
 export interface AdReplyOptions {
@@ -73,7 +105,13 @@ export function adReply(opts: AdReplyOptions = {}): Record<string, unknown> {
   };
 }
 
-export async function sendAd(sock: any, chat: string, text: unknown, ad: AdReplyOptions, quoted?: unknown): Promise<unknown> {
+export async function sendAd(
+  sock: any,
+  chat: string,
+  text: unknown,
+  ad: AdReplyOptions,
+  quoted?: unknown
+): Promise<unknown> {
   return send(
     sock,
     chat,
@@ -88,14 +126,26 @@ export async function sendAd(sock: any, chat: string, text: unknown, ad: AdReply
 export type MediaKind = "image" | "video" | "audio" | "document";
 
 export function kindOf(name: unknown): MediaKind {
-  const ext = String(name || "").split(".").pop()?.toLowerCase().split("?")[0] || "";
+  const ext =
+    String(name || "")
+      .split(".")
+      .pop()
+      ?.toLowerCase()
+      .split("?")[0] || "";
   if (["jpg", "jpeg", "png", "gif", "webp"].includes(ext)) return "image";
   if (["mp4", "mov", "mkv", "webm", "3gp"].includes(ext)) return "video";
   if (["mp3", "ogg", "oga", "wav", "m4a", "opus"].includes(ext)) return "audio";
   return "document";
 }
 
-export async function file(sock: any, chat: string, src: unknown, filename?: string, caption?: string, quoted?: unknown): Promise<unknown> {
+export async function file(
+  sock: any,
+  chat: string,
+  src: unknown,
+  filename?: string,
+  caption?: string,
+  quoted?: unknown
+): Promise<unknown> {
   const name = filename || "file";
   const kind = kindOf(typeof src === "string" && /^https?:\/\//.test(src) ? src : name);
   const content: Record<string, unknown> = {};
@@ -120,7 +170,13 @@ export interface StickerOptions {
   author?: string;
 }
 
-export async function sticker(sock: any, chat: string, buf: Buffer, quoted?: unknown, opts: StickerOptions = {}): Promise<unknown> {
+export async function sticker(
+  sock: any,
+  chat: string,
+  buf: Buffer,
+  quoted?: unknown,
+  opts: StickerOptions = {}
+): Promise<unknown> {
   let out: unknown = buf;
   if (!opts.raw) {
     out = await convertSticker(buf, { packname: opts.packname, author: opts.author });
@@ -153,7 +209,14 @@ export interface ListSection {
   title: string;
   rows: unknown[];
 }
-export type ButtonInput = QuickButton | UrlButton | CopyButton | CallButton | ListSection | [string, string] | Record<string, unknown>;
+export type ButtonInput =
+  | QuickButton
+  | UrlButton
+  | CopyButton
+  | CallButton
+  | ListSection
+  | [string, string]
+  | Record<string, unknown>;
 
 export function quick(id: string | number, label: string): QuickButton {
   return { id: String(id), text: String(label) };
@@ -190,28 +253,64 @@ export interface NativeFlowButton {
 }
 
 function normRow(r: unknown): { id: string; title: string; description?: string } {
-  if (Array.isArray(r)) return { id: String(r[0]), title: String(r[1] || r[0]), description: r[2] ? String(r[2]) : undefined };
+  if (Array.isArray(r))
+    return { id: String(r[0]), title: String(r[1] || r[0]), description: r[2] ? String(r[2]) : undefined };
   const o = r as Record<string, unknown>;
-  return { id: String(o.id || ""), title: String(o.title || o.id || ""), description: o.description ? String(o.description) : undefined };
+  return {
+    id: String(o.id || ""),
+    title: String(o.title || o.id || ""),
+    description: o.description ? String(o.description) : undefined
+  };
 }
 
 export function normInteractive(b: ButtonInput): NativeFlowButton {
-  let btn: Record<string, any> = Array.isArray(b) ? { id: String(b[0]), text: String(b[1]) } : { ...((b || {}) as Record<string, unknown>) };
+  const btn: Record<string, any> = Array.isArray(b)
+    ? { id: String(b[0]), text: String(b[1]) }
+    : { ...((b || {}) as Record<string, unknown>) };
   if (btn.name && btn.buttonParamsJson) {
-    return { name: btn.name, buttonParamsJson: typeof btn.buttonParamsJson === "string" ? btn.buttonParamsJson : JSON.stringify(btn.buttonParamsJson) };
+    return {
+      name: btn.name,
+      buttonParamsJson:
+        typeof btn.buttonParamsJson === "string" ? btn.buttonParamsJson : JSON.stringify(btn.buttonParamsJson)
+    };
   }
   const label = String(btn.text || btn.label || btn.title || "");
-  if (btn.sections) return { name: "single_select", buttonParamsJson: JSON.stringify({ title: label || "Menu", sections: btn.sections }) };
+  if (btn.sections)
+    return {
+      name: "single_select",
+      buttonParamsJson: JSON.stringify({ title: label || "Menu", sections: btn.sections })
+    };
   if (btn.rows) {
     return {
       name: "single_select",
-      buttonParamsJson: JSON.stringify({ title: label || "Menu", sections: [{ title: label || "Menu", rows: (btn.rows as unknown[]).map(normRow) }] })
+      buttonParamsJson: JSON.stringify({
+        title: label || "Menu",
+        sections: [{ title: label || "Menu", rows: (btn.rows as unknown[]).map(normRow) }]
+      })
     };
   }
-  if (btn.url) return { name: "cta_url", buttonParamsJson: JSON.stringify({ display_text: label, url: String(btn.url) }) };
-  if (btn.copy) return { name: "cta_copy", buttonParamsJson: JSON.stringify({ display_text: label, copy_code: String(btn.copy) }) };
-  if (btn.call) return { name: "cta_call", buttonParamsJson: JSON.stringify({ display_text: label, phone_number: String(btn.call).replace(/\D/g, "") }) };
-  return { name: "quick_reply", buttonParamsJson: JSON.stringify({ display_text: label, id: String(btn.id || label) }) };
+  if (btn.url)
+    return {
+      name: "cta_url",
+      buttonParamsJson: JSON.stringify({ display_text: label, url: String(btn.url) })
+    };
+  if (btn.copy)
+    return {
+      name: "cta_copy",
+      buttonParamsJson: JSON.stringify({ display_text: label, copy_code: String(btn.copy) })
+    };
+  if (btn.call)
+    return {
+      name: "cta_call",
+      buttonParamsJson: JSON.stringify({
+        display_text: label,
+        phone_number: String(btn.call).replace(/\D/g, "")
+      })
+    };
+  return {
+    name: "quick_reply",
+    buttonParamsJson: JSON.stringify({ display_text: label, id: String(btn.id || label) })
+  };
 }
 
 export interface ButtonMedia {
@@ -227,7 +326,10 @@ async function mediaHeader(sock: any, media: ButtonMedia): Promise<Record<string
     const loc = media.location;
     return {
       title: String(media.title || ""),
-      locationMessage: { degreesLatitude: Number(loc.lat ?? loc.latitude), degreesLongitude: Number(loc.lng ?? loc.lon ?? loc.longitude) },
+      locationMessage: {
+        degreesLatitude: Number(loc.lat ?? loc.latitude),
+        degreesLongitude: Number(loc.lng ?? loc.lon ?? loc.longitude)
+      },
       hasMediaAttachment: false
     };
   }
@@ -238,7 +340,10 @@ async function mediaHeader(sock: any, media: ButtonMedia): Promise<Record<string
   if (typeof sock.waUploadToServer !== "function") throw new Error("socket cannot upload media.");
   if (typeof B.prepareWAMessageMedia !== "function") throw new Error("baileys cannot prepare media.");
   const kind = media.video ? "video" : "image";
-  const up = await B.prepareWAMessageMedia({ [kind]: src }, { upload: (...a: unknown[]) => (sock.waUploadToServer as (...a: unknown[]) => unknown)(...a) });
+  const up = await B.prepareWAMessageMedia(
+    { [kind]: src },
+    { upload: (...a: unknown[]) => (sock.waUploadToServer as (...a: unknown[]) => unknown)(...a) }
+  );
   const msgKey = kind + "Message";
   const inner = (up && up[msgKey]) || {};
   if (media.video && media.gif) inner.gifPlayback = true;
@@ -264,32 +369,62 @@ function sentKey(chat: string, sent: any, fallbackId?: string): SentKey {
   return { key: { remoteJid: chat, fromMe: true, id: String(id) } };
 }
 
-export async function buttons(sock: any, chat: string, text: unknown, list: ButtonInput[], footer?: string | null, quoted?: any, media?: ButtonMedia | null, flow?: { messageParamsJson?: string }): Promise<SentKey> {
+export async function buttons(
+  sock: any,
+  chat: string,
+  text: unknown,
+  list: ButtonInput[],
+  footer?: string | null,
+  quoted?: any,
+  media?: ButtonMedia | null,
+  flow?: { messageParamsJson?: string }
+): Promise<SentKey> {
   const btns = (list || []).map(normInteractive).filter(Boolean).slice(0, 10);
   if (!btns.length) throw new Error("buttons needs at least 1 button.");
   const interactive: Record<string, unknown> = {
     body: { text: String(text == null ? "" : text) },
-    nativeFlowMessage: { buttons: btns, ...(flow && flow.messageParamsJson ? { messageParamsJson: flow.messageParamsJson } : {}) }
+    nativeFlowMessage: {
+      buttons: btns,
+      ...(flow && flow.messageParamsJson ? { messageParamsJson: flow.messageParamsJson } : {})
+    }
   };
   if (footer) interactive.footer = { text: String(footer) };
   if (media) interactive.header = await mediaHeader(sock, media);
   const options = quoted && quoted.key ? { quoted } : {};
   const helper = loadHelper();
   if (helper && helper.sendInteractiveMessage) {
-    const sent = await helper.sendInteractiveMessage(sock, chat, { interactiveMessage: interactive }, options);
+    const sent = await helper.sendInteractiveMessage(
+      sock,
+      chat,
+      { interactiveMessage: interactive },
+      options
+    );
     return sentKey(chat, sent);
   }
   if (quoted && quoted.key) {
-    interactive.contextInfo = { stanzaId: quoted.key.id, participant: quoted.key.participant || quoted.key.remoteJid };
+    interactive.contextInfo = {
+      stanzaId: quoted.key.id,
+      participant: quoted.key.participant || quoted.key.remoteJid
+    };
     if (quoted.message) (interactive.contextInfo as Record<string, unknown>).quotedMessage = quoted.message;
   }
   const B = baileys();
-  const messageId = B.generateMessageID ? B.generateMessageID() : "3EB0" + Math.random().toString(16).slice(2, 10).toUpperCase();
+  const messageId = B.generateMessageID
+    ? B.generateMessageID()
+    : "3EB0" + Math.random().toString(16).slice(2, 10).toUpperCase();
   const sent = await sock.relayMessage(chat, { interactiveMessage: interactive }, { messageId });
   return sentKey(chat, sent, messageId);
 }
 
-export async function flow(sock: any, chat: string, text: unknown, list: ButtonInput[], footer?: string | null, quoted?: any, media?: ButtonMedia | null): Promise<unknown> {
+export async function flow(
+  sock: any,
+  chat: string,
+  text: unknown,
+  list: ButtonInput[],
+  footer?: string | null,
+  quoted?: any,
+  media?: ButtonMedia | null
+): Promise<unknown> {
   return buttons(sock, chat, text, list, footer, quoted, media);
 }
 
@@ -301,17 +436,25 @@ export interface IAMessageOptions {
   gif?: boolean;
 }
 
-export async function sendIAMessage(sock: any, chat: string, list: ButtonInput[], quoted?: any, opts: IAMessageOptions = {}): Promise<unknown> {
+export async function sendIAMessage(
+  sock: any,
+  chat: string,
+  list: ButtonInput[],
+  quoted?: any,
+  opts: IAMessageOptions = {}
+): Promise<unknown> {
   let media: ButtonMedia | null = null;
   if (opts.media) {
     const src = opts.media;
-    const isVideo = /\.(mp4|mov|webm|mkv|gif)(\?|#|$)/i.test(typeof src === "string" ? src : (src as { filename?: string }).filename || "");
-    media = isVideo ? { video: src, title: opts.header, gif: !!opts.gif } : { image: src, title: opts.header };
+    const isVideo = /\.(mp4|mov|webm|mkv|gif)(\?|#|$)/i.test(
+      typeof src === "string" ? src : (src as { filename?: string }).filename || ""
+    );
+    media = isVideo
+      ? { video: src, title: opts.header, gif: !!opts.gif }
+      : { image: src, title: opts.header };
   }
   return buttons(sock, chat, opts.content, list, opts.footer, quoted, media);
 }
-
-const WRAPPERS = ["ephemeralMessage", "viewOnceMessage", "viewOnceMessageV2", "viewOnceMessageV2Extension", "documentWithCaptionMessage", "editedMessage", "associatedChildMessage", "groupStatusMessage", "groupStatusMessageV2"];
 
 export function normalizeContent(content: unknown): any {
   try {
@@ -320,7 +463,16 @@ export function normalizeContent(content: unknown): any {
   } catch {}
   let cur: any = content;
   for (let i = 0; i < 5 && cur; i++) {
-    const next = cur.ephemeralMessage || cur.viewOnceMessage || cur.viewOnceMessageV2 || cur.viewOnceMessageV2Extension || cur.documentWithCaptionMessage || cur.editedMessage || cur.associatedChildMessage || cur.groupStatusMessage || cur.groupStatusMessageV2;
+    const next =
+      cur.ephemeralMessage ||
+      cur.viewOnceMessage ||
+      cur.viewOnceMessageV2 ||
+      cur.viewOnceMessageV2Extension ||
+      cur.documentWithCaptionMessage ||
+      cur.editedMessage ||
+      cur.associatedChildMessage ||
+      cur.groupStatusMessage ||
+      cur.groupStatusMessageV2;
     if (!next || !next.message) break;
     cur = next.message;
   }
@@ -347,7 +499,14 @@ export function tap(m: any): string | null {
   const flow = ir && ir.nativeFlowResponseMessage;
   if (flow && typeof flow.paramsJson === "string" && flow.paramsJson) {
     const name = String(flow.name || "");
-    if (name && name !== "quick_reply" && name !== "single_select" && name !== "button_click" && name !== "list_select") return null;
+    if (
+      name &&
+      name !== "quick_reply" &&
+      name !== "single_select" &&
+      name !== "button_click" &&
+      name !== "list_select"
+    )
+      return null;
     try {
       const p = JSON.parse(flow.paramsJson) as Record<string, unknown>;
       return pickParam(p, ["id", "button_id", "row_id"]);
@@ -361,7 +520,7 @@ export function tap(m: any): string | null {
 export function mention(text: unknown): string[] {
   const out: string[] = [];
   const re = /@(\d{8,16})/g;
-  let m: RegExpExecArray | null = null;
+  let m: RegExpExecArray | null;
   while ((m = re.exec(String(text || "")))) {
     const jid = m[1] + "@s.whatsapp.net";
     if (!out.includes(jid)) out.push(jid);
@@ -406,18 +565,25 @@ export function forwardInfo(msg: any): ForwardInfo {
 
 export function tallyPoll(pollCreation: unknown, pollUpdates: unknown[]): unknown {
   const B = baileys();
-  if (typeof B.getAggregateVotesInPollMessage !== "function") throw new Error("Baileys cannot aggregate poll votes.");
+  if (typeof B.getAggregateVotesInPollMessage !== "function")
+    throw new Error("Baileys cannot aggregate poll votes.");
   const anyMsg = pollCreation as any;
   // Accept either a raw WAMessage ({ key, message }) or the message content itself.
-  const content = anyMsg && typeof anyMsg === "object" && anyMsg.message && typeof anyMsg.message === "object"
-    ? anyMsg.message
-    : pollCreation;
+  const content =
+    anyMsg && typeof anyMsg === "object" && anyMsg.message && typeof anyMsg.message === "object"
+      ? anyMsg.message
+      : pollCreation;
   return B.getAggregateVotesInPollMessage({ message: content, pollUpdates });
 }
 
 export type PresenceAction = "composing" | "recording" | "paused" | "available" | "unavailable";
 
-export async function typing(sock: any, chat: string, action: PresenceAction = "composing", ms?: number): Promise<unknown> {
+export async function typing(
+  sock: any,
+  chat: string,
+  action: PresenceAction = "composing",
+  ms?: number
+): Promise<unknown> {
   await sock.sendPresenceUpdate(action, chat);
   if (ms && ms > 0 && (action === "composing" || action === "recording")) {
     await new Promise((r) => setTimeout(r, ms));
@@ -454,13 +620,23 @@ export async function broadcast(
 
 export type GroupAdminAction = "promote" | "demote" | "add" | "remove";
 
-export async function groupAdmin(sock: any, chat: string, action: GroupAdminAction, users: string | string[]): Promise<unknown> {
+export async function groupAdmin(
+  sock: any,
+  chat: string,
+  action: GroupAdminAction,
+  users: string | string[]
+): Promise<unknown> {
   const list = (Array.isArray(users) ? users : [users]).map(String).filter(Boolean);
   if (!list.length) throw new Error("groupAdmin needs at least 1 user.");
   return sock.groupParticipantsUpdate(chat, list, action);
 }
 
-export async function groupApprove(sock: any, chat: string, users: string | string[], approve = true): Promise<unknown> {
+export async function groupApprove(
+  sock: any,
+  chat: string,
+  users: string | string[],
+  approve = true
+): Promise<unknown> {
   const list = (Array.isArray(users) ? users : [users]).map(String).filter(Boolean);
   if (!list.length) throw new Error("groupApprove needs at least 1 user.");
   if (typeof sock.groupRequestParticipantsUpdate === "function") {
@@ -469,9 +645,15 @@ export async function groupApprove(sock: any, chat: string, users: string | stri
   return sock.groupParticipantsUpdate(chat, list, approve ? "add" : "remove");
 }
 
-export function watchPoll(sock: any, getCreation: (key: any) => Promise<unknown>, fn: (key: any, tally: unknown, updates: unknown[]) => void): void {
-  const handlers: { getCreation: (key: any) => Promise<unknown>; fn: (key: any, tally: unknown, updates: unknown[]) => void }[] =
-    (sock.__sdkPollHandlers = sock.__sdkPollHandlers || []);
+export function watchPoll(
+  sock: any,
+  getCreation: (key: any) => Promise<unknown>,
+  fn: (key: any, tally: unknown, updates: unknown[]) => void
+): void {
+  const handlers: {
+    getCreation: (key: any) => Promise<unknown>;
+    fn: (key: any, tally: unknown, updates: unknown[]) => void;
+  }[] = (sock.__sdkPollHandlers = sock.__sdkPollHandlers || []);
   handlers.push({ getCreation, fn });
   if (sock.__sdkPollAttached) return;
   sock.__sdkPollAttached = true;
@@ -493,7 +675,12 @@ export function delay(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-export async function download(mediaMsg: unknown, kind: string, sock?: any, fullMsg?: unknown): Promise<Buffer> {
+export async function download(
+  mediaMsg: unknown,
+  kind: string,
+  sock?: any,
+  fullMsg?: unknown
+): Promise<Buffer> {
   const B = baileys();
   try {
     if (B && typeof B.downloadMediaMessage === "function") {
@@ -504,7 +691,9 @@ export async function download(mediaMsg: unknown, kind: string, sock?: any, full
           const fn = sock.updateMediaMessage.bind(sock);
           ctx = { reuploadRequest: fn };
         }
-        const out = ctx ? await B.downloadMediaMessage(target, "buffer", {}, ctx) : await B.downloadMediaMessage(target, "buffer", {});
+        const out = ctx
+          ? await B.downloadMediaMessage(target, "buffer", {}, ctx)
+          : await B.downloadMediaMessage(target, "buffer", {});
         if (out) return Buffer.isBuffer(out) ? out : Buffer.from(out as Uint8Array);
       }
       if (mediaMsg && typeof mediaMsg === "object" && !(mediaMsg as Record<string, unknown>).message) {
@@ -517,7 +706,9 @@ export async function download(mediaMsg: unknown, kind: string, sock?: any, full
             ctx2 = { reuploadRequest: fn2 };
           }
           const wrapped = { message: mediaMsg };
-          const out2 = ctx2 ? await B.downloadMediaMessage(wrapped, "buffer", {}, ctx2) : await B.downloadMediaMessage(wrapped, "buffer", {});
+          const out2 = ctx2
+            ? await B.downloadMediaMessage(wrapped, "buffer", {}, ctx2)
+            : await B.downloadMediaMessage(wrapped, "buffer", {});
           if (out2) return Buffer.isBuffer(out2) ? out2 : Buffer.from(out2 as Uint8Array);
         }
       }
@@ -530,7 +721,14 @@ export async function download(mediaMsg: unknown, kind: string, sock?: any, full
   return buf;
 }
 
-export async function media(sock: any, chat: string, buf: Buffer, kind: string, quoted?: unknown, extra?: Record<string, unknown>): Promise<unknown> {
+export async function media(
+  sock: any,
+  chat: string,
+  buf: Buffer,
+  kind: string,
+  quoted?: unknown,
+  extra?: Record<string, unknown>
+): Promise<unknown> {
   const content: Record<string, unknown> = { ...(extra || {}) };
   if (kind === "audio") {
     content.audio = buf;
@@ -602,7 +800,11 @@ export async function sendHtml(sock: any, chat: string, opts: HtmlOptions = {}):
     sections: [
       {
         view_model: {
-          primitive: { __typename: "GenAIaeacdsnwHtmlPrimitive", payload: String(opts.html || ""), trusted_sources: [opts.source || "sdk"] },
+          primitive: {
+            __typename: "GenAIaeacdsnwHtmlPrimitive",
+            payload: String(opts.html || ""),
+            trusted_sources: [opts.source || "sdk"]
+          },
           __typename: "GenAISingleLayoutViewModel"
         }
       }
@@ -632,7 +834,10 @@ export async function sendHtml(sock: any, chat: string, opts: HtmlOptions = {}):
 export type RichBlock =
   | { text: string }
   | { language: string; code: { highlightType: number; codeContent: string }[] | string }
-  | { title?: string; table: { isHeading?: boolean; items: string[] }[] | { headers: string[]; rows: string[][] } };
+  | {
+      title?: string;
+      table: { isHeading?: boolean; items: string[] }[] | { headers: string[]; rows: string[][] };
+    };
 
 export interface RichOptions {
   disclaimerText?: string;
@@ -641,7 +846,9 @@ export interface RichOptions {
 
 const RICH_HL_NAMES = ["DEFAULT", "KEYWORD", "METHOD", "STR", "NUMBER", "COMMENT"];
 
-function richCodeBlocks(code: { highlightType: number; codeContent: string }[] | string): { content: string; type: string }[] {
+function richCodeBlocks(
+  code: { highlightType: number; codeContent: string }[] | string
+): { content: string; type: string }[] {
   if (typeof code === "string") return [{ content: code, type: "DEFAULT" }];
   return code.map((t) => ({
     content: String(t.codeContent ?? ""),
@@ -649,36 +856,66 @@ function richCodeBlocks(code: { highlightType: number; codeContent: string }[] |
   }));
 }
 
-function richTableRows(table: { isHeading?: boolean; items: string[] }[] | { headers: string[]; rows: string[][] }): { is_header?: boolean; cells: string[] }[] {
+function richTableRows(
+  table: { isHeading?: boolean; items: string[] }[] | { headers: string[]; rows: string[][] }
+): { is_header?: boolean; cells: string[] }[] {
   if (Array.isArray(table)) {
     return table.map((r) => ({ ...(r.isHeading ? { is_header: true } : {}), cells: r.items.map(String) }));
   }
   const headers = table.headers.map(String);
   const width = Math.max(headers.length, ...table.rows.map((r) => r.length));
-  const pad = (cells: string[]) => [...cells.map(String), ...Array(Math.max(0, width - cells.length)).fill("")];
+  const pad = (cells: string[]) => [
+    ...cells.map(String),
+    ...Array(Math.max(0, width - cells.length)).fill("")
+  ];
   return [{ is_header: true, cells: pad(headers) }, ...table.rows.map((cells) => ({ cells: pad(cells) }))];
 }
 
-export async function sendRichResponse(sock: any, chat: string, blocks: RichBlock[], opts: RichOptions = {}): Promise<SentKey> {
+export async function sendRichResponse(
+  sock: any,
+  chat: string,
+  blocks: RichBlock[],
+  opts: RichOptions = {}
+): Promise<SentKey> {
   const list = (Array.isArray(blocks) ? blocks : [blocks]).filter(Boolean);
   if (!list.length) throw new Error("sendRichResponse needs at least 1 block.");
   const submessages: Record<string, unknown>[] = [];
   const sections: Record<string, unknown>[] = [];
-  const md = (text: string) => ({ view_model: { primitive: { text, __typename: "GenAIMarkdownTextUXPrimitive" }, __typename: "GenAISingleLayoutViewModel" } });
+  const md = (text: string) => ({
+    view_model: {
+      primitive: { text, __typename: "GenAIMarkdownTextUXPrimitive" },
+      __typename: "GenAISingleLayoutViewModel"
+    }
+  });
   for (const b of list) {
     if ("text" in b && !("table" in b) && !("code" in b)) {
       submessages.push({ messageType: 2, messageText: b.text });
       sections.push(md(b.text));
     } else if ("code" in b) {
       const language = (b as { language?: string }).language || "javascript";
-      const blocks = richCodeBlocks((b as { code: { highlightType: number; codeContent: string }[] | string }).code);
+      const blocks = richCodeBlocks(
+        (b as { code: { highlightType: number; codeContent: string }[] | string }).code
+      );
       submessages.push({ messageType: 2, messageText: blocks.map((x) => x.content).join("") });
-      sections.push({ view_model: { primitive: { language, code_blocks: blocks, __typename: "GenAICodeUXPrimitive" }, __typename: "GenAISingleLayoutViewModel" } });
+      sections.push({
+        view_model: {
+          primitive: { language, code_blocks: blocks, __typename: "GenAICodeUXPrimitive" },
+          __typename: "GenAISingleLayoutViewModel"
+        }
+      });
     } else if ("table" in b) {
-      const rows = richTableRows((b as { table: { isHeading?: boolean; items: string[] }[] | { headers: string[]; rows: string[][] } }).table);
+      const rows = richTableRows(
+        (b as { table: { isHeading?: boolean; items: string[] }[] | { headers: string[]; rows: string[][] } })
+          .table
+      );
       const title = (b as { title?: string }).title || "";
       if (title) submessages.push({ messageType: 2, messageText: title });
-      sections.push({ view_model: { primitive: { rows, __typename: "GenATableUXPrimitive" }, __typename: "GenAISingleLayoutViewModel" } });
+      sections.push({
+        view_model: {
+          primitive: { rows, __typename: "GenATableUXPrimitive" },
+          __typename: "GenAISingleLayoutViewModel"
+        }
+      });
     }
   }
   const responseId = crypto.randomUUID();
@@ -692,7 +929,9 @@ export async function sendRichResponse(sock: any, chat: string, blocks: RichBloc
           richResponseMessage: {
             messageType: 1,
             submessages,
-            unifiedResponse: { data: Buffer.from(JSON.stringify({ response_id: responseId, sections })).toString("base64") },
+            unifiedResponse: {
+              data: Buffer.from(JSON.stringify({ response_id: responseId, sections })).toString("base64")
+            },
             contextInfo
           }
         }
@@ -730,7 +969,12 @@ function metaTableRows(headers: string[], rows: string[][]): { is_header?: boole
 
 function metaSection(block: MetaBlock): Record<string, unknown> {
   if ("text" in block) {
-    return { view_model: { primitive: { text: block.text, __typename: "GenAIMarkdownTextUXPrimitive" }, __typename: "GenAISingleLayoutViewModel" } };
+    return {
+      view_model: {
+        primitive: { text: block.text, __typename: "GenAIMarkdownTextUXPrimitive" },
+        __typename: "GenAISingleLayoutViewModel"
+      }
+    };
   }
   if ("code" in block) {
     return {
@@ -746,22 +990,40 @@ function metaSection(block: MetaBlock): Record<string, unknown> {
   }
   return {
     view_model: {
-      primitive: { rows: metaTableRows(block.table.headers, block.table.rows), __typename: "GenATableUXPrimitive" },
+      primitive: {
+        rows: metaTableRows(block.table.headers, block.table.rows),
+        __typename: "GenATableUXPrimitive"
+      },
       __typename: "GenAISingleLayoutViewModel"
     }
   };
 }
 
-export async function sendMetaMsg(sock: any, chat: string, blocks: MetaBlock[], opts: MetaOptions = {}): Promise<SentKey> {
+export async function sendMetaMsg(
+  sock: any,
+  chat: string,
+  blocks: MetaBlock[],
+  opts: MetaOptions = {}
+): Promise<SentKey> {
   const list = (Array.isArray(blocks) ? blocks : [blocks]).filter(Boolean);
   if (!list.length) throw new Error("sendMetaMsg needs at least 1 block.");
   const sections: Record<string, unknown>[] = [];
   if (opts.title) {
-    sections.push({ view_model: { primitive: { text: opts.title, __typename: "GenAIMarkdownTextUXPrimitive" }, __typename: "GenAISingleLayoutViewModel" } });
+    sections.push({
+      view_model: {
+        primitive: { text: opts.title, __typename: "GenAIMarkdownTextUXPrimitive" },
+        __typename: "GenAISingleLayoutViewModel"
+      }
+    });
   }
   for (const b of list) sections.push(metaSection(b));
   if (opts.footer) {
-    sections.push({ view_model: { primitive: { text: opts.footer, __typename: "GenAIMarkdownTextUXPrimitive" }, __typename: "GenAISingleLayoutViewModel" } });
+    sections.push({
+      view_model: {
+        primitive: { text: opts.footer, __typename: "GenAIMarkdownTextUXPrimitive" },
+        __typename: "GenAISingleLayoutViewModel"
+      }
+    });
   }
   const responseId = crypto.randomUUID();
   const contextInfo = richContextInfo(opts.quoted);
@@ -774,7 +1036,9 @@ export async function sendMetaMsg(sock: any, chat: string, blocks: MetaBlock[], 
           richResponseMessage: {
             messageType: 1,
             submessages: [],
-            unifiedResponse: { data: Buffer.from(JSON.stringify({ response_id: responseId, sections })).toString("base64") },
+            unifiedResponse: {
+              data: Buffer.from(JSON.stringify({ response_id: responseId, sections })).toString("base64")
+            },
             contextInfo
           }
         }
@@ -834,14 +1098,22 @@ async function carouselHeader(sock: any, card: CarouselCard): Promise<Record<str
     return { title: String(card.title || ""), hasMediaAttachment: false };
   }
   const kind = card.video ? "video" : "image";
-  const up = await B.prepareWAMessageMedia({ [kind]: media }, { upload: (...a: unknown[]) => (sock.waUploadToServer as (...a: unknown[]) => unknown)(...a) });
+  const up = await B.prepareWAMessageMedia(
+    { [kind]: media },
+    { upload: (...a: unknown[]) => (sock.waUploadToServer as (...a: unknown[]) => unknown)(...a) }
+  );
   const msgKey = kind + "Message";
   const header: Record<string, unknown> = { title: String(card.title || ""), hasMediaAttachment: true };
   if (up && up[msgKey]) header[msgKey] = up[msgKey];
   return header;
 }
 
-export async function carousel(sock: any, chat: string, cards: CarouselCard[], opts: CarouselOptions = {}): Promise<SentKey> {
+export async function carousel(
+  sock: any,
+  chat: string,
+  cards: CarouselCard[],
+  opts: CarouselOptions = {}
+): Promise<SentKey> {
   const list = (Array.isArray(cards) ? cards : []).filter(Boolean);
   if (!list.length) throw new Error("carousel needs at least 1 card.");
   if (list.length > 10) throw new Error("carousel supports max 10 cards.");
@@ -851,10 +1123,16 @@ export async function carousel(sock: any, chat: string, cards: CarouselCard[], o
     if (!header.hasMediaAttachment) {
       throw new Error(`carousel card ${index} needs an image or video header.`);
     }
-    const nativeButtons = (card.buttons || []).map(normInteractive).filter(Boolean).map((b) => ({
-      name: b.name,
-      buttonParamsJson: typeof b.buttonParamsJson === "string" ? b.buttonParamsJson : JSON.stringify(b.buttonParamsJson || {})
-    }));
+    const nativeButtons = (card.buttons || [])
+      .map(normInteractive)
+      .filter(Boolean)
+      .map((b) => ({
+        name: b.name,
+        buttonParamsJson:
+          typeof b.buttonParamsJson === "string"
+            ? b.buttonParamsJson
+            : JSON.stringify(b.buttonParamsJson || {})
+      }));
     slides.push({
       header,
       body: { text: String(card.body || "") },
@@ -871,11 +1149,20 @@ export async function carousel(sock: any, chat: string, cards: CarouselCard[], o
   if (opts.footer) interactive.footer = { text: String(opts.footer) };
   const B = baileys();
   const generate = B.generateWAMessageFromContent;
-  const fullMsg = typeof generate === "function"
-    ? generate(chat, { interactiveMessage: interactive }, opts.quoted && opts.quoted.key ? { quoted: opts.quoted } : {})
-    : null;
+  const fullMsg =
+    typeof generate === "function"
+      ? generate(
+          chat,
+          { interactiveMessage: interactive },
+          opts.quoted && opts.quoted.key ? { quoted: opts.quoted } : {}
+        )
+      : null;
   const message = fullMsg && fullMsg.message ? fullMsg.message : { interactiveMessage: interactive };
-  const messageId = (fullMsg && fullMsg.key && fullMsg.key.id) || (B.generateMessageID ? B.generateMessageID() : "3EB0" + Math.random().toString(16).slice(2, 10).toUpperCase());
+  const messageId =
+    (fullMsg && fullMsg.key && fullMsg.key.id) ||
+    (B.generateMessageID
+      ? B.generateMessageID()
+      : "3EB0" + Math.random().toString(16).slice(2, 10).toUpperCase());
   const privateChat = !String(chat || "").endsWith("@g.us");
   const sent = await sock.relayMessage(chat, message, { messageId, additionalNodes: bizNodes(privateChat) });
   return sentKey(chat, sent, messageId);
@@ -901,7 +1188,10 @@ export async function groupInvite(
     }
   }
   const protoMsg = B.proto && B.proto.Message ? B.proto.Message : null;
-  const build = protoMsg && typeof protoMsg.create === "function" ? protoMsg.create.bind(protoMsg) : protoMsg.fromObject.bind(protoMsg);
+  const build =
+    protoMsg && typeof protoMsg.create === "function"
+      ? protoMsg.create.bind(protoMsg)
+      : protoMsg.fromObject.bind(protoMsg);
   const msg = build({
     groupInviteMessage: {
       inviteCode,
@@ -911,7 +1201,9 @@ export async function groupInvite(
       caption: caption || "Invitation to join my WhatsApp group"
     }
   });
-  const messageId = B.generateMessageID ? B.generateMessageID() : "3EB0" + Math.random().toString(16).slice(2, 10).toUpperCase();
+  const messageId = B.generateMessageID
+    ? B.generateMessageID()
+    : "3EB0" + Math.random().toString(16).slice(2, 10).toUpperCase();
   return sock.relayMessage(participant, msg, { messageId });
 }
 

@@ -5,7 +5,6 @@ import type {
   CommandCategory,
   CommandMiddleware,
   CommandRegistryOptions,
-  CommandMatch,
   CommandPlatform
 } from "./types.js";
 import { Cooldown } from "../common/cooldown.js";

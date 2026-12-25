@@ -158,7 +158,13 @@ describe("session metadata encryption", () => {
     const dir = tmpDir();
     process.env.SDK_SESSION_KEY = "env-pass";
     const m1 = new SessionManager({ dir });
-    await m1.add({ platform: "telegram", accountId: "env", token: "env-token", mode: "webhook", botInfo: BOT_INFO });
+    await m1.add({
+      platform: "telegram",
+      accountId: "env",
+      token: "env-token",
+      mode: "webhook",
+      botInfo: BOT_INFO
+    });
     const raw = fs.readFileSync(path.join(dir, "telegram", "env", "session.json"), "utf8");
     assert.equal(isEncrypted(raw), true);
 
@@ -175,7 +181,7 @@ describe("WhatsApp auth state encryption", () => {
     const file = path.join(dir, "auth.enc.json");
     const a1 = await createAuthState(file, "auth", { key: "auth-key" });
     const registrationId = a1.creds.registrationId;
-    await a1.state.keys.set({ "pre-key": { "1": { private: "secret-private-key" } } });
+    await a1.state.keys.set({ "pre-key": { 1: { private: "secret-private-key" } } });
 
     const text = fs.readFileSync(file, "utf8");
     assert.match(text, /encrypted/);

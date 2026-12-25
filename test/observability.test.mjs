@@ -33,7 +33,12 @@ afterEach(async () => {
 describe("Logger", () => {
   it("filters by level, adds bindings and children", () => {
     const records = [];
-    const log = createLogger({ level: "info", sink: (r) => records.push(r), name: "test", bindings: { a: 1 } });
+    const log = createLogger({
+      level: "info",
+      sink: (r) => records.push(r),
+      name: "test",
+      bindings: { a: 1 }
+    });
     assert.ok(log instanceof Logger);
     log.debug("nope");
     log.info("hello", { b: 2 });
@@ -81,7 +86,12 @@ describe("Bot observability", () => {
 
   it("counts messages, commands, unknown and failing commands", async () => {
     const sink = [];
-    const tb = await createTestBot({ prefix: "!", platforms: ["telegram"], logLevel: "debug", logSink: (r) => sink.push(r) });
+    const tb = await createTestBot({
+      prefix: "!",
+      platforms: ["telegram"],
+      logLevel: "debug",
+      logSink: (r) => sink.push(r)
+    });
     bots.push(tb);
     tb.command("ping", { execute: async () => "pong" });
     tb.command("boom", {

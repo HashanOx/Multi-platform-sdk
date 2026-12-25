@@ -3,12 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import {
-  TestBot,
-  createTestBot,
-  MemoryAdapter,
-  createMemoryAdapter
-} from "../dist/cjs/sdk/testing.js";
+import { TestBot, createTestBot, MemoryAdapter, createMemoryAdapter } from "../dist/cjs/sdk/testing.js";
 
 const tmpDirs = [];
 function tmpDir() {
@@ -44,7 +39,13 @@ describe("MemoryAdapter", () => {
 
     const events = [];
     adapter.on("message", (m) => events.push(m));
-    const msg = adapter.inject({ text: "hello", chatId: "c7", userId: "u7", userName: "Ada", chatType: "group" });
+    const msg = adapter.inject({
+      text: "hello",
+      chatId: "c7",
+      userId: "u7",
+      userName: "Ada",
+      chatType: "group"
+    });
     assert.equal(events.length, 1);
     assert.equal(events[0].platform, "discord");
     assert.equal(events[0].sessionId, "discord:test");

@@ -21,7 +21,12 @@ function fakeSock() {
       calls.push(["group", chat, users, action]);
       return true;
     },
-    ev: { handlers: {}, on(ev, fn) { this.handlers[ev] = fn; } }
+    ev: {
+      handlers: {},
+      on(ev, fn) {
+        this.handlers[ev] = fn;
+      }
+    }
   };
 }
 
@@ -37,14 +42,21 @@ describe("group admin", () => {
 describe("broadcast", () => {
   it("collects per-jid results", async () => {
     const sock = fakeSock();
-    const out = await wa.broadcast(sock, ["a@s.whatsapp.net", "b@s.whatsapp.net"], (jid) => ({ text: "hi " + jid }), 0);
+    const out = await wa.broadcast(
+      sock,
+      ["a@s.whatsapp.net", "b@s.whatsapp.net"],
+      (jid) => ({ text: "hi " + jid }),
+      0
+    );
     assert.equal(out.length, 2);
     assert.ok(out.every((r) => r.ok));
   });
 
   it("reports failures", async () => {
     const sock = fakeSock();
-    sock.sendMessage = async () => { throw new Error("nope"); };
+    sock.sendMessage = async () => {
+      throw new Error("nope");
+    };
     const out = await wa.broadcast(sock, ["a@s.whatsapp.net"], { text: "hi" }, 0);
     assert.equal(out[0].ok, false);
   });
@@ -97,8 +109,11 @@ describe("scheduler", () => {
 describe("poll watcher", () => {
   it("routes poll updates to fn", async () => {
     const sock = fakeSock();
-    let got = null;
-    wa.watchPoll(sock, async () => ({ pollCreationMessage: { name: "Q", options: [] } }), (key, tally, updates) => { got = key; });
+    wa.watchPoll(
+      sock,
+      async () => ({ pollCreationMessage: { name: "Q", options: [] } }),
+      (_key, _tally, _updates) => {}
+    );
     assert.ok(typeof sock.ev.handlers["messages.update"] === "function");
   });
 });

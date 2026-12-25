@@ -34,17 +34,26 @@ const COMMANDS = [
 describe("command sync conversion", () => {
   it("filters hidden, owner-only, platform-restricted and invalid names", () => {
     const tg = toTelegramCommands(COMMANDS);
-    assert.deepEqual(tg.map((c) => c.name), ["ping", "tgonly", "upper"]);
+    assert.deepEqual(
+      tg.map((c) => c.name),
+      ["ping", "tgonly", "upper"]
+    );
 
     const dc = toDiscordCommands(COMMANDS);
-    assert.deepEqual(dc.map((c) => c.name), ["ping", "my-cmd", "dconly", "upper"]);
+    assert.deepEqual(
+      dc.map((c) => c.name),
+      ["ping", "my-cmd", "dconly", "upper"]
+    );
 
     assert.deepEqual(toSyncCommands(COMMANDS, "whatsapp"), []);
   });
 
   it("optionally includes hidden / owner-only commands", () => {
     const opts = { includeHidden: true, includeOwnerOnly: true };
-    assert.deepEqual(toTelegramCommands(COMMANDS, opts).map((c) => c.name), ["ping", "admin", "hidden", "tgonly", "upper"]);
+    assert.deepEqual(
+      toTelegramCommands(COMMANDS, opts).map((c) => c.name),
+      ["ping", "admin", "hidden", "tgonly", "upper"]
+    );
     assert.deepEqual(
       toDiscordCommands(COMMANDS, opts).map((c) => c.name),
       ["ping", "admin", "hidden", "my-cmd", "dconly", "upper"]
@@ -68,11 +77,26 @@ describe("bot.syncCommands via TestBot", () => {
   it("pushes the right commands to each platform session", async () => {
     const tb = await createTestBot({ prefix: "!" });
     bots.push(tb);
-    tb.bot.commands.register({ name: "ping", description: "Ping", platform: "all", execute: async () => {} }, "general");
-    tb.bot.commands.register({ name: "my-cmd", description: "Hyphen", platform: "all", execute: async () => {} }, "general");
-    tb.bot.commands.register({ name: "tgonly", description: "TG", platform: "telegram", execute: async () => {} }, "general");
-    tb.bot.commands.register({ name: "owneronly", description: "Owner", ownerOnly: true, execute: async () => {} }, "owner");
-    tb.bot.commands.register({ name: "hidden", description: "Hidden", hidden: true, execute: async () => {} }, "general");
+    tb.bot.commands.register(
+      { name: "ping", description: "Ping", platform: "all", execute: async () => {} },
+      "general"
+    );
+    tb.bot.commands.register(
+      { name: "my-cmd", description: "Hyphen", platform: "all", execute: async () => {} },
+      "general"
+    );
+    tb.bot.commands.register(
+      { name: "tgonly", description: "TG", platform: "telegram", execute: async () => {} },
+      "general"
+    );
+    tb.bot.commands.register(
+      { name: "owneronly", description: "Owner", ownerOnly: true, execute: async () => {} },
+      "owner"
+    );
+    tb.bot.commands.register(
+      { name: "hidden", description: "Hidden", hidden: true, execute: async () => {} },
+      "general"
+    );
 
     const results = await tb.bot.syncCommands();
     assert.equal(results.length, 3); // telegram + discord + whatsapp
@@ -81,15 +105,28 @@ describe("bot.syncCommands via TestBot", () => {
     const tgResult = results.find((r) => r.platform === "telegram");
     const dcResult = results.find((r) => r.platform === "discord");
     assert.equal(tgResult.count, 2); // ping + tgonly (hyphen invalid for Telegram)
-    assert.deepEqual(tb.adapters.telegram.syncedCommands.map((c) => c.name), ["ping", "tgonly"]);
+    assert.deepEqual(
+      tb.adapters.telegram.syncedCommands.map((c) => c.name),
+      ["ping", "tgonly"]
+    );
     assert.equal(dcResult.count, 2); // ping + my-cmd (tgonly is telegram-only)
-    assert.deepEqual(tb.adapters.discord.syncedCommands.map((c) => c.name), ["ping", "my-cmd"]);
+    assert.deepEqual(
+      tb.adapters.discord.syncedCommands.map((c) => c.name),
+      ["ping", "my-cmd"]
+    );
 
     // commands.sync alias + options forwarded
-    const results2 = await tb.bot.commands.sync({ includeOwnerOnly: true, includeHidden: true, platforms: ["telegram"] });
+    const results2 = await tb.bot.commands.sync({
+      includeOwnerOnly: true,
+      includeHidden: true,
+      platforms: ["telegram"]
+    });
     assert.equal(results2.length, 1);
     assert.equal(results2[0].platform, "telegram");
-    assert.deepEqual(tb.adapters.telegram.syncedCommands.map((c) => c.name), ["ping", "tgonly", "owneronly", "hidden"]);
+    assert.deepEqual(
+      tb.adapters.telegram.syncedCommands.map((c) => c.name),
+      ["ping", "tgonly", "owneronly", "hidden"]
+    );
   });
 });
 
@@ -113,7 +150,10 @@ describe("adapter syncCommands payloads", () => {
       calls.push(payload);
       return true;
     };
-    const res = await adapter.syncCommands([{ name: "Ping", description: "Ping!" }, { name: "echo", description: "x".repeat(300) }]);
+    const res = await adapter.syncCommands([
+      { name: "Ping", description: "Ping!" },
+      { name: "echo", description: "x".repeat(300) }
+    ]);
     assert.equal(res.count, 2);
     assert.equal(calls.length, 1);
     assert.equal(calls[0][0].command, "ping");

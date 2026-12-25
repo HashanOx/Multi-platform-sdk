@@ -20,7 +20,9 @@ const STRINGS: Record<string, Record<string, string>> = {
 };
 
 export function addStrings(lang: string, dict: Record<string, string>): void {
-  const key = String(lang || "").toLowerCase().slice(0, 2);
+  const key = String(lang || "")
+    .toLowerCase()
+    .slice(0, 2);
   STRINGS[key] = Object.assign({}, STRINGS[key] || {}, dict);
 }
 
@@ -29,6 +31,7 @@ export function t(lang: unknown, key: string, vars?: Record<string, unknown>): s
   const full = STRINGS[code] || STRINGS[code.slice(0, 2)];
   const table = full || {};
   let s = table[key] ?? STRINGS.en[key] ?? key;
-  for (const k of Object.keys(vars || {})) s = s.split("{" + k + "}").join(String((vars as Record<string, unknown>)[k]));
+  for (const k of Object.keys(vars || {}))
+    s = s.split("{" + k + "}").join(String((vars as Record<string, unknown>)[k]));
   return s;
 }

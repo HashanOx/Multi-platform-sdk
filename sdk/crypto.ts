@@ -53,7 +53,9 @@ export function encryptString(plain: string, passphrase: string): string {
 export function decryptString(payload: string, passphrase?: string | null): string {
   if (!isEncrypted(payload)) return payload;
   if (!passphrase) {
-    throw new Error("Session data is encrypted; provide an encryption key (encryption.key or SDK_SESSION_KEY)");
+    throw new Error(
+      "Session data is encrypted; provide an encryption key (encryption.key or SDK_SESSION_KEY)"
+    );
   }
   let raw: Buffer;
   try {

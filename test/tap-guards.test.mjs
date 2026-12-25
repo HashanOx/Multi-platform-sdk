@@ -16,7 +16,10 @@ describe("tap", () => {
   it("reads all response shapes", () => {
     assert.equal(wa.tap({ message: { buttonsResponseMessage: { selectedButtonId: "a" } } }), "a");
     assert.equal(wa.tap({ message: { templateButtonReplyMessage: { selectedId: "b" } } }), "b");
-    assert.equal(wa.tap({ message: { listResponseMessage: { singleSelectReply: { selectedRowId: "c" } } } }), "c");
+    assert.equal(
+      wa.tap({ message: { listResponseMessage: { singleSelectReply: { selectedRowId: "c" } } } }),
+      "c"
+    );
     assert.equal(wa.tap(flowMsg("quick_reply", '{"id":"d"}')), "d");
     assert.equal(wa.tap(flowMsg("quick_reply", '{"button_id":"e"}')), "e");
     assert.equal(wa.tap(flowMsg("single_select", '{"row_id":"f"}')), "f");
@@ -31,7 +34,11 @@ describe("tap", () => {
   });
 
   it("unwraps ephemeral containers", () => {
-    const inner = { interactiveResponseMessage: { nativeFlowResponseMessage: { name: "quick_reply", paramsJson: '{"id":"g"}' } } };
+    const inner = {
+      interactiveResponseMessage: {
+        nativeFlowResponseMessage: { name: "quick_reply", paramsJson: '{"id":"g"}' }
+      }
+    };
     assert.equal(wa.tap({ message: { ephemeralMessage: { message: inner } } }), "g");
     assert.equal(wa.tap({ message: { viewOnceMessageV2: { message: inner } } }), "g");
   });
@@ -41,10 +48,18 @@ describe("serialize tap mapping", () => {
   const sock = { decodeJid: (j) => j, user: { id: "bot@s.whatsapp.net" }, getName: () => "bot" };
 
   it("maps tap id to text", async () => {
-    const m = await serializeM(sock, {
-      key: { id: "ABC123", remoteJid: "1@s.whatsapp.net", fromMe: false },
-      message: { interactiveResponseMessage: { nativeFlowResponseMessage: { name: "quick_reply", paramsJson: '{"id":".ping"}' } } }
-    }, {});
+    const m = await serializeM(
+      sock,
+      {
+        key: { id: "ABC123", remoteJid: "1@s.whatsapp.net", fromMe: false },
+        message: {
+          interactiveResponseMessage: {
+            nativeFlowResponseMessage: { name: "quick_reply", paramsJson: '{"id":".ping"}' }
+          }
+        }
+      },
+      {}
+    );
     assert.equal(m.text, ".ping");
     assert.equal(m.tapId, ".ping");
   });
@@ -58,7 +73,10 @@ describe("anti-self guards", () => {
     assert.equal(conn.isOwnNoise({ chat: "x@newsletter" }), true);
     assert.equal(conn.isOwnNoise({ sender: "x@broadcast" }), true);
     assert.equal(conn.isOwnNoise({ chat: "status@broadcast" }), true);
-    assert.equal(conn.isOwnNoise({ fromMe: true, chat: "1@s.whatsapp.net", sender: "me@s.whatsapp.net" }), false);
+    assert.equal(
+      conn.isOwnNoise({ fromMe: true, chat: "1@s.whatsapp.net", sender: "me@s.whatsapp.net" }),
+      false
+    );
     assert.equal(conn.isOwnNoise({ chat: "1@s.whatsapp.net", sender: "2@s.whatsapp.net" }), false);
     assert.equal(conn.isOwnNoise(null), true);
   });

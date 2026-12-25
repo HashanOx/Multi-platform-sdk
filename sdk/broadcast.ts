@@ -148,10 +148,13 @@ function extractMessageId(out: any): string | null {
 }
 
 function renderTemplate(tpl: string, vars: Record<string, string>): string {
-  return tpl.replace(/\{\{\s*(\w+)\s*\}\}|\{(\w+)\}/g, (match, a: string | undefined, b: string | undefined) => {
-    const key = a ?? b ?? "";
-    return Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match;
-  });
+  return tpl.replace(
+    /\{\{\s*(\w+)\s*\}\}|\{(\w+)\}/g,
+    (match, a: string | undefined, b: string | undefined) => {
+      const key = a ?? b ?? "";
+      return Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match;
+    }
+  );
 }
 
 /**
@@ -258,7 +261,10 @@ export class BroadcastEngine extends EventEmitter {
     };
   }
 
-  private async resolveContent(message: string | BroadcastMessage, recipient: BroadcastRecipient): Promise<unknown> {
+  private async resolveContent(
+    message: string | BroadcastMessage,
+    recipient: BroadcastRecipient
+  ): Promise<unknown> {
     const vars: Record<string, string> = {
       name: recipient.name ?? "",
       chatId: recipient.chatId,
@@ -279,13 +285,17 @@ export class BroadcastEngine extends EventEmitter {
     return String(message ?? "");
   }
 
-  private resolveSession(recipient: BroadcastRecipient): { sessionId?: string; adapter?: PlatformAdapter; reason?: string } {
+  private resolveSession(recipient: BroadcastRecipient): {
+    sessionId?: string;
+    adapter?: PlatformAdapter;
+    reason?: string;
+  } {
     let sessionId = recipient.sessionId;
     if (!sessionId && recipient.accountId) {
       sessionId = qualifySessionId(recipient.platform, recipient.accountId);
     }
     if (!sessionId) {
-      let sessions: SessionInfo[] = [];
+      let sessions: SessionInfo[];
       try {
         sessions = (this.bot.listSessions?.() || []).filter((s) => s.platform === recipient.platform);
       } catch {
@@ -365,14 +375,12 @@ export class BroadcastEngine extends EventEmitter {
     if (stateFile) {
       const existing = this.loadCheckpoint(stateFile, !!opts.resume);
       checkpoint = existing || { jobId, createdAt: startedAt, updatedAt: startedAt, completed: {} };
-      let lastSaveAt = 0;
       if (!existing) {
         try {
           fs.mkdirSync(path.dirname(path.resolve(stateFile)), { recursive: true });
           fs.writeFileSync(stateFile, JSON.stringify(checkpoint, null, 2));
         } catch {}
       }
-      void lastSaveAt;
     }
     let lastCheckpointSave = 0;
     const persistCheckpoint = (force = false): void => {
@@ -388,7 +396,8 @@ export class BroadcastEngine extends EventEmitter {
         platformLimiters.set(platform as SessionPlatform, new SlotLimiter(platformRate));
       }
     }
-    const limiterFor = (platform: SessionPlatform): SlotLimiter => platformLimiters.get(platform) || globalLimiter;
+    const limiterFor = (platform: SessionPlatform): SlotLimiter =>
+      platformLimiters.get(platform) || globalLimiter;
 
     const results: Array<BroadcastItemResult | undefined> = new Array(total);
     let sent = 0;
@@ -504,11 +513,7 @@ export class BroadcastEngine extends EventEmitter {
       }
 
       if (lastError === undefined) {
-        finish(
-          index,
-          { ...base, sessionId: resolved.sessionId, status: "sent", attempts, messageId },
-          key
-        );
+        finish(index, { ...base, sessionId: resolved.sessionId, status: "sent", attempts, messageId }, key);
       } else {
         finish(
           index,

@@ -111,7 +111,11 @@ export function define(m: DefineInput = {}): DefinedPlugin {
   const names = namesOf(m);
   const run = m.run || (async () => {});
   const cooldown = m.cooldown || 0;
-  const helpInput = Array.isArray(m.help) ? m.help.map(String) : typeof m.help === "string" ? [m.help] : names.slice();
+  const helpInput = Array.isArray(m.help)
+    ? m.help.map(String)
+    : typeof m.help === "string"
+      ? [m.help]
+      : names.slice();
   const desc = m.description || helpInput.join(", ") || names.join(", ");
   const tags = m.tags || m.category || "misc";
   const category = m.category || m.tags || "misc";
@@ -170,7 +174,9 @@ export function define(m: DefineInput = {}): DefinedPlugin {
       const t = gramCtx.message || gramCtx.msg || {};
       const from = gramCtx.from || {};
       if (from.is_bot) return;
-      const parts = String(t.text || "").trim().split(/\s+/);
+      const parts = String(t.text || "")
+        .trim()
+        .split(/\s+/);
       if (parts[0] && parts[0].startsWith("/")) parts.shift();
       const ctx = baseCtx("telegram", parts.join(" "));
       ctx.user = { id: String(from.id || ""), name: from.username || from.first_name || "User" };
@@ -210,7 +216,10 @@ export function define(m: DefineInput = {}): DefinedPlugin {
       dig(interaction.options && interaction.options.data);
       const ctx = baseCtx("discord", parts.join(" "));
       ctx.named = named;
-      ctx.user = { id: String((interaction.user && interaction.user.id) || ""), name: (interaction.user && interaction.user.username) || "User" };
+      ctx.user = {
+        id: String((interaction.user && interaction.user.id) || ""),
+        name: (interaction.user && interaction.user.username) || "User"
+      };
       ctx.reply = (payload: unknown) => interaction.reply(payload);
       ctx.raw = interaction;
       await guarded("discord", ctx);
@@ -306,7 +315,27 @@ function botMapOpt(o: BotDefineOption): Record<string, any> {
 }
 
 function botPassthrough(m: BotDefineInput): Record<string, any> {
-  const own = new Set(["name", "command", "help", "desc", "category", "options", "owner", "rowner", "premium", "group", "admin", "private", "botAdmin", "reg", "limit", "cooldown", "example", "wait", "run"]);
+  const own = new Set([
+    "name",
+    "command",
+    "help",
+    "desc",
+    "category",
+    "options",
+    "owner",
+    "rowner",
+    "premium",
+    "group",
+    "admin",
+    "private",
+    "botAdmin",
+    "reg",
+    "limit",
+    "cooldown",
+    "example",
+    "wait",
+    "run"
+  ]);
   const extra: Record<string, any> = {};
   for (const k of Object.keys(m)) {
     if (!own.has(k) && m[k] !== undefined) extra[k] = m[k];
@@ -315,7 +344,7 @@ function botPassthrough(m: BotDefineInput): Record<string, any> {
 }
 
 function defaultBuilders(): Record<string, any> | null {
-  let d: any = null;
+  let d: any;
   try {
     d = engine();
   } catch {
@@ -363,7 +392,7 @@ export function defineBot(m: BotDefineInput = {}, host: BotHost = {}): Record<st
   const getBuilders = (): Record<string, any> => {
     try {
       if (host.loadBuilders) return host.loadBuilders() || {};
-    } catch {  }
+    } catch {}
     try {
       return defaultBuilders() || {};
     } catch {
@@ -374,9 +403,15 @@ export function defineBot(m: BotDefineInput = {}, host: BotHost = {}): Record<st
     try {
       const fn = host.logError || g.logError;
       if (typeof fn === "function") fn(...a);
-    } catch {  }
+    } catch {}
   };
-  const names = m.usage ? (Array.isArray(m.usage) ? m.usage : [m.usage]) : Array.isArray(m.name) ? m.name : [m.name || (m as any).command || "unnamed"];
+  const names = m.usage
+    ? Array.isArray(m.usage)
+      ? m.usage
+      : [m.usage]
+    : Array.isArray(m.name)
+      ? m.name
+      : [m.name || (m as any).command || "unnamed"];
   const run = m.run || m.async || (async () => {});
   const gate = {
     owner: (m as any).owner ?? false,
@@ -391,7 +426,8 @@ export function defineBot(m: BotDefineInput = {}, host: BotHost = {}): Record<st
     cooldown: (m as any).cooldown ?? 0
   };
   const options = ((m as any).options || []).map(botMapOpt);
-  const usage = (): string => names[0] + " " + options.map((o: any) => (o.required ? `<${o.name}>` : `[${o.name}]`)).join(" ");
+  const usage = (): string =>
+    names[0] + " " + options.map((o: any) => (o.required ? `<${o.name}>` : `[${o.name}]`)).join(" ");
   const mapNamed = (argsArray: unknown[]): Record<string, unknown> => {
     const named: Record<string, unknown> = {};
     if (options.length) {
@@ -444,12 +480,20 @@ export function defineBot(m: BotDefineInput = {}, host: BotHost = {}): Record<st
         setting: settings,
         Config: config,
         DB: getDB(),
-        db: (() => { try { return host.db ? host.db().get() : null; } catch { return null; } })(),
+        db: (() => {
+          try {
+            return host.db ? host.db().get() : null;
+          } catch {
+            return null;
+          }
+        })(),
         reply: (content: unknown, extra: any = {}) =>
           new Promise<void>((resolve) => {
             try {
               const result = interaction.reply({ content, flags: extra.ephemeral ? 64 : undefined });
-              (result && typeof (result as any).then === "function" ? result : Promise.resolve()).then(resolve).catch(() => resolve());
+              (result && typeof (result as any).then === "function" ? result : Promise.resolve())
+                .then(resolve)
+                .catch(() => resolve());
             } catch {
               resolve(undefined);
             }
@@ -458,7 +502,9 @@ export function defineBot(m: BotDefineInput = {}, host: BotHost = {}): Record<st
           new Promise<void>((resolve) => {
             try {
               const result = interaction.editReply({ content });
-              (result && typeof (result as any).then === "function" ? result : Promise.resolve()).then(resolve).catch(() => resolve());
+              (result && typeof (result as any).then === "function" ? result : Promise.resolve())
+                .then(resolve)
+                .catch(() => resolve());
             } catch {
               resolve(undefined);
             }
@@ -469,7 +515,15 @@ export function defineBot(m: BotDefineInput = {}, host: BotHost = {}): Record<st
       try {
         const missing = missingRequired(named);
         if (missing.length) {
-          return await pctx.reply("Missing required " + missing.map((o: any) => o.name).join(", ") + "\nUsage: " + names[0] + " " + missing.map((o: any) => `<${o.name}>`).join(" "), { ephemeral: true });
+          return await pctx.reply(
+            "Missing required " +
+              missing.map((o: any) => o.name).join(", ") +
+              "\nUsage: " +
+              names[0] +
+              " " +
+              missing.map((o: any) => `<${o.name}>`).join(" "),
+            { ephemeral: true }
+          );
         }
         await run(pctx);
       } catch (e) {
@@ -478,7 +532,7 @@ export function defineBot(m: BotDefineInput = {}, host: BotHost = {}): Record<st
       }
     },
     async run(_m: any, _cmd: any) {
-      const isWa = !!(_m && (_m.key && _m.key.id || _m.mtype));
+      const isWa = !!(_m && ((_m.key && _m.key.id) || _m.mtype));
       if (isWa) {
         const cmd = _cmd || {};
         const argsArray = Array.isArray(cmd.args) ? cmd.args : [];
@@ -503,19 +557,31 @@ export function defineBot(m: BotDefineInput = {}, host: BotHost = {}): Record<st
           setting: settings,
           Config: config,
           DB: getDB(),
-          db: (() => { try { return host.db ? host.db().get() : null; } catch { return null; } })(),
+          db: (() => {
+            try {
+              return host.db ? host.db().get() : null;
+            } catch {
+              return null;
+            }
+          })(),
           reply: (t: unknown) => _m.reply(t),
           usage,
           fmt
         };
         const missing = missingRequired(named);
         if (missing.length) {
-          return await _m.reply("Missing required: " + missing.map((o: any) => o.name).join(", ") + "\nUsage: " + usage());
+          return await _m.reply(
+            "Missing required: " + missing.map((o: any) => o.name).join(", ") + "\nUsage: " + usage()
+          );
         }
         return run(pctx);
       }
       const tg = _m || {};
-      const rawCmd = Array.isArray(_cmd) ? _cmd : String(_cmd || "").split(/\s+/).filter(Boolean);
+      const rawCmd = Array.isArray(_cmd)
+        ? _cmd
+        : String(_cmd || "")
+            .split(/\s+/)
+            .filter(Boolean);
       const args = rawCmd;
       const named = mapNamed(args);
       const api = (tg && (tg.api || tg.telegram)) || null;
@@ -526,7 +592,17 @@ export function defineBot(m: BotDefineInput = {}, host: BotHost = {}): Record<st
         args,
         named,
         text: args.join(" "),
-        command: String((tg && tg.match && tg.match[0]) || ((tg && (tg.msg && tg.msg.text || tg.msg && tg.msg.caption || tg.message && tg.message.caption)) || "").match(/^\/(\w+)/)?.[1] || "").replace(/^\//, ""),
+        command: String(
+          (tg && tg.match && tg.match[0]) ||
+            (
+              (tg &&
+                ((tg.msg && tg.msg.text) ||
+                  (tg.msg && tg.msg.caption) ||
+                  (tg.message && tg.message.caption))) ||
+              ""
+            ).match(/^\/(\w+)/)?.[1] ||
+            ""
+        ).replace(/^\//, ""),
         user: tg && tg.from && tg.from.id,
         sock: api,
         client: api,
@@ -536,26 +612,39 @@ export function defineBot(m: BotDefineInput = {}, host: BotHost = {}): Record<st
         setting: settings,
         Config: config,
         DB: getDB(),
-        db: (() => { try { return host.db ? host.db().get() : null; } catch { return null; } })(),
+        db: (() => {
+          try {
+            return host.db ? host.db().get() : null;
+          } catch {
+            return null;
+          }
+        })(),
         usage,
         fmt
       };
       for (const [key, value] of Object.entries(overrides)) {
         try {
           Object.defineProperty(pctx, key, { value, writable: true, enumerable: true, configurable: true });
-        } catch {  }
+        } catch {}
       }
       if (typeof pctx.reply !== "function") {
         pctx.reply = () => Promise.resolve();
       }
       const missing = missingRequired(named);
       if (missing.length) {
-        return await tg.reply(fmt.texted("bold", "Missing required") + ": " + missing.map((o: any) => o.name).join(", ") + "\n*Usage:* /" + usage());
+        return await tg.reply(
+          fmt.texted("bold", "Missing required") +
+            ": " +
+            missing.map((o: any) => o.name).join(", ") +
+            "\n*Usage:* /" +
+            usage()
+        );
       }
       return run(pctx);
     }
   };
-  if ((m as any).defaultMemberPermissions !== undefined) phase["default_member_permissions"] = (m as any).defaultMemberPermissions;
+  if ((m as any).defaultMemberPermissions !== undefined)
+    phase["default_member_permissions"] = (m as any).defaultMemberPermissions;
 
   // Platform adapters so Platform.startTelegram/startDiscord can load defineBot plugins.
   const meta = {
@@ -572,9 +661,9 @@ export function defineBot(m: BotDefineInput = {}, host: BotHost = {}): Record<st
     run: async (ctx: any) => {
       const text = String(
         (ctx && ctx.message && ctx.message.text) ||
-        (ctx && ctx.msg && ctx.msg.text) ||
-        (ctx && ctx.msg && ctx.msg.caption) ||
-        ""
+          (ctx && ctx.msg && ctx.msg.text) ||
+          (ctx && ctx.msg && ctx.msg.caption) ||
+          ""
       ).trim();
       const parts = text.split(/\s+/).filter(Boolean);
       if (parts[0] && parts[0].startsWith("/")) parts.shift();

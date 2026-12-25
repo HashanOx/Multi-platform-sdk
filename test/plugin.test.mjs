@@ -6,7 +6,13 @@ const require = createRequire(import.meta.url);
 const sdk = require("../dist/cjs/index.js");
 
 describe("define", () => {
-  const plugin = sdk.define({ name: ["ping", "p"], description: "Check latency", tags: "info", cooldown: 3, run: async () => {} });
+  const plugin = sdk.define({
+    name: ["ping", "p"],
+    description: "Check latency",
+    tags: "info",
+    cooldown: 3,
+    run: async () => {}
+  });
 
   it("keeps full names on every platform", () => {
     assert.deepEqual(plugin.telegram.command, ["ping", "p"]);
@@ -23,7 +29,12 @@ describe("define", () => {
 
   it("telegram strips slash prefix only", async () => {
     let got = null;
-    const p2 = sdk.define({ name: "hi", run: async (ctx) => { got = ctx; } });
+    const p2 = sdk.define({
+      name: "hi",
+      run: async (ctx) => {
+        got = ctx;
+      }
+    });
     await p2.telegram.run({ message: { text: "/hi there" }, from: { id: 1 }, reply: async () => {} });
     assert.equal(got.text, "there");
     got = null;
@@ -33,9 +44,22 @@ describe("define", () => {
 
   it("discord dig keeps group order and named args", async () => {
     let got = null;
-    const p3 = sdk.define({ name: "cmd", run: async (ctx) => { got = ctx; } });
+    const p3 = sdk.define({
+      name: "cmd",
+      run: async (ctx) => {
+        got = ctx;
+      }
+    });
     await p3.discord.run({
-      options: { data: [{ type: 2, name: "group", options: [{ type: 1, name: "sub", options: [{ name: "q", value: "x" }] }] }] },
+      options: {
+        data: [
+          {
+            type: 2,
+            name: "group",
+            options: [{ type: 1, name: "sub", options: [{ name: "q", value: "x" }] }]
+          }
+        ]
+      },
       user: { id: "1" },
       reply: async () => {}
     });
@@ -45,7 +69,13 @@ describe("define", () => {
 
   it("cooldowns per user", async () => {
     let n = 0;
-    const p4 = sdk.define({ name: "c", cooldown: 60, run: async () => { n++; } });
+    const p4 = sdk.define({
+      name: "c",
+      cooldown: 60,
+      run: async () => {
+        n++;
+      }
+    });
     const ctx = (id) => ({ message: { text: "/c" }, from: { id }, reply: async () => {} });
     await p4.telegram.run(ctx("u1"));
     await p4.telegram.run(ctx("u1"));

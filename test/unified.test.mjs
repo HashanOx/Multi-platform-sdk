@@ -73,9 +73,13 @@ describe("formatMarkdown", () => {
 describe("scheduleTyping", () => {
   it("fires repeatedly until duration and stops cleanly", async () => {
     let count = 0;
-    const loop = scheduleTyping(() => {
-      count++;
-    }, 160, 50);
+    const loop = scheduleTyping(
+      () => {
+        count++;
+      },
+      160,
+      50
+    );
     assert.ok(loop);
     await sleep(260);
     assert.ok(count >= 2, `expected at least 2 ticks, got ${count}`);
@@ -86,8 +90,14 @@ describe("scheduleTyping", () => {
   });
 
   it("returns null without a positive duration", () => {
-    assert.equal(scheduleTyping(() => {}, 0), null);
-    assert.equal(scheduleTyping(() => {}, -5), null);
+    assert.equal(
+      scheduleTyping(() => {}, 0),
+      null
+    );
+    assert.equal(
+      scheduleTyping(() => {}, -5),
+      null
+    );
   });
 });
 
@@ -99,7 +109,13 @@ describe("unified actions on MemoryAdapter", () => {
     await adapter.connect();
     assert.equal(adapter.status, "online");
 
-    const msg = adapter.buildIncoming({ text: "hi", chatId: "c9", userId: "u9", userName: "Ada", messageId: "m5" });
+    const msg = adapter.buildIncoming({
+      text: "hi",
+      chatId: "c9",
+      userId: "u9",
+      userName: "Ada",
+      messageId: "m5"
+    });
     assert.equal(msg.platform, "telegram");
     assert.equal(msg.chat.id, "c9");
     assert.equal(msg.sender.name, "Ada");

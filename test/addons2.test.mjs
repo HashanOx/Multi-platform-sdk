@@ -11,7 +11,15 @@ const sdk = require("../dist/cjs/index.js");
 describe("airich", () => {
   it("builds text/code/table/suggest sections", () => {
     const b = new sdk.airich.AIRichBuilder();
-    b.setTitle("Demo").addText("Hello [world](https://x)").addCode("javascript", "const a = 1;").addTable([["A", "B"], ["1", "2"]]).addSuggest(["More"]).addTip("tip!");
+    b.setTitle("Demo")
+      .addText("Hello [world](https://x)")
+      .addCode("javascript", "const a = 1;")
+      .addTable([
+        ["A", "B"],
+        ["1", "2"]
+      ])
+      .addSuggest(["More"])
+      .addTip("tip!");
     assert.equal(b.buildSectionsForTest, undefined);
     const built = b.build({ forwarded: false });
     const rr = built.botForwardedMessage.message.richResponseMessage;
@@ -28,19 +36,33 @@ describe("airich", () => {
   it("tokenizer highlights", () => {
     const toks = sdk.airich.tokenizeAIRichCode("const a = 1;", "javascript");
     assert.ok(toks.some((t) => t.highlightType === 1));
-    assert.deepEqual(sdk.airich.tokenizeAIRichCode("plain", "txt"), [{ codeContent: "plain", highlightType: 0 }]);
+    assert.deepEqual(sdk.airich.tokenizeAIRichCode("plain", "txt"), [
+      { codeContent: "plain", highlightType: 0 }
+    ]);
   });
 
   it("spec builder + quoted passthrough", () => {
-    const b = sdk.airich.aiRichBuilderFromSpec({ title: "T", text: "Hi", code: { language: "javascript", code: "x" } });
-    const built = b.build({ forwarded: false, quoted: { key: { id: "Q", participant: "u@s.whatsapp.net" }, message: { conversation: "hi" } } });
+    const b = sdk.airich.aiRichBuilderFromSpec({
+      title: "T",
+      text: "Hi",
+      code: { language: "javascript", code: "x" }
+    });
+    const built = b.build({
+      forwarded: false,
+      quoted: { key: { id: "Q", participant: "u@s.whatsapp.net" }, message: { conversation: "hi" } }
+    });
     assert.equal(built.botForwardedMessage.message.richResponseMessage.contextInfo.stanzaId, "Q");
   });
 });
 
 describe("buttons extras", () => {
   it("subtitle + overflow limit", () => {
-    const b = sdk.buttons.buttons().setBody("Hi").setSubtitle("Sub").addReply("a", "A").setButtonLimit(1, { listTitle: "L", buttonTitle: "B" });
+    const b = sdk.buttons
+      .buttons()
+      .setBody("Hi")
+      .setSubtitle("Sub")
+      .addReply("a", "A")
+      .setButtonLimit(1, { listTitle: "L", buttonTitle: "B" });
     const wa = b.build("whatsapp");
     assert.equal(wa.subtitle, "Sub");
     assert.ok(wa.text === "Hi" || typeof wa.text === "string");
@@ -48,7 +70,12 @@ describe("buttons extras", () => {
 
   it("sends overflow params", async () => {
     let sent = null;
-    const fakeHelper = { sendInteractiveMessage: async (sock, chat, content) => { sent = content; return { key: { id: "M" } }; } };
+    const fakeHelper = {
+      sendInteractiveMessage: async (sock, chat, content) => {
+        sent = content;
+        return { key: { id: "M" } };
+      }
+    };
     const b = sdk.buttons.buttons().setBody("Hi").addReply("a", "A").addReply("c", "C").setButtonLimit(1);
     const helperPath = require.resolve("baileys_helper");
     const orig = require.cache[helperPath]?.exports;
@@ -67,7 +94,10 @@ describe("buttons extras", () => {
 describe("sessions", () => {
   it("validates session dirs", () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "sess-"));
-    assert.deepEqual(sdk.sessions.validateSession(path.join(base, "nope")), { valid: false, reason: "missing creds.json" });
+    assert.deepEqual(sdk.sessions.validateSession(path.join(base, "nope")), {
+      valid: false,
+      reason: "missing creds.json"
+    });
     fs.mkdirSync(path.join(base, "bad"));
     fs.writeFileSync(path.join(base, "bad", "creds.json"), "{oops");
     assert.equal(sdk.sessions.validateSession(path.join(base, "bad")).valid, false);
@@ -77,7 +107,13 @@ describe("sessions", () => {
     fs.mkdirSync(path.join(base, "good"));
     fs.writeFileSync(
       path.join(base, "good", "creds.json"),
-      JSON.stringify({ registered: true, noiseKey: {}, pairingEphemeralKeyPair: {}, signedIdentityKey: {}, signedPreKey: {} })
+      JSON.stringify({
+        registered: true,
+        noiseKey: {},
+        pairingEphemeralKeyPair: {},
+        signedIdentityKey: {},
+        signedPreKey: {}
+      })
     );
     assert.deepEqual(sdk.sessions.validateSession(path.join(base, "good")), { valid: true });
     const mgr = sdk.sessions.createSessions({ dir: base });
@@ -103,10 +139,19 @@ describe("cards", () => {
   it("profile + levelup + certificate render", async () => {
     assert.ok(
       isPng(
-        await sdk.cards.profileCard({ name: "Bo", id: "123", stats: [{ label: "LEVEL", value: 5 }], footer: "bot" })
+        await sdk.cards.profileCard({
+          name: "Bo",
+          id: "123",
+          stats: [{ label: "LEVEL", value: 5 }],
+          footer: "bot"
+        })
       )
     );
-    assert.ok(isPng(await sdk.cards.levelUpCard({ name: "Bo", before: 4, after: 5, role: "Mage", xp: 150, maxXp: 200 })));
+    assert.ok(
+      isPng(
+        await sdk.cards.levelUpCard({ name: "Bo", before: 4, after: 5, role: "Mage", xp: 150, maxXp: 200 })
+      )
+    );
     assert.ok(isPng(await sdk.cards.certificate({ name: "Bo", desc: "Top", roleLevel: "Mage 5" })));
   });
 

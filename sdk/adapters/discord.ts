@@ -94,7 +94,9 @@ export class DiscordAdapter extends BaseAdapter {
       if (this.status === "connecting" || this.status === "starting" || this.status === "reconnecting") {
         this.setStatus("online");
       }
-      this.emitEvent("ready", { message: "discord logged in as " + (client.user ? client.user.tag : this.accountId) });
+      this.emitEvent("ready", {
+        message: "discord logged in as " + (client.user ? client.user.tag : this.accountId)
+      });
     };
     // discord.js v14.16+ emits `clientReady`; `ready` is kept for older versions.
     client.once("clientReady" as any, onReady);
@@ -234,7 +236,8 @@ export class DiscordAdapter extends BaseAdapter {
         return undefined;
       },
       typing: async (durationMs?: number) => {
-        const fire = () => (channel && typeof channel.sendTyping === "function" ? channel.sendTyping() : undefined);
+        const fire = () =>
+          channel && typeof channel.sendTyping === "function" ? channel.sendTyping() : undefined;
         let first: unknown;
         try {
           first = await fire();
@@ -266,7 +269,8 @@ export class DiscordAdapter extends BaseAdapter {
 
     if (this.webhookMode) {
       if (!this.rest) throw new Error("Discord not connected");
-      const channelId = typeof channelOrId === "string" ? channelOrId : String(channelOrId?.id || channelOrId);
+      const channelId =
+        typeof channelOrId === "string" ? channelOrId : String(channelOrId?.id || channelOrId);
       return this.rest.post(Routes.channelMessages(channelId), {
         body: { content: textOf(content), ...extra }
       });
@@ -290,7 +294,10 @@ export class DiscordAdapter extends BaseAdapter {
    */
   async handleWebhook(req: WebhookRequest): Promise<WebhookResponse> {
     if (!this.publicKey) {
-      return { status: 500, body: { ok: false, error: "discord publicKey is not configured for webhook mode" } };
+      return {
+        status: 500,
+        body: { ok: false, error: "discord publicKey is not configured for webhook mode" }
+      };
     }
     const raw =
       typeof req.body === "string" || Buffer.isBuffer(req.body) ? req.body : JSON.stringify(req.body ?? {});
@@ -462,10 +469,17 @@ export class DiscordAdapter extends BaseAdapter {
     return this.dispatchPayload(String(chatId), payload, true);
   }
 
-  private async dispatchPayload(channelId: string, payload: Record<string, unknown>, allowFiles: boolean): Promise<unknown> {
+  private async dispatchPayload(
+    channelId: string,
+    payload: Record<string, unknown>,
+    allowFiles: boolean
+  ): Promise<unknown> {
     if (this.webhookMode) {
       if (!this.rest) throw new Error("Discord not connected");
-      const files = allowFiles && Array.isArray(payload.files) ? (payload.files as Array<{ attachment: Buffer; name: string }>) : [];
+      const files =
+        allowFiles && Array.isArray(payload.files)
+          ? (payload.files as Array<{ attachment: Buffer; name: string }>)
+          : [];
       const { files: _files, ...body } = payload;
       const request: any = { body };
       if (files.length) request.files = files.map((f) => ({ name: f.name, data: f.attachment }));
@@ -482,7 +496,8 @@ export class DiscordAdapter extends BaseAdapter {
   private handleGatewayInteraction(interaction: any): void {
     if (!interaction) return;
     const isSlash = typeof interaction.isChatInputCommand === "function" && interaction.isChatInputCommand();
-    const isComponent = typeof interaction.isMessageComponent === "function" && interaction.isMessageComponent();
+    const isComponent =
+      typeof interaction.isMessageComponent === "function" && interaction.isMessageComponent();
     if (!isSlash && !isComponent) return;
     const name = isSlash ? String(interaction.commandName || "") : String(interaction.customId || "");
     if (!name) return;
@@ -565,11 +580,7 @@ export class DiscordAdapter extends BaseAdapter {
         "Discord applicationId is required to sync slash commands (pass applicationId in the session/webhook options or syncCommands options)"
       );
     }
-    const guilds = Array.isArray(opts.guildIds)
-      ? opts.guildIds
-      : opts.guildIds
-        ? [opts.guildIds]
-        : [];
+    const guilds = Array.isArray(opts.guildIds) ? opts.guildIds : opts.guildIds ? [opts.guildIds] : [];
     if (guilds.length) {
       for (const gid of guilds) {
         await rest.put(Routes.applicationGuildCommands(String(appId), String(gid)), { body: payload } as any);

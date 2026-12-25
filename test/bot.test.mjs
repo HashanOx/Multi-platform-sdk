@@ -6,7 +6,9 @@ import { createBot } from "../dist/cjs/sdk/bot.js";
 const testDir = "./.test-bot-sessions";
 
 afterEach(() => {
-  try { fs.rmSync(testDir, { recursive: true, force: true }); } catch {}
+  try {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  } catch {}
 });
 
 describe("AkanoBot", () => {
@@ -69,12 +71,18 @@ describe("AkanoBot", () => {
   it("registers and executes a command", async () => {
     const bot = createBot({ sessions: { dir: testDir } });
     let executed = false;
-    bot.commands.register({
-      name: "testcmd",
-      description: "Test",
-      platform: "all",
-      execute: async (ctx) => { executed = true; await ctx.reply("ok"); }
-    }, "test");
+    bot.commands.register(
+      {
+        name: "testcmd",
+        description: "Test",
+        platform: "all",
+        execute: async (ctx) => {
+          executed = true;
+          await ctx.reply("ok");
+        }
+      },
+      "test"
+    );
 
     const ctx = {
       platform: "whatsapp",

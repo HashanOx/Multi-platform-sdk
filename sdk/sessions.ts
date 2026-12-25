@@ -38,7 +38,7 @@ const REQUIRED_CREDS = ["noiseKey", "pairingEphemeralKeyPair", "signedIdentityKe
 
 export function validateSession(dir: string): { valid: boolean; reason?: string } {
   const file = path.join(dir, "creds.json");
-  let raw = "";
+  let raw: string;
   try {
     raw = fs.readFileSync(file, "utf8");
   } catch {
@@ -126,14 +126,19 @@ export class Sessions extends EventEmitter {
     const existing = this.accounts.get(accountId);
     if (existing) {
       const check = validateSession(sessionPath);
-      if (check.valid && !opts.forceRecreate && !opts.clearSession && existing.info.status === "online") return existing.api;
+      if (check.valid && !opts.forceRecreate && !opts.clearSession && existing.info.status === "online")
+        return existing.api;
       await this.stop(accountId).catch(() => {});
     }
     const api = new Platform({
       plugins_dir: "./plugins",
       session_dir: sessionPath,
       platform: opts.platform || "whatsapp",
-      pairing: opts.pairing || (opts.phoneNumber ? { state: true, number: opts.phoneNumber, code: opts.pairingCode } : { state: false, number: "" }),
+      pairing:
+        opts.pairing ||
+        (opts.phoneNumber
+          ? { state: true, number: opts.phoneNumber, code: opts.pairingCode }
+          : { state: false, number: "" }),
       ...opts
     } as PlatformOptions);
 
@@ -160,7 +165,7 @@ export class Sessions extends EventEmitter {
       }
       this.emitAccount(accountId, "ready", x);
     };
-    const onConnect = (x: unknown) => {
+    const onConnect = (_x: unknown) => {
       entry.info.status = "online";
       entry.info.updatedAt = Date.now();
       this.emitAccount(accountId, "connect", { ...info });
@@ -200,10 +205,18 @@ export class Sessions extends EventEmitter {
       await api.start().catch((e) => {
         entry.info.status = "offline";
         entry.info.updatedAt = Date.now();
-        throw new SessionError(`Connect failed for ${accountId}: ` + ((e as Error)?.message || e), "CONNECT_FAILED");
+        throw new SessionError(
+          `Connect failed for ${accountId}: ` + ((e as Error)?.message || e),
+          "CONNECT_FAILED"
+        );
       });
     } catch (e) {
-      throw e instanceof SessionError ? e : new SessionError(`Connect failed for ${accountId}: ` + String((e as Error)?.message || e), "CONNECT_FAILED");
+      throw e instanceof SessionError
+        ? e
+        : new SessionError(
+            `Connect failed for ${accountId}: ` + String((e as Error)?.message || e),
+            "CONNECT_FAILED"
+          );
     }
 
     return api;

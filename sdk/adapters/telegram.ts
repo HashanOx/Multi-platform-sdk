@@ -119,7 +119,11 @@ export class TelegramAdapter extends BaseAdapter {
       chat: {
         id: chatId,
         type: chatTypeOf(chat.type),
-        ...(chat.title ? { name: String(chat.title) } : chat.first_name ? { name: String(chat.first_name) } : {})
+        ...(chat.title
+          ? { name: String(chat.title) }
+          : chat.first_name
+            ? { name: String(chat.first_name) }
+            : {})
       },
       sender: {
         id: String(from.id ?? ""),
@@ -283,7 +287,10 @@ export class TelegramAdapter extends BaseAdapter {
       try {
         await this.bot.init();
       } catch (e: any) {
-        return { status: 503, body: { ok: false, error: "telegram not initialized: " + String(e?.message || e) } };
+        return {
+          status: 503,
+          body: { ok: false, error: "telegram not initialized: " + String(e?.message || e) }
+        };
       }
     }
     try {
@@ -332,10 +339,17 @@ export class TelegramAdapter extends BaseAdapter {
     if (payload.method === "sendPoll") {
       result = await api.sendPoll(payload.chatId, payload.question || "", payload.options || [], extra);
     } else if (payload.method === "sendMessage") {
-      result = await api.sendMessage(payload.chatId, payload.text || "", Object.keys(extra).length ? extra : undefined);
+      result = await api.sendMessage(
+        payload.chatId,
+        payload.text || "",
+        Object.keys(extra).length ? extra : undefined
+      );
     } else {
       const media = this.toTelegramMedia(payload.media as MediaSource, payload.filename);
-      const params: Record<string, unknown> = { ...(payload.caption ? { caption: payload.caption } : {}), ...extra };
+      const params: Record<string, unknown> = {
+        ...(payload.caption ? { caption: payload.caption } : {}),
+        ...extra
+      };
       result = await api[payload.method](payload.chatId, media, params);
     }
     this.rememberSent(payload.chatId, result);

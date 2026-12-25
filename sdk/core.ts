@@ -110,7 +110,7 @@ export function matcher(input: string, commands: (string | number)[]): MatchResu
   const results: MatchResult[] = [];
   for (const cmd of commands) {
     const c = String(cmd);
-    let accuracy = 0;
+    let accuracy: number;
     if (input === c) {
       accuracy = 100;
     } else if (c.startsWith(input)) {
@@ -149,7 +149,11 @@ export function ucword(text: unknown): string {
 
 export function greeting(hour?: number, lang?: string): string {
   const h = hour === undefined ? new Date().getHours() : Number(hour);
-  if (String(lang || "").toLowerCase().startsWith("en")) {
+  if (
+    String(lang || "")
+      .toLowerCase()
+      .startsWith("en")
+  ) {
     if (h >= 18) return "Good Night";
     if (h >= 11) return "Good Afternoon";
     if (h >= 4) return "Good Morning";
@@ -211,7 +215,10 @@ export function toBytes(str: unknown): number {
 
 export function logFile(msg: unknown, file?: string): boolean {
   try {
-    fs.appendFileSync(file || "./error.log", `[${new Date().toISOString()}] ${String(msg == null ? "" : msg)}\n`);
+    fs.appendFileSync(
+      file || "./error.log",
+      `[${new Date().toISOString()}] ${String(msg == null ? "" : msg)}\n`
+    );
     return true;
   } catch {
     return false;
@@ -219,17 +226,60 @@ export function logFile(msg: unknown, file?: string): boolean {
 }
 
 const ROLES: [string, number][] = [
-  ["Warrior", 0], ["Paladin", 20], ["Sorcerer", 40], ["Ranger", 60], ["Mage", 80],
-  ["Cleric", 100], ["Thief", 120], ["Assassin", 140], ["Monk", 160], ["Bard", 180],
-  ["Necromancer", 200], ["Warlock", 220], ["Wizard", 240], ["Sage", 260], ["Priest", 280],
-  ["Rogue", 300], ["Brawler", 320], ["Archer", 340], ["Sniper", 360], ["Ninja", 380],
-  ["Samurai", 400], ["Berserker", 420], ["Legend", 440], ["Champion", 460], ["Grandmaster", 480],
-  ["Elder", 500], ["Immortal", 520], ["Nephalem", 540], ["Eternal", 560], ["Neptune", 580],
-  ["Pluto", 600], ["Eris", 620], ["Ascension", 640], ["Elysium", 660], ["Ether", 680],
-  ["Gaea", 700], ["Hades", 720], ["Heimdall", 740], ["Hyperion", 760], ["Iris", 780],
-  ["Jupiter", 800], ["Kronos", 820], ["Lilith", 840], ["Maelstrom", 860], ["Nova", 880],
-  ["Odin", 900], ["Osiris", 920], ["Poseidon", 940], ["Ragnarok", 960], ["Saturn", 980],
-  ["Titan", 1000], ["Uranus", 1020], ["Venus", 1040], ["Zeus", 1060]
+  ["Warrior", 0],
+  ["Paladin", 20],
+  ["Sorcerer", 40],
+  ["Ranger", 60],
+  ["Mage", 80],
+  ["Cleric", 100],
+  ["Thief", 120],
+  ["Assassin", 140],
+  ["Monk", 160],
+  ["Bard", 180],
+  ["Necromancer", 200],
+  ["Warlock", 220],
+  ["Wizard", 240],
+  ["Sage", 260],
+  ["Priest", 280],
+  ["Rogue", 300],
+  ["Brawler", 320],
+  ["Archer", 340],
+  ["Sniper", 360],
+  ["Ninja", 380],
+  ["Samurai", 400],
+  ["Berserker", 420],
+  ["Legend", 440],
+  ["Champion", 460],
+  ["Grandmaster", 480],
+  ["Elder", 500],
+  ["Immortal", 520],
+  ["Nephalem", 540],
+  ["Eternal", 560],
+  ["Neptune", 580],
+  ["Pluto", 600],
+  ["Eris", 620],
+  ["Ascension", 640],
+  ["Elysium", 660],
+  ["Ether", 680],
+  ["Gaea", 700],
+  ["Hades", 720],
+  ["Heimdall", 740],
+  ["Hyperion", 760],
+  ["Iris", 780],
+  ["Jupiter", 800],
+  ["Kronos", 820],
+  ["Lilith", 840],
+  ["Maelstrom", 860],
+  ["Nova", 880],
+  ["Odin", 900],
+  ["Osiris", 920],
+  ["Poseidon", 940],
+  ["Ragnarok", 960],
+  ["Saturn", 980],
+  ["Titan", 1000],
+  ["Uranus", 1020],
+  ["Venus", 1040],
+  ["Zeus", 1060]
 ];
 
 export interface Role {
@@ -270,7 +320,13 @@ export function levelStats(xp: unknown): LevelStats {
   while (xpForLevel(level + 1) <= total) level++;
   const cur = xpForLevel(level);
   const next = xpForLevel(level + 1);
-  return { level, role: role(level), curXp: total - cur, nextXp: next - cur, progress: next > cur ? (total - cur) / (next - cur) : 1 };
+  return {
+    level,
+    role: role(level),
+    curXp: total - cur,
+    nextXp: next - cur,
+    progress: next > cur ? (total - cur) / (next - cur) : 1
+  };
 }
 
 export function example(isPrefix: string, command: string, botname: string): string {
@@ -368,7 +424,8 @@ const _style: Record<string, Record<string, StyleFn>> = {
 
 export function styled(platform: string, style: string, text: unknown): string {
   const k = String(platform || "").toLowerCase();
-  const name = k === "whatsapp" || k === "wa" ? "whatsapp" : k === "telegram" || k === "tg" ? "telegram" : "discord";
+  const name =
+    k === "whatsapp" || k === "wa" ? "whatsapp" : k === "telegram" || k === "tg" ? "telegram" : "discord";
   const p = _style[name] || _style.whatsapp;
   const fn = p[style] || ((s: string) => String(s));
   return fn(String(text == null ? "" : text));
@@ -404,7 +461,9 @@ export const quote = mksty("quote");
 export const code = mksty("code");
 
 export function spaced(title: unknown): string {
-  return String(title || "").split("").join(" ");
+  return String(title || "")
+    .split("")
+    .join(" ");
 }
 
 export function esc(text: unknown): string {
@@ -441,7 +500,8 @@ export function userCard(platform: string, d: UserCardData = {}): string {
   const B = (s: string) => styled(platform, "bold", s);
   const E = platform === "telegram" || platform === "tg" ? esc : (s: string) => s;
   const mark = (v: unknown) => (v ? "√" : "×");
-  const row = (k: string, v: unknown) => "\t◦  " + B(k) + " : " + (v == null || v === "" ? "-" : E(v as string));
+  const row = (k: string, v: unknown) =>
+    "\t◦  " + B(k) + " : " + (v == null || v === "" ? "-" : E(v as string));
   const L: string[] = [];
   L.push("乂  " + B(spaced("USER-PROFILE")));
   L.push("");
@@ -503,7 +563,8 @@ export function isNumber(x: unknown): boolean {
 export function getRandom<T>(list: T[] | string): T | string;
 export function getRandom(list: number): number;
 export function getRandom(list: unknown): unknown {
-  if (Array.isArray(list) || typeof list === "string") return (list as unknown[])[Math.floor(Math.random() * (list as unknown[]).length)];
+  if (Array.isArray(list) || typeof list === "string")
+    return (list as unknown[])[Math.floor(Math.random() * (list as unknown[]).length)];
   return Math.floor(Math.random() * Number(list));
 }
 
@@ -512,7 +573,19 @@ export function generateLink(text: unknown): string[] {
 }
 
 export function socmed(url: unknown): boolean {
-  return [/tiktok\.com/, /instagram\.com/, /facebook\.com/, /fb\.watch/, /twitter\.com/, /x\.com/, /youtube\.com/, /youtu\.be/, /pinterest\.com/, /pin\.it/, /mediafire\.com/].some((p) => p.test(String(url || "")));
+  return [
+    /tiktok\.com/,
+    /instagram\.com/,
+    /facebook\.com/,
+    /fb\.watch/,
+    /twitter\.com/,
+    /x\.com/,
+    /youtube\.com/,
+    /youtu\.be/,
+    /pinterest\.com/,
+    /pin\.it/,
+    /mediafire\.com/
+  ].some((p) => p.test(String(url || "")));
 }
 
 export function parseMention(text = "", suffix = "@s.whatsapp.net"): string[] {
@@ -532,7 +605,9 @@ export function sizeLimit(size: unknown, maxMB: number): SizeLimit {
     const mb = size / (1024 * 1024);
     return { oversize: mb > max, size: `${parseFloat(mb.toFixed(1))}MB`, bytes: size };
   }
-  const upperStr = String(size ?? "").toUpperCase().trim();
+  const upperStr = String(size ?? "")
+    .toUpperCase()
+    .trim();
   if (!upperStr) return { oversize: true };
   if (/G(B)?|T(B)?/.test(upperStr)) return { oversize: true };
   const num = parseFloat(upperStr.replace(/MB|M|KB|K|B/gi, "").trim());

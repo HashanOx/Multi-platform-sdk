@@ -62,9 +62,7 @@ function makeDiscordKeys() {
 }
 
 function signDiscord(privateKey, body, ts) {
-  return crypto
-    .sign(null, Buffer.concat([Buffer.from(ts), Buffer.from(body)]), privateKey)
-    .toString("hex");
+  return crypto.sign(null, Buffer.concat([Buffer.from(ts), Buffer.from(body)]), privateKey).toString("hex");
 }
 
 describe("verifyDiscordSignature", () => {
@@ -176,7 +174,10 @@ describe("DiscordAdapter webhook mode", () => {
     assert.equal(ping.status, 200);
     assert.deepEqual(ping.body, { type: 1 });
 
-    const unsigned = await adapter.handleWebhook({ body: pingBody, headers: { "x-signature-timestamp": ts } });
+    const unsigned = await adapter.handleWebhook({
+      body: pingBody,
+      headers: { "x-signature-timestamp": ts }
+    });
     assert.equal(unsigned.status, 401);
 
     const received = [];
@@ -395,7 +396,12 @@ describe("WebhookServer + AkanoBot integration", () => {
     const bot = createBot({ sessions: { dir: newSessionsDir() } });
     botsToClose.push(bot);
     const server = createWebhookServer(bot, { basePath: "/webhooks" });
-    const res = await server.handleRequest({ method: "POST", url: "/webhooks/slack/x", headers: {}, body: "{}" });
+    const res = await server.handleRequest({
+      method: "POST",
+      url: "/webhooks/slack/x",
+      headers: {},
+      body: "{}"
+    });
     assert.equal(res.status, 404);
     assert.ok(server instanceof WebhookServer);
   });

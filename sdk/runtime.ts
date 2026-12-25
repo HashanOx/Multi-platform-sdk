@@ -47,26 +47,51 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
     discord: null,
     timers: [],
     async start() {
-      this.data = Object.assign({ users: {}, groups: {}, chats: {}, setting: {} }, (await system.database.fetch()) || {});
+      this.data = Object.assign(
+        { users: {}, groups: {}, chats: {}, setting: {} },
+        (await system.database.fetch()) || {}
+      );
       await system.database.save(this.data);
       if (wanted(platforms, "whatsapp")) {
-        this.whatsapp = new Connection(Object.assign({ plugins_dir: "./plugins", session_dir: "./session", online: true }, opts.whatsapp || {}));
+        this.whatsapp = new Connection(
+          Object.assign(
+            { plugins_dir: "./plugins", session_dir: "./session", online: true },
+            opts.whatsapp || {}
+          )
+        );
         if (typeof opts.onEvent === "function") {
-          for (const evt of ["prepare", "connect", "error", "import"]) this.whatsapp.on(evt, (x: unknown) => (opts.onEvent as NonNullable<RuntimeOptions["onEvent"]>)("whatsapp", evt, x));
+          for (const evt of ["prepare", "connect", "error", "import"])
+            this.whatsapp.on(evt, (x: unknown) =>
+              (opts.onEvent as NonNullable<RuntimeOptions["onEvent"]>)("whatsapp", evt, x)
+            );
         }
         this.whatsapp.connect().catch(() => {});
       }
       if (wanted(platforms, "telegram") && (opts.telegramToken || opts.telegram_token)) {
-        this.telegram = new Platform({ platform: "telegram", plugins_dir: "./plugins", telegram_token: (opts.telegramToken || opts.telegram_token) as string });
+        this.telegram = new Platform({
+          platform: "telegram",
+          plugins_dir: "./plugins",
+          telegram_token: (opts.telegramToken || opts.telegram_token) as string
+        });
         if (typeof opts.onEvent === "function") {
-          for (const evt of ["ready", "error", "message"]) this.telegram.on(evt, (x: unknown) => (opts.onEvent as NonNullable<RuntimeOptions["onEvent"]>)("telegram", evt, x));
+          for (const evt of ["ready", "error", "message"])
+            this.telegram.on(evt, (x: unknown) =>
+              (opts.onEvent as NonNullable<RuntimeOptions["onEvent"]>)("telegram", evt, x)
+            );
         }
         this.telegram.start().catch(() => {});
       }
       if (wanted(platforms, "discord") && (opts.discordToken || opts.discord_token)) {
-        this.discord = new Platform({ platform: "discord", plugins_dir: "./plugins", discord_token: (opts.discordToken || opts.discord_token) as string });
+        this.discord = new Platform({
+          platform: "discord",
+          plugins_dir: "./plugins",
+          discord_token: (opts.discordToken || opts.discord_token) as string
+        });
         if (typeof opts.onEvent === "function") {
-          for (const evt of ["ready", "error", "message"]) this.discord.on(evt, (x: unknown) => (opts.onEvent as NonNullable<RuntimeOptions["onEvent"]>)("discord", evt, x));
+          for (const evt of ["ready", "error", "message"])
+            this.discord.on(evt, (x: unknown) =>
+              (opts.onEvent as NonNullable<RuntimeOptions["onEvent"]>)("discord", evt, x)
+            );
         }
         this.discord.start().catch(() => {});
       }
@@ -93,9 +118,18 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
       for (const t of this.timers) clearInterval(t);
       this.timers = [];
       if (this.data) await system.database.save(this.data).catch(() => {});
-      if (this.whatsapp) { await this.whatsapp.close().catch(() => {}); this.whatsapp = null; }
-      if (this.telegram) { await this.telegram.stop().catch(() => {}); this.telegram = null; }
-      if (this.discord) { await this.discord.stop().catch(() => {}); this.discord = null; }
+      if (this.whatsapp) {
+        await this.whatsapp.close().catch(() => {});
+        this.whatsapp = null;
+      }
+      if (this.telegram) {
+        await this.telegram.stop().catch(() => {});
+        this.telegram = null;
+      }
+      if (this.discord) {
+        await this.discord.stop().catch(() => {});
+        this.discord = null;
+      }
       await Database.close(system);
     }
   };

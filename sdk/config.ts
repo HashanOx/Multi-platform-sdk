@@ -21,7 +21,9 @@ function findConfigFiles(): string[] {
   const files: string[] = [path.join(process.cwd(), "config.json")];
   // Walk up from the module directory (dist/cjs/sdk → project root).
   let dir = process.cwd();
-  try { if (typeof __dirname === "string" && __dirname) dir = __dirname; } catch {}
+  try {
+    if (typeof __dirname === "string" && __dirname) dir = __dirname;
+  } catch {}
   for (let i = 0; i < 8; i++) {
     const parent = path.dirname(dir);
     if (!parent || parent === dir) break;
@@ -44,7 +46,7 @@ export function loadConfig(): BotConfig {
         if (local[k] !== undefined && local[k] !== "") cfg[k] = local[k] as string;
       }
       break;
-    } catch {  }
+    } catch {}
   }
   return cfg;
 }

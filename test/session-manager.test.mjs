@@ -7,7 +7,9 @@ import { createSessionManager } from "../dist/cjs/sdk/session-manager.js";
 const testDir = "./.test-sessions";
 
 afterEach(() => {
-  try { fs.rmSync(testDir, { recursive: true, force: true }); } catch {}
+  try {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  } catch {}
 });
 
 describe("SessionManager", () => {
@@ -35,19 +37,13 @@ describe("SessionManager", () => {
   it("rejects duplicate sessions on the same platform", async () => {
     const mgr = createSessionManager({ dir: testDir });
     await mgr.add({ platform: "whatsapp", accountId: "dup", token: "x" });
-    await assert.rejects(
-      mgr.add({ platform: "whatsapp", accountId: "dup", token: "x" }),
-      /already exists/
-    );
+    await assert.rejects(mgr.add({ platform: "whatsapp", accountId: "dup", token: "x" }), /already exists/);
     await mgr.destroyAll();
   });
 
   it("rejects invalid account IDs", async () => {
     const mgr = createSessionManager({ dir: testDir });
-    await assert.rejects(
-      mgr.add({ platform: "whatsapp", accountId: "", token: "x" }),
-      /Invalid account ID/
-    );
+    await assert.rejects(mgr.add({ platform: "whatsapp", accountId: "", token: "x" }), /Invalid account ID/);
     await assert.rejects(
       mgr.add({ platform: "whatsapp", accountId: "bad/id", token: "x" }),
       /Invalid account ID/

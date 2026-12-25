@@ -30,7 +30,10 @@ describe("menu", () => {
   it("collects, sorts, hides", () => {
     const c = sdk.menu.collect(plugins, { hidden: ["main"] });
     assert.deepEqual(c.tags, ["info"]);
-    assert.deepEqual(c.category.info.map((x) => x.command), ["p", "ping"]);
+    assert.deepEqual(
+      c.category.info.map((x) => x.command),
+      ["p", "ping"]
+    );
   });
 
   it("renders box text", () => {

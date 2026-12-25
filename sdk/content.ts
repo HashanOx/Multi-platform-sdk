@@ -15,9 +15,7 @@ import type { MarkdownFormat } from "./format.js";
 export type MediaKind = "image" | "video" | "document" | "audio" | "sticker";
 
 export type MediaSource =
-  | string
-  | Buffer
-  | { url?: string; path?: string; buffer?: Buffer; filename?: string };
+  string | Buffer | { url?: string; path?: string; buffer?: Buffer; filename?: string };
 
 export interface ContentButton {
   /** Stable id / callback data (defaults to the button text). */
@@ -74,11 +72,23 @@ const UNIFIED_KEYS = new Set([
   "silent"
 ]);
 
-const CONTENT_KEYS = ["text", "markdown", "caption", "image", "video", "document", "audio", "sticker", "buttons", "poll"];
+const CONTENT_KEYS = [
+  "text",
+  "markdown",
+  "caption",
+  "image",
+  "video",
+  "document",
+  "audio",
+  "sticker",
+  "buttons",
+  "poll"
+];
 
 /** True when `content` is a `UnifiedContent` object (and not platform-raw). */
 export function isUnifiedContent(content: unknown): content is UnifiedContent {
-  if (!content || typeof content !== "object" || Buffer.isBuffer(content) || Array.isArray(content)) return false;
+  if (!content || typeof content !== "object" || Buffer.isBuffer(content) || Array.isArray(content))
+    return false;
   const keys = Object.keys(content as Record<string, unknown>);
   if (!keys.length) return false;
   if (!keys.every((k) => UNIFIED_KEYS.has(k))) return false;
@@ -148,7 +158,14 @@ export function normalizeContent(content: unknown, platform: string): Normalized
   }
   if (typeof content !== "object" || !isUnifiedContent(content)) {
     const c = content as Record<string, unknown> | null;
-    const text = typeof content === "string" ? content : typeof c?.text === "string" ? c.text : typeof c?.caption === "string" ? c.caption : String(content);
+    const text =
+      typeof content === "string"
+        ? content
+        : typeof c?.text === "string"
+          ? c.text
+          : typeof c?.caption === "string"
+            ? c.caption
+            : String(content);
     return { text, caption: text, buttons: [], silent: false };
   }
   const fmt = platform as MarkdownFormat;
@@ -211,7 +228,8 @@ export function resolveMediaBuffer(source: MediaSource): { buffer?: Buffer; url?
 // ---------------------------------------------------------------------------
 
 export interface TelegramPayload {
-  method: "sendMessage" | "sendPhoto" | "sendVideo" | "sendDocument" | "sendAudio" | "sendSticker" | "sendPoll";
+  method:
+    "sendMessage" | "sendPhoto" | "sendVideo" | "sendDocument" | "sendAudio" | "sendSticker" | "sendPoll";
   chatId: string;
   text?: string;
   media?: MediaSource;
@@ -371,12 +389,15 @@ export function buildWhatsAppContent(c: NormalizedContent): Record<string, unkno
   if (c.buttons.length) {
     out.text = c.text || c.caption || "";
     out.footer = "";
-    out.buttons = c.buttons.flat().slice(0, 3).map((b) => ({
-      buttonId: String(b.id ?? b.text).slice(0, 64),
-      buttonText: { displayText: b.text.slice(0, 20) },
-      type: 1,
-      ...(b.url ? { url: b.url } : {})
-    }));
+    out.buttons = c.buttons
+      .flat()
+      .slice(0, 3)
+      .map((b) => ({
+        buttonId: String(b.id ?? b.text).slice(0, 64),
+        buttonText: { displayText: b.text.slice(0, 20) },
+        type: 1,
+        ...(b.url ? { url: b.url } : {})
+      }));
     return out;
   }
   out.text = c.text || c.caption || "";

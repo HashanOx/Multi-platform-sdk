@@ -19,7 +19,10 @@ export function card(): any {
 
 export function button(id: string, label: string, style?: unknown): any {
   const b = engine();
-  return new (b.ButtonBuilder)().setCustomId(id).setLabel(label).setStyle(style || b.ButtonStyle.Primary);
+  return new b.ButtonBuilder()
+    .setCustomId(id)
+    .setLabel(label)
+    .setStyle(style || b.ButtonStyle.Primary);
 }
 
 export function actionRow(buttons: unknown[]): any {
@@ -28,7 +31,13 @@ export function actionRow(buttons: unknown[]): any {
   return r;
 }
 
-export async function watch(msg: any, filter: (...args: any[]) => boolean, ms: number, onEnd?: any, extra?: any): Promise<any> {
+export async function watch(
+  msg: any,
+  filter: (...args: any[]) => boolean,
+  ms: number,
+  onEnd?: any,
+  extra?: any
+): Promise<any> {
   let endCb: any = null;
   let opts: any = {};
   if (typeof onEnd === "function") endCb = onEnd;
@@ -44,29 +53,31 @@ export async function watch(msg: any, filter: (...args: any[]) => boolean, ms: n
   if (opts.componentType !== undefined) cfg.componentType = opts.componentType;
   if (opts.max !== undefined) cfg.max = opts.max;
   if (opts.idle !== undefined) cfg.idle = opts.idle;
-  let col = null;
+  let col: any;
   try {
     col = msg.createMessageComponentCollector(cfg);
   } catch {
     return null;
   }
-  if (collectCb) col.on("collect", (...args: any[]) => {
-    try {
-      collectCb(...args);
-    } catch {  }
-  });
-  if (endCb) col.on("end", () => {
-    try {
-      endCb(msg);
-    } catch {  }
-  });
+  if (collectCb)
+    col.on("collect", (...args: any[]) => {
+      try {
+        collectCb(...args);
+      } catch {}
+    });
+  if (endCb)
+    col.on("end", () => {
+      try {
+        endCb(msg);
+      } catch {}
+    });
   return col;
 }
 
 export function clear(msg: any): void {
   try {
     msg.edit({ components: [] }).catch(() => {});
-  } catch {  }
+  } catch {}
 }
 
 const iconCache: Record<string, Buffer> = {};
@@ -90,7 +101,7 @@ export function thumb(name: string, embed: any, dir?: string): { attachment: Buf
   if (f.length) {
     try {
       embed.setThumbnail("attachment://" + name + ".png");
-    } catch {  }
+    } catch {}
     return f;
   }
   return [];
@@ -155,7 +166,7 @@ export async function typing(target: any): Promise<unknown> {
   try {
     const channel = target && target.channel ? target.channel : target;
     if (channel && channel.sendTyping) return await channel.sendTyping().catch(() => {});
-  } catch {  }
+  } catch {}
   return undefined;
 }
 
@@ -165,7 +176,7 @@ export async function thinking(interaction: any, ephemeral?: boolean): Promise<u
     const b = engine();
     const flags = b && b.MessageFlags ? b.MessageFlags.Ephemeral : undefined;
     if (flags !== undefined) return interaction.deferReply({ flags });
-  } catch {  }
+  } catch {}
   return interaction.deferReply({ ephemeral: true });
 }
 
@@ -179,11 +190,17 @@ export async function followUp(target: any, content: unknown): Promise<unknown> 
 
 export function poll(question: any, answers: any, opts: any = {}): any {
   // discord.js v14 takes a plain PollData object in `message.reply({ poll })`.
-  const q = typeof question === "string" ? { text: question } : { ...(question || {}), text: String((question && question.text) || "") };
+  const q =
+    typeof question === "string"
+      ? { text: question }
+      : { ...(question || {}), text: String((question && question.text) || "") };
   const list = (Array.isArray(answers) ? answers : [answers])
     .filter((a: any) => a !== undefined && a !== null)
-    .map((a: any, i: number) => (typeof a === "string" ? { text: a } : { ...a, text: String(a.text ?? "") }))
-    .map((a: any, i: number) => ({ answer_id: a.answer_id ?? i + 1, poll_media: a.poll_media || { text: a.text } }));
+    .map((a: any) => (typeof a === "string" ? { text: a } : { ...a, text: String(a.text ?? "") }))
+    .map((a: any, i: number) => ({
+      answer_id: a.answer_id ?? i + 1,
+      poll_media: a.poll_media || { text: a.text }
+    }));
   if (!q.text) throw new Error("Poll question is required.");
   if (list.length < 1) throw new Error("Poll needs at least one answer.");
   const multi = opts.multiselect !== undefined ? opts.multiselect : opts.multi;
@@ -243,7 +260,8 @@ export function ui(opts: { iconsDir?: string } = {}): DiscordUI {
     embed: () => card(),
     btn: (id: string, label: string, style?: unknown) => button(id, label, style),
     row: (buttons: unknown[]) => actionRow(buttons),
-    collect: (msg: any, filter: (...args: any[]) => boolean, ms: number, onEnd?: any) => watch(msg, filter, ms, onEnd),
+    collect: (msg: any, filter: (...args: any[]) => boolean, ms: number, onEnd?: any) =>
+      watch(msg, filter, ms, onEnd),
     strip: (msg: any) => clear(msg),
     file: (name: string) => attach(name, dir),
     art: (name: string, embed: any) => thumb(name, embed, dir),
@@ -260,9 +278,10 @@ export function readMsg(message: any): DiscordMessage {
     const col = message.attachments;
     const list = col ? (col.map ? col.map((a: unknown) => a) : [...col.values()]) : [];
     for (const a of list) {
-      if (a && a.url) atts.push({ url: a.url, contentType: a.contentType || "", name: a.name || "", size: a.size || 0 });
+      if (a && a.url)
+        atts.push({ url: a.url, contentType: a.contentType || "", name: a.name || "", size: a.size || 0 });
     }
-  } catch {  }
+  } catch {}
   return {
     platform: "discord",
     chatId: String((message.channel && message.channel.id) || ""),
@@ -276,8 +295,9 @@ export function readMsg(message: any): DiscordMessage {
     raw: message,
     reply: (content) => message.reply(content),
     react: (emoji) => message.react(emoji).catch(() => {}),
-    editReply: (content) => message.edit ? message.edit(content) : Promise.resolve(null),
-    followUp: (content) => message.channel && message.channel.send ? message.channel.send(content) : message.reply(content),
+    editReply: (content) => (message.edit ? message.edit(content) : Promise.resolve(null)),
+    followUp: (content) =>
+      message.channel && message.channel.send ? message.channel.send(content) : message.reply(content),
     thread: (name, autoArchive) => {
       if (message.startThread) return message.startThread({ name, autoArchiveDuration: autoArchive || 1440 });
       return Promise.resolve(null);

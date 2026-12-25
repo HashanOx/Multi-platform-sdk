@@ -18,10 +18,14 @@ export class DiscordVoice extends EventEmitter {
 
   private fail(err: unknown): void {
     if (this.listenerCount("error") > 0) {
-      try { this.emit("error", err); } catch {}
+      try {
+        this.emit("error", err);
+      } catch {}
       return;
     }
-    try { console.error("[SDK]", err); } catch {}
+    try {
+      console.error("[SDK]", err);
+    } catch {}
   }
   private player: any = null;
   private silenced = false;
@@ -31,7 +35,14 @@ export class DiscordVoice extends EventEmitter {
     if (!opts.channelId || !opts.guildId || !opts.adapterCreator) {
       throw new Error("join needs { channelId, guildId, adapterCreator }.");
     }
-    const { joinVoiceChannel, createAudioPlayer, NoSubscriberBehavior, AudioPlayerStatus, VoiceConnectionStatus, entersState } = dv();
+    const {
+      joinVoiceChannel,
+      createAudioPlayer,
+      NoSubscriberBehavior,
+      AudioPlayerStatus,
+      VoiceConnectionStatus,
+      entersState
+    } = dv();
     this.leave(true);
     this.guildId = opts.guildId;
     this.conn = joinVoiceChannel({
@@ -54,17 +65,19 @@ export class DiscordVoice extends EventEmitter {
           } catch {
             try {
               c.destroy();
-            } catch {  }
+            } catch {}
             if (this.conn === c) {
               this.conn = null;
-              try { this.player?.stop?.(); } catch {}
+              try {
+                this.player?.stop?.();
+              } catch {}
               this.player = null;
             }
             this.emit("disconnected");
           }
         });
       }
-    } catch {  }
+    } catch {}
     this.player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Play } });
     this.player.on(AudioPlayerStatus.Idle, () => this.emit("idle"));
     this.player.on("error", (err: unknown) => this.fail(err));
@@ -73,11 +86,13 @@ export class DiscordVoice extends EventEmitter {
     try {
       const c = this.conn;
       if (c && entersState && VoiceConnectionStatus) {
-        entersState(c, VoiceConnectionStatus.Ready, 10000).then(() => {
-          this.emit("connected");
-        }).catch((err: unknown) => {
-          this.fail(err);
-        });
+        entersState(c, VoiceConnectionStatus.Ready, 10000)
+          .then(() => {
+            this.emit("connected");
+          })
+          .catch((err: unknown) => {
+            this.fail(err);
+          });
       } else {
         this.emit("connected");
       }
@@ -98,11 +113,13 @@ export class DiscordVoice extends EventEmitter {
     try {
       const p = this.player;
       if (p && entersState && AudioPlayerStatus) {
-        entersState(p, AudioPlayerStatus.Playing, 10000).then(() => {
-          this.emit("playing");
-        }).catch((err: unknown) => {
-          this.fail(err);
-        });
+        entersState(p, AudioPlayerStatus.Playing, 10000)
+          .then(() => {
+            this.emit("playing");
+          })
+          .catch((err: unknown) => {
+            this.fail(err);
+          });
       } else {
         this.emit("playing");
       }
@@ -115,7 +132,7 @@ export class DiscordVoice extends EventEmitter {
   stop(): this {
     try {
       if (this.player) this.player.stop();
-    } catch {  }
+    } catch {}
     this.emit("stopped");
     return this;
   }
@@ -145,17 +162,17 @@ export class DiscordVoice extends EventEmitter {
     try {
       const { getVoiceConnection } = dv();
       if (getVoiceConnection && this.guildId) return !!getVoiceConnection(this.guildId);
-    } catch {  }
+    } catch {}
     return false;
   }
 
   leave(quiet?: boolean): this {
     try {
       if (this.player) this.player.stop(true);
-    } catch {  }
+    } catch {}
     try {
       if (this.conn) this.conn.destroy();
-    } catch {  }
+    } catch {}
     try {
       const { getVoiceConnection } = dv();
       if (getVoiceConnection && this.guildId) {
@@ -163,10 +180,10 @@ export class DiscordVoice extends EventEmitter {
         if (tracked && tracked !== this.conn) {
           try {
             tracked.destroy();
-          } catch {  }
+          } catch {}
         }
       }
-    } catch {  }
+    } catch {}
     this.player = null;
     this.conn = null;
     this.guildId = null;

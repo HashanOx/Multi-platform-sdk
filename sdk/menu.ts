@@ -32,7 +32,10 @@ export interface MenuCollected {
   category: MenuCategory;
 }
 
-function normPlugin(pl: MenuPlugin, index: number): { tag: string; help: string[]; use: string; file: string } {
+function normPlugin(
+  pl: MenuPlugin,
+  index: number
+): { tag: string; help: string[]; use: string; file: string } {
   const rawTag = pl.tags || pl.category || "misc";
   const tag = String(Array.isArray(rawTag) ? rawTag[0] : rawTag);
   let help: string[] = [];
@@ -48,10 +51,19 @@ function normPlugin(pl: MenuPlugin, index: number): { tag: string; help: string[
   return { tag, help: help.map(String), use: pl.use || "", file: pl.filePath || pl.file || `#${index}` };
 }
 
-export function collect(plugins: Iterable<MenuPlugin> | { values: () => Iterable<MenuPlugin> } | MenuPlugin[], opts: MenuCollectOptions = {}): MenuCollected {
+export function collect(
+  plugins: Iterable<MenuPlugin> | { values: () => Iterable<MenuPlugin> } | MenuPlugin[],
+  opts: MenuCollectOptions = {}
+): MenuCollected {
   const hidden = new Set([...(opts.hidden || []), ...(opts.hide || [])]);
   const disabled = new Set([...(opts.disabled || []), ...(opts.disable || [])]);
-  const list: MenuPlugin[] = Array.isArray(plugins) ? plugins : [...(typeof (plugins as { values?: () => Iterable<MenuPlugin> }).values === "function" ? (plugins as { values: () => Iterable<MenuPlugin> }).values() : (plugins as Iterable<MenuPlugin>))];
+  const list: MenuPlugin[] = Array.isArray(plugins)
+    ? plugins
+    : [
+        ...(typeof (plugins as { values?: () => Iterable<MenuPlugin> }).values === "function"
+          ? (plugins as { values: () => Iterable<MenuPlugin> }).values()
+          : (plugins as Iterable<MenuPlugin>))
+      ];
   const category: MenuCategory = {};
   list.forEach((pl, i) => {
     if (!pl) return;
@@ -115,7 +127,8 @@ export function renderSections(collected: MenuCollected, opts: MenuRenderOptions
 
 export function fillTemplate(msg: unknown, vars?: Record<string, unknown>): string {
   let s = String(msg || "");
-  for (const k of Object.keys(vars || {})) s = s.split("+" + k).join(String((vars as Record<string, unknown>)[k]));
+  for (const k of Object.keys(vars || {}))
+    s = s.split("+" + k).join(String((vars as Record<string, unknown>)[k]));
   return s;
 }
 
@@ -169,11 +182,14 @@ export function renderPage(collected: MenuCollected, opts: PageOptions = {}): Pa
   text += opts.footer || "";
   const buttons: { id: string; text: string }[] = [];
   if (pager.page > 1) buttons.push({ id: pageId(tag, pager.page - 1, prefix), text: "◀ Prev" });
-  if (pager.page < pager.totalPages) buttons.push({ id: pageId(tag, pager.page + 1, prefix), text: "Next ▶" });
+  if (pager.page < pager.totalPages)
+    buttons.push({ id: pageId(tag, pager.page + 1, prefix), text: "Next ▶" });
   return { text, buttons, page: pager.page, totalPages: pager.totalPages };
 }
 
-export function pageKeyboard(paged: PagedMenu): { inline_keyboard: { text: string; callback_data: string }[][] } {
+export function pageKeyboard(paged: PagedMenu): {
+  inline_keyboard: { text: string; callback_data: string }[][];
+} {
   return {
     inline_keyboard: paged.buttons.map((b) => [{ text: b.text, callback_data: b.id }])
   };

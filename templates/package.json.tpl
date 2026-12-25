@@ -10,7 +10,7 @@
     "test": "node --test \"test/*.test.mjs\""
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
     "@hashan/sdk": "^__SDK_VERSION__"

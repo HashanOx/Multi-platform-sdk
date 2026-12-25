@@ -90,9 +90,27 @@ export interface BotEvents {
     result: { matched: boolean; result?: unknown; error?: Error };
     durationMs: number;
   };
-  "command:executed": { command: string; resolved: string; ctx: CommandContext; result: unknown; durationMs: number };
-  "command:error": { command: string; resolved: string; ctx: CommandContext; error: Error; durationMs: number };
-  "command:duration": { command: string; resolved: string; platform: string; sessionId: string; durationMs: number };
+  "command:executed": {
+    command: string;
+    resolved: string;
+    ctx: CommandContext;
+    result: unknown;
+    durationMs: number;
+  };
+  "command:error": {
+    command: string;
+    resolved: string;
+    ctx: CommandContext;
+    error: Error;
+    durationMs: number;
+  };
+  "command:duration": {
+    command: string;
+    resolved: string;
+    platform: string;
+    sessionId: string;
+    durationMs: number;
+  };
   unknown: { command: string; ctx: CommandContext; durationMs: number };
   "commands:loaded": { category: string; count: number };
   "commands:error": { file: string; error: string };
@@ -142,7 +160,9 @@ export class AkanoBot extends EventEmitter {
     this.startedAt = Date.now();
     this.logger =
       opts.logger ||
-      (opts.logLevel ? createLogger({ level: opts.logLevel, sink: opts.logSink, name: "akano-bot" }) : silentLogger);
+      (opts.logLevel
+        ? createLogger({ level: opts.logLevel, sink: opts.logSink, name: "akano-bot" })
+        : silentLogger);
     this.counters = {
       startedAt: this.startedAt,
       messagesReceived: 0,
@@ -218,12 +238,24 @@ export class AkanoBot extends EventEmitter {
     this.discord = makeHandle("discord");
 
     for (const evt of [
-      "status", "error", "ready", "connect", "reconnecting", "disconnected",
-      "failed", "destroyed", "stopped", "started", "message_update"
+      "status",
+      "error",
+      "ready",
+      "connect",
+      "reconnecting",
+      "disconnected",
+      "failed",
+      "destroyed",
+      "stopped",
+      "started",
+      "message_update"
     ]) {
       this.session.on(evt, (data: any) => {
         if (evt === "error" || evt === "failed") {
-          this.logger.error("session " + evt, { sessionId: data?.sessionId, detail: data?.error || data?.message });
+          this.logger.error("session " + evt, {
+            sessionId: data?.sessionId,
+            detail: data?.error || data?.message
+          });
         } else if (evt === "ready" || evt === "started") {
           this.logger.info("session " + evt, { sessionId: data?.sessionId });
         } else {
@@ -296,10 +328,14 @@ export class AkanoBot extends EventEmitter {
   }
 
   /** Dispatch a normalized incoming message through the command registry. */
-  async dispatch(msg: IncomingMessage): Promise<{ matched: boolean; result?: unknown; error?: Error } | null> {
+  async dispatch(
+    msg: IncomingMessage
+  ): Promise<{ matched: boolean; result?: unknown; error?: Error } | null> {
     if (!msg || !msg.message) return null;
     const sessionOpts = this.session.peekSessionOptions(msg.sessionId);
-    const prefix = (sessionOpts && typeof sessionOpts.prefix === "string" ? sessionOpts.prefix : undefined) ?? this.commands.registry.getPrefix();
+    const prefix =
+      (sessionOpts && typeof sessionOpts.prefix === "string" ? sessionOpts.prefix : undefined) ??
+      this.commands.registry.getPrefix();
 
     this.counters.messagesReceived++;
     if (this.logger.enabled("debug")) {
@@ -393,7 +429,13 @@ export class AkanoBot extends EventEmitter {
         });
       }
       this.emit("command", { command: parsed.command, resolved, ctx, result, durationMs });
-      this.emit("command:executed", { command: parsed.command, resolved, ctx, result: result.result, durationMs });
+      this.emit("command:executed", {
+        command: parsed.command,
+        resolved,
+        ctx,
+        result: result.result,
+        durationMs
+      });
     }
     return result;
   }
@@ -413,8 +455,15 @@ export class AkanoBot extends EventEmitter {
 
   async start(sessionId?: string): Promise<void> {
     if (!sessionId) {
-      const ids = this.session.listSessions()
-        .filter((s) => s.status === "stopped" || s.status === "failed" || s.status === "logged_out" || s.status === "offline")
+      const ids = this.session
+        .listSessions()
+        .filter(
+          (s) =>
+            s.status === "stopped" ||
+            s.status === "failed" ||
+            s.status === "logged_out" ||
+            s.status === "offline"
+        )
         .map((s) => s.sessionId);
       for (const id of ids) await this.session.start(id);
       return;
@@ -453,7 +502,9 @@ export class AkanoBot extends EventEmitter {
    * the matching session adapter (`/webhooks/telegram/:accountId`,
    * `/webhooks/discord/:accountId`, `GET /webhooks/health`, `GET /webhooks/metrics`).
    */
-  async startWebhookServer(opts: WebhookServerOptions = {}): Promise<{ port: number; host: string; basePath: string }> {
+  async startWebhookServer(
+    opts: WebhookServerOptions = {}
+  ): Promise<{ port: number; host: string; basePath: string }> {
     if (this.webhookServer) await this.webhookServer.close();
     const userOnRequest = opts.onRequest;
     const server = new WebhookServer(this, {
@@ -501,15 +552,18 @@ export class AkanoBot extends EventEmitter {
    * `setMyCommands` and Discord application slash commands.
    */
   async syncCommands(opts: SyncCommandsOptions = {}): Promise<SyncResult[]> {
-    const platforms = opts.platforms && opts.platforms.length
-      ? opts.platforms
-      : (["whatsapp", "telegram", "discord"] as SessionPlatform[]);
+    const platforms =
+      opts.platforms && opts.platforms.length
+        ? opts.platforms
+        : (["whatsapp", "telegram", "discord"] as SessionPlatform[]);
     const all = this.commands.registry.listCommands();
     const results: SyncResult[] = [];
     for (const session of this.session.listSessions()) {
       if (!platforms.includes(session.platform)) continue;
       const adapter = this.session.getSession(session.sessionId) as
-        | (PlatformAdapter & { syncCommands?: (commands: unknown[], o?: unknown) => Promise<{ count?: number }> })
+        | (PlatformAdapter & {
+            syncCommands?: (commands: unknown[], o?: unknown) => Promise<{ count?: number }>;
+          })
         | null;
       if (!adapter || typeof adapter.syncCommands !== "function") {
         results.push({

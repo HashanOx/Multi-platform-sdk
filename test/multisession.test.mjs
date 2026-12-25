@@ -8,7 +8,9 @@ import { createSessionManager } from "../dist/cjs/sdk/session-manager.js";
 const testDir = "./.test-multisession";
 
 afterEach(() => {
-  try { fs.rmSync(testDir, { recursive: true, force: true }); } catch {}
+  try {
+    fs.rmSync(testDir, { recursive: true, force: true });
+  } catch {}
 });
 
 function normalizedMsg(overrides = {}) {
@@ -20,8 +22,13 @@ function normalizedMsg(overrides = {}) {
     chat: { id: "chat1", type: "private", name: "Chat" },
     sender: { id: "u1", name: "User" },
     message: { id: "m1", text: "!ping", timestamp: Date.now() },
-    reply: async (c) => { calls.push(["reply", c]); return {}; },
-    send: async (c) => { calls.push(["send", c]); },
+    reply: async (c) => {
+      calls.push(["reply", c]);
+      return {};
+    },
+    send: async (c) => {
+      calls.push(["send", c]);
+    },
     react: async () => {},
     delete: async () => {},
     raw: {},
@@ -67,11 +74,17 @@ describe("multi-session, multi-platform bot", () => {
     assert.equal(adapters.length, 6);
     assert.equal(bot.listSessions().length, 6);
 
-    const ids = bot.listSessions().map((s) => s.sessionId).sort();
+    const ids = bot
+      .listSessions()
+      .map((s) => s.sessionId)
+      .sort();
     assert.deepEqual(ids, [
-      "discord:one", "discord:two",
-      "telegram:one", "telegram:two",
-      "whatsapp:one", "whatsapp:two"
+      "discord:one",
+      "discord:two",
+      "telegram:one",
+      "telegram:two",
+      "whatsapp:one",
+      "whatsapp:two"
     ]);
     assert.equal(bot.whatsapp.list().length, 2);
     assert.equal(bot.telegram.list().length, 2);
@@ -94,7 +107,10 @@ describe("multi-session, multi-platform bot", () => {
     stubLifecycle(bot);
 
     await bot.start();
-    assert.equal(bot.listSessions().every((s) => s.status === "online"), true);
+    assert.equal(
+      bot.listSessions().every((s) => s.status === "online"),
+      true
+    );
 
     // stopping one session does not affect the others
     assert.equal(await bot.telegram.stop("one"), true);
@@ -107,7 +123,10 @@ describe("multi-session, multi-platform bot", () => {
     assert.equal(bot.getStatus("telegram:one"), "online");
 
     await bot.stopAll();
-    assert.equal(bot.listSessions().every((s) => s.status === "stopped"), true);
+    assert.equal(
+      bot.listSessions().every((s) => s.status === "stopped"),
+      true
+    );
 
     // destroying one session leaves the other five intact
     assert.equal(await bot.discord.destroy("two"), true);
@@ -120,23 +139,26 @@ describe("multi-session, multi-platform bot", () => {
   it("routes one command across all six sessions with the correct context", async () => {
     const bot = createBot({ sessions: { dir: testDir }, prefix: "!" });
     const seen = [];
-    bot.commands.register({
-      name: "who",
-      aliases: ["w"],
-      platform: "all",
-      execute: async (ctx) => {
-        seen.push({
-          platform: ctx.platform,
-          sessionId: ctx.sessionId,
-          accountId: ctx.accountId,
-          args: ctx.args,
-          prefix: ctx.prefix,
-          chat: ctx.chat.id,
-          user: ctx.sender.id
-        });
-        await ctx.reply(`${ctx.platform}:${ctx.accountId}:${ctx.args.join(",")}`);
-      }
-    }, "general");
+    bot.commands.register(
+      {
+        name: "who",
+        aliases: ["w"],
+        platform: "all",
+        execute: async (ctx) => {
+          seen.push({
+            platform: ctx.platform,
+            sessionId: ctx.sessionId,
+            accountId: ctx.accountId,
+            args: ctx.args,
+            prefix: ctx.prefix,
+            chat: ctx.chat.id,
+            user: ctx.sender.id
+          });
+          await ctx.reply(`${ctx.platform}:${ctx.accountId}:${ctx.args.join(",")}`);
+        }
+      },
+      "general"
+    );
     await addSixSessions(bot);
 
     const allCalls = new Map();
@@ -148,7 +170,11 @@ describe("multi-session, multi-platform bot", () => {
         accountId: info.accountId,
         chat: { id: `chat-${info.sessionId}`, type: "private" },
         sender: { id: `user-${info.sessionId}`, name: "U" },
-        message: { id: `m-${info.sessionId}`, text: `!who ${info.platform} ${info.accountId}`, timestamp: Date.now() }
+        message: {
+          id: `m-${info.sessionId}`,
+          text: `!who ${info.platform} ${info.accountId}`,
+          timestamp: Date.now()
+        }
       });
       allCalls.set(info.sessionId, calls);
       adapter.emit("message", m);
@@ -164,7 +190,9 @@ describe("multi-session, multi-platform bot", () => {
       assert.deepEqual(hit.args, [info.platform, info.accountId]);
       assert.equal(hit.chat, `chat-${info.sessionId}`);
       assert.equal(hit.user, `user-${info.sessionId}`);
-      assert.deepEqual(allCalls.get(info.sessionId), [["reply", `${info.platform}:${info.accountId}:${info.platform},${info.accountId}`]]);
+      assert.deepEqual(allCalls.get(info.sessionId), [
+        ["reply", `${info.platform}:${info.accountId}:${info.platform},${info.accountId}`]
+      ]);
     }
     await bot.destroyAll();
   });
@@ -172,64 +200,110 @@ describe("multi-session, multi-platform bot", () => {
   it("isolates cooldowns, prefixes, permissions and platform restrictions per session", async () => {
     const bot = createBot({ sessions: { dir: testDir }, prefix: "!", owners: ["owner1"] });
     const runs = [];
-    bot.commands.register({
-      name: "cd",
-      cooldown: 30,
-      platform: "all",
-      execute: async (ctx) => { runs.push(ctx.sessionId); }
-    }, "general");
-    bot.commands.register({
-      name: "waonly",
-      platform: "whatsapp",
-      execute: async (ctx) => { runs.push("wa:" + ctx.sessionId); }
-    }, "general");
-    bot.commands.register({
-      name: "owneronly",
-      ownerOnly: true,
-      execute: async (ctx) => { runs.push("owner:" + ctx.sessionId); }
-    }, "owner");
+    bot.commands.register(
+      {
+        name: "cd",
+        cooldown: 30,
+        platform: "all",
+        execute: async (ctx) => {
+          runs.push(ctx.sessionId);
+        }
+      },
+      "general"
+    );
+    bot.commands.register(
+      {
+        name: "waonly",
+        platform: "whatsapp",
+        execute: async (ctx) => {
+          runs.push("wa:" + ctx.sessionId);
+        }
+      },
+      "general"
+    );
+    bot.commands.register(
+      {
+        name: "owneronly",
+        ownerOnly: true,
+        execute: async (ctx) => {
+          runs.push("owner:" + ctx.sessionId);
+        }
+      },
+      "owner"
+    );
 
     await addSixSessions(bot);
 
     // same sender id on two Telegram sessions: cooldown must not leak
     const same = { sessionId: "telegram:one", accountId: "one", sender: { id: "u9", name: "U" } };
-    const r1 = await bot.dispatch(normalizedMsg({ ...same, message: { id: "a", text: "!cd", timestamp: 1 } }).m);
+    const r1 = await bot.dispatch(
+      normalizedMsg({ ...same, message: { id: "a", text: "!cd", timestamp: 1 } }).m
+    );
     assert.equal(r1.error, undefined);
-    const r2 = await bot.dispatch(normalizedMsg({ ...same, message: { id: "b", text: "!cd", timestamp: 2 } }).m);
+    const r2 = await bot.dispatch(
+      normalizedMsg({ ...same, message: { id: "b", text: "!cd", timestamp: 2 } }).m
+    );
     assert.match(r2.error.message, /Cooldown/);
-    const r3 = await bot.dispatch(normalizedMsg({
-      sessionId: "telegram:two", accountId: "two", sender: { id: "u9", name: "U" },
-      message: { id: "c", text: "!cd", timestamp: 3 }
-    }).m);
+    const r3 = await bot.dispatch(
+      normalizedMsg({
+        sessionId: "telegram:two",
+        accountId: "two",
+        sender: { id: "u9", name: "U" },
+        message: { id: "c", text: "!cd", timestamp: 3 }
+      }).m
+    );
     assert.equal(r3.error, undefined, "other Telegram session must have its own cooldown");
-    const r4 = await bot.dispatch(normalizedMsg({
-      platform: "whatsapp", sessionId: "whatsapp:one", accountId: "one", sender: { id: "u9", name: "U" },
-      message: { id: "d", text: "!cd", timestamp: 4 }
-    }).m);
+    const r4 = await bot.dispatch(
+      normalizedMsg({
+        platform: "whatsapp",
+        sessionId: "whatsapp:one",
+        accountId: "one",
+        sender: { id: "u9", name: "U" },
+        message: { id: "d", text: "!cd", timestamp: 4 }
+      }).m
+    );
     assert.equal(r4.error, undefined, "WhatsApp session must have its own cooldown");
 
     // platform restriction
-    const waOk = await bot.dispatch(normalizedMsg({
-      platform: "whatsapp", sessionId: "whatsapp:one", accountId: "one",
-      message: { id: "e", text: "!waonly", timestamp: 5 }
-    }).m);
+    const waOk = await bot.dispatch(
+      normalizedMsg({
+        platform: "whatsapp",
+        sessionId: "whatsapp:one",
+        accountId: "one",
+        message: { id: "e", text: "!waonly", timestamp: 5 }
+      }).m
+    );
     assert.equal(waOk.error, undefined);
-    const tgDenied = await bot.dispatch(normalizedMsg({
-      platform: "telegram", sessionId: "telegram:one", accountId: "one",
-      message: { id: "f", text: "!waonly", timestamp: 6 }
-    }).m);
+    const tgDenied = await bot.dispatch(
+      normalizedMsg({
+        platform: "telegram",
+        sessionId: "telegram:one",
+        accountId: "one",
+        message: { id: "f", text: "!waonly", timestamp: 6 }
+      }).m
+    );
     assert.match(tgDenied.error.message, /not available on this platform/);
 
     // owner-only across platforms
-    const denied = await bot.dispatch(normalizedMsg({
-      platform: "discord", sessionId: "discord:one", accountId: "one", sender: { id: "u1", name: "U" },
-      message: { id: "g", text: "!owneronly", timestamp: 7 }
-    }).m);
+    const denied = await bot.dispatch(
+      normalizedMsg({
+        platform: "discord",
+        sessionId: "discord:one",
+        accountId: "one",
+        sender: { id: "u1", name: "U" },
+        message: { id: "g", text: "!owneronly", timestamp: 7 }
+      }).m
+    );
     assert.equal(denied.error.message, "owner_only");
-    const allowed = await bot.dispatch(normalizedMsg({
-      platform: "discord", sessionId: "discord:one", accountId: "one", sender: { id: "owner1", name: "Owner" },
-      message: { id: "h", text: "!owneronly", timestamp: 8 }
-    }).m);
+    const allowed = await bot.dispatch(
+      normalizedMsg({
+        platform: "discord",
+        sessionId: "discord:one",
+        accountId: "one",
+        sender: { id: "owner1", name: "Owner" },
+        message: { id: "h", text: "!owneronly", timestamp: 8 }
+      }).m
+    );
     assert.equal(allowed.error, undefined);
 
     assert.ok(runs.includes("owner:discord:one"));
@@ -239,7 +313,16 @@ describe("multi-session, multi-platform bot", () => {
   it("supports per-session prefixes and message events across platforms", async () => {
     const bot = createBot({ sessions: { dir: testDir }, prefix: "!" });
     const got = [];
-    bot.commands.register({ name: "hi", platform: "all", execute: async (ctx) => { got.push(ctx.sessionId); } }, "general");
+    bot.commands.register(
+      {
+        name: "hi",
+        platform: "all",
+        execute: async (ctx) => {
+          got.push(ctx.sessionId);
+        }
+      },
+      "general"
+    );
     await bot.whatsappAdd({ accountId: "main", prefix: "#" });
     await bot.telegramAdd({ accountId: "main", token: "t" });
     await bot.discordAdd({ accountId: "main", token: "d", prefix: "~" });
@@ -247,11 +330,39 @@ describe("multi-session, multi-platform bot", () => {
     const messages = [];
     bot.on("message", (m) => messages.push(`${m.platform}:${m.sessionId}:${m.message.text}`));
 
-    await bot.dispatch(normalizedMsg({ platform: "whatsapp", sessionId: "whatsapp:main", accountId: "main", message: { id: "1", text: "#hi", timestamp: 1 } }).m);
-    await bot.dispatch(normalizedMsg({ platform: "telegram", sessionId: "telegram:main", accountId: "main", message: { id: "2", text: "!hi", timestamp: 2 } }).m);
-    await bot.dispatch(normalizedMsg({ platform: "discord", sessionId: "discord:main", accountId: "main", message: { id: "3", text: "~hi", timestamp: 3 } }).m);
+    await bot.dispatch(
+      normalizedMsg({
+        platform: "whatsapp",
+        sessionId: "whatsapp:main",
+        accountId: "main",
+        message: { id: "1", text: "#hi", timestamp: 1 }
+      }).m
+    );
+    await bot.dispatch(
+      normalizedMsg({
+        platform: "telegram",
+        sessionId: "telegram:main",
+        accountId: "main",
+        message: { id: "2", text: "!hi", timestamp: 2 }
+      }).m
+    );
+    await bot.dispatch(
+      normalizedMsg({
+        platform: "discord",
+        sessionId: "discord:main",
+        accountId: "main",
+        message: { id: "3", text: "~hi", timestamp: 3 }
+      }).m
+    );
     // wrong prefix for session must not execute
-    await bot.dispatch(normalizedMsg({ platform: "whatsapp", sessionId: "whatsapp:main", accountId: "main", message: { id: "4", text: "!hi", timestamp: 4 } }).m);
+    await bot.dispatch(
+      normalizedMsg({
+        platform: "whatsapp",
+        sessionId: "whatsapp:main",
+        accountId: "main",
+        message: { id: "4", text: "!hi", timestamp: 4 }
+      }).m
+    );
 
     assert.deepEqual(got.sort(), ["discord:main", "telegram:main", "whatsapp:main"]);
     assert.equal(messages.length, 4);
@@ -286,14 +397,24 @@ describe("multi-session, multi-platform bot", () => {
     assert.ok(!statuses.some((s) => s.startsWith("discord:a:online")));
 
     wa.emitMessage({
-      chat: { id: "c", type: "private" }, sender: { id: "1", name: "N" },
+      chat: { id: "c", type: "private" },
+      sender: { id: "1", name: "N" },
       message: { id: "m", text: "hi", timestamp: 1 },
-      reply: async () => {}, send: async () => {}, react: async () => {}, delete: async () => {}, raw: {}
+      reply: async () => {},
+      send: async () => {},
+      react: async () => {},
+      delete: async () => {},
+      raw: {}
     });
     dc.emitMessage({
-      chat: { id: "c2", type: "private" }, sender: { id: "2", name: "N" },
+      chat: { id: "c2", type: "private" },
+      sender: { id: "2", name: "N" },
       message: { id: "m2", text: "yo", timestamp: 2 },
-      reply: async () => {}, send: async () => {}, react: async () => {}, delete: async () => {}, raw: {}
+      reply: async () => {},
+      send: async () => {},
+      react: async () => {},
+      delete: async () => {},
+      raw: {}
     });
     assert.deepEqual(msgs, ["whatsapp:a", "discord:a"]);
     await mgr.destroyAll();

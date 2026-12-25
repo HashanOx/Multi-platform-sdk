@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { CommandRegistry, createCommandRegistry } from "../dist/cjs/sdk/commands/registry.js";
-import { CommandLoader, createCommandLoader } from "../dist/cjs/sdk/commands/loader.js";
+import { createCommandRegistry } from "../dist/cjs/sdk/commands/registry.js";
+import { createCommandLoader } from "../dist/cjs/sdk/commands/loader.js";
 
 const makeCtx = (overrides = {}) => ({
   platform: "whatsapp",
@@ -24,13 +24,16 @@ const makeCtx = (overrides = {}) => ({
 describe("CommandRegistry", () => {
   it("registers and lists commands", () => {
     const reg = createCommandRegistry();
-    reg.register({
-      name: "ping",
-      aliases: ["p"],
-      description: "Ping",
-      platform: "all",
-      execute: async () => {}
-    }, "general");
+    reg.register(
+      {
+        name: "ping",
+        aliases: ["p"],
+        description: "Ping",
+        platform: "all",
+        execute: async () => {}
+      },
+      "general"
+    );
     assert.equal(reg.has("ping"), true);
     assert.equal(reg.has("PING"), true);
     assert.equal(reg.get("ping")?.name, "ping");
@@ -41,7 +44,10 @@ describe("CommandRegistry", () => {
 
   it("resolves aliases", () => {
     const reg = createCommandRegistry();
-    reg.register({ name: "ping", aliases: ["p"], description: "Ping", platform: "all", execute: async () => {} }, "general");
+    reg.register(
+      { name: "ping", aliases: ["p"], description: "Ping", platform: "all", execute: async () => {} },
+      "general"
+    );
     assert.equal(reg.resolveAlias("p"), "ping");
     assert.equal(reg.resolveAlias("ping"), null);
     assert.equal(reg.resolveAlias("nonexistent"), null);
@@ -50,18 +56,35 @@ describe("CommandRegistry", () => {
   it("rejects duplicate commands", () => {
     const reg = createCommandRegistry();
     reg.register({ name: "dup", description: "x", platform: "all", execute: async () => {} }, "general");
-    assert.throws(() => reg.register({ name: "dup", description: "x", platform: "all", execute: async () => {} }, "general"), /already registered/);
+    assert.throws(
+      () =>
+        reg.register({ name: "dup", description: "x", platform: "all", execute: async () => {} }, "general"),
+      /already registered/
+    );
   });
 
   it("rejects duplicate aliases", () => {
     const reg = createCommandRegistry();
-    reg.register({ name: "a1", aliases: ["shared"], description: "x", platform: "all", execute: async () => {} }, "general");
-    assert.throws(() => reg.register({ name: "a2", aliases: ["shared"], description: "x", platform: "all", execute: async () => {} }, "general"), /already registered/);
+    reg.register(
+      { name: "a1", aliases: ["shared"], description: "x", platform: "all", execute: async () => {} },
+      "general"
+    );
+    assert.throws(
+      () =>
+        reg.register(
+          { name: "a2", aliases: ["shared"], description: "x", platform: "all", execute: async () => {} },
+          "general"
+        ),
+      /already registered/
+    );
   });
 
   it("unregisters commands", () => {
     const reg = createCommandRegistry();
-    reg.register({ name: "removable", description: "x", platform: "all", execute: async () => {} }, "general");
+    reg.register(
+      { name: "removable", description: "x", platform: "all", execute: async () => {} },
+      "general"
+    );
     assert.equal(reg.unregister("removable"), true);
     assert.equal(reg.has("removable"), false);
     assert.equal(reg.unregister("removable"), false);
@@ -70,12 +93,18 @@ describe("CommandRegistry", () => {
   it("executes commands", async () => {
     const reg = createCommandRegistry();
     let executed = false;
-    reg.register({
-      name: "ping",
-      description: "Ping",
-      platform: "all",
-      execute: async (ctx) => { executed = true; await ctx.reply("pong"); }
-    }, "general");
+    reg.register(
+      {
+        name: "ping",
+        description: "Ping",
+        platform: "all",
+        execute: async (ctx) => {
+          executed = true;
+          await ctx.reply("pong");
+        }
+      },
+      "general"
+    );
 
     const ctx = makeCtx({ command: { name: "ping", aliases: [] } });
     const result = await reg.execute(ctx);
@@ -92,13 +121,16 @@ describe("CommandRegistry", () => {
 
   it("enforces owner-only commands", async () => {
     const reg = createCommandRegistry({ owners: ["owner1"] });
-    reg.register({
-      name: "admincmd",
-      description: "Admin",
-      platform: "all",
-      ownerOnly: true,
-      execute: async () => {}
-    }, "owner");
+    reg.register(
+      {
+        name: "admincmd",
+        description: "Admin",
+        platform: "all",
+        ownerOnly: true,
+        execute: async () => {}
+      },
+      "owner"
+    );
 
     const ctx = makeCtx({ command: { name: "admincmd", aliases: [] }, sender: { id: "user1" } });
     const result = await reg.execute(ctx);
@@ -114,13 +146,16 @@ describe("CommandRegistry", () => {
 
   it("enforces cooldowns", async () => {
     const reg = createCommandRegistry();
-    reg.register({
-      name: "cd",
-      description: "Cooldown",
-      platform: "all",
-      cooldown: 60,
-      execute: async () => {}
-    }, "general");
+    reg.register(
+      {
+        name: "cd",
+        description: "Cooldown",
+        platform: "all",
+        cooldown: 60,
+        execute: async () => {}
+      },
+      "general"
+    );
 
     const ctx = makeCtx({ command: { name: "cd", aliases: [] }, sender: { id: "u1" } });
     const r1 = await reg.execute(ctx);
@@ -135,12 +170,15 @@ describe("CommandRegistry", () => {
 
   it("restricts by platform", async () => {
     const reg = createCommandRegistry();
-    reg.register({
-      name: "waonly",
-      description: "WA only",
-      platform: "whatsapp",
-      execute: async () => {}
-    }, "general");
+    reg.register(
+      {
+        name: "waonly",
+        description: "WA only",
+        platform: "whatsapp",
+        execute: async () => {}
+      },
+      "general"
+    );
 
     const ctx = makeCtx({ command: { name: "waonly", aliases: [] }, platform: "telegram" });
     const result = await reg.execute(ctx);

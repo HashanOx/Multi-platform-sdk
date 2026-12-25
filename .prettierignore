@@ -1,0 +1,13 @@
+dist/
+node_modules/
+lib/
+templates/
+examples/
+commands/
+hub/
+data/
+sessions/
+.polydev/
+coverage/
+package-lock.json
+*.tgz

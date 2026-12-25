@@ -31,7 +31,13 @@ function makeStubBot(handlers = {}) {
   const sent = [];
   const adapters = new Map();
   const sessions = [
-    { sessionId: "telegram:main", platform: "telegram", accountId: "main", status: "online", updatedAt: Date.now() }
+    {
+      sessionId: "telegram:main",
+      platform: "telegram",
+      accountId: "main",
+      status: "online",
+      updatedAt: Date.now()
+    }
   ];
   const telegramMain = {
     platform: "telegram",
@@ -193,7 +199,11 @@ describe("BroadcastEngine", () => {
   });
 
   it("stopOnError halts after the first failure", async () => {
-    const bot = makeStubBot({ send: () => { throw new Error("boom"); } });
+    const bot = makeStubBot({
+      send: () => {
+        throw new Error("boom");
+      }
+    });
     const engine = new BroadcastEngine(bot, { ratePerSecond: 0, maxRetries: 0, stopOnError: true });
     const result = await engine.broadcast(
       [

@@ -77,9 +77,15 @@ export class Buttons {
     return this;
   }
 
-  setButtonLimit(limit = 1, opts: { listTitle?: string; buttonTitle?: string; dividers?: number[] | "all" } = {}): this {
+  setButtonLimit(
+    limit = 1,
+    opts: { listTitle?: string; buttonTitle?: string; dividers?: number[] | "all" } = {}
+  ): this {
     this.overflowLimit = Math.max(1, Number(limit) || 1);
-    this.overflowTitles = { list: opts.listTitle || "action list", button: opts.buttonTitle || "choose action" };
+    this.overflowTitles = {
+      list: opts.listTitle || "action list",
+      button: opts.buttonTitle || "choose action"
+    };
     const dividers = opts.dividers === "all" ? this.rows.map((_, i) => i + 1) : opts.dividers || [];
     this.overflowDividers = dividers;
     return this;
@@ -105,7 +111,10 @@ export class Buttons {
       return { text, reply_markup: { inline_keyboard } };
     }
     if (platform === "discord") {
-      const components: { type: number; components: { type: number; style: number; label: string; url?: string; custom_id?: string }[] }[] = [];
+      const components: {
+        type: number;
+        components: { type: number; style: number; label: string; url?: string; custom_id?: string }[];
+      }[] = [];
       for (let i = 0; i < this.rows.length; i += 5) {
         components.push({
           type: 1,
@@ -129,7 +138,12 @@ export class Buttons {
   }
 
   async sendWhatsApp(sock: any, chat: string, quoted?: any): Promise<unknown> {
-    const media = this.media ? { ...(this.media.image ? { image: this.media.image } : { video: this.media.video }), title: this.media.title || this.titleText } : null;
+    const media = this.media
+      ? {
+          ...(this.media.image ? { image: this.media.image } : { video: this.media.video }),
+          title: this.media.title || this.titleText
+        }
+      : null;
     const body = this.titleText && !media ? `*${this.titleText}*\n${this.bodyText}` : this.bodyText;
     const flow = this.overflowLimit
       ? {
@@ -143,7 +157,16 @@ export class Buttons {
           })
         }
       : undefined;
-    return sendWhatsAppButtons(sock, chat, body, this.toInputs() as never[], this.footerText || undefined, quoted, media, flow);
+    return sendWhatsAppButtons(
+      sock,
+      chat,
+      body,
+      this.toInputs() as never[],
+      this.footerText || undefined,
+      quoted,
+      media,
+      flow
+    );
   }
 
   async sendTelegram(ctx: any): Promise<unknown> {

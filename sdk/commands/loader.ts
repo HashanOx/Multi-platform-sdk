@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { freshRequire, need } from "../loader.js";
-import type { CommandCategory, CommandDefinition } from "./types.js";
+import type { CommandCategory } from "./types.js";
 import { CommandRegistry } from "./registry.js";
 
 export interface CommandLoaderOptions {
@@ -56,7 +56,7 @@ export class CommandLoader {
   }
 
   load(): { categories: number; commands: number } {
-    let files: string[] = [];
+    let files: string[];
     try {
       files = fs
         .readdirSync(this.dir)

@@ -48,7 +48,7 @@ export async function createAuthState(
   const revive = (value: unknown) => JSON.parse(JSON.stringify(value), BufferJSON.reviver);
   const encryptionKey = resolveEncryptionKey(opts.key === false ? false : { key: typeof opts.key === "string" ? opts.key : undefined });
 
-  let raw: any = {};
+  let raw: any;
   try {
     raw = (await database.fetch().catch(() => ({}))) || {};
   } catch {
@@ -97,8 +97,7 @@ export async function createAuthState(
       }
       return queued;
     }
-    let p: Promise<void>;
-    p = writeNow().finally(() => {
+    const p: Promise<void> = writeNow().finally(() => {
       if (writing === p) writing = null;
     });
     writing = p;

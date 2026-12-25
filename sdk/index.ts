@@ -32,14 +32,13 @@ import * as sessions from "./sessions.js";
 import * as cards from "./cards.js";
 import * as configModule from "./config.js";
 import { loadConfig } from "./config.js";
-import * as sessionManager from "./session-manager.js";
-import * as botModule from "./bot.js";
-import * as commands from "./commands/index.js";
-import type * as sessionTypes from "./session-types.js";
 
 const common = { anti, converter, cooldown, permission, proxy, queue };
 
-export function createPlatform(kind: string, opts: { iconsDir?: string } = {}): { kind: string } & Record<string, unknown> {
+export function createPlatform(
+  kind: string,
+  opts: { iconsDir?: string } = {}
+): { kind: string } & Record<string, unknown> {
   const k = String(kind || "").toLowerCase();
   if (k === "telegram" || k === "tg") return Object.assign({ kind: "telegram" }, telegram);
   if (k === "discord" || k === "dc") {
@@ -78,14 +77,53 @@ PlatformAny.sessions = sessions;
 PlatformAny.cards = cards;
 PlatformAny.config = configModule;
 
-export { Platform, define, defineBot, text, telegram, discord, voice, discordVoice, whatsapp, senders, core, common, verify, menu, runtime, i18n, scheduler, antidelete, buttons, wizard, session, airich, sessions, cards, loadConfig, content };
+export {
+  Platform,
+  define,
+  defineBot,
+  text,
+  telegram,
+  discord,
+  voice,
+  discordVoice,
+  whatsapp,
+  senders,
+  core,
+  common,
+  verify,
+  menu,
+  runtime,
+  i18n,
+  scheduler,
+  antidelete,
+  buttons,
+  wizard,
+  session,
+  airich,
+  sessions,
+  cards,
+  loadConfig,
+  content
+};
 export { ui } from "./discord.js";
 export const dcvoice = discordVoice;
 export const config = configModule;
 export { SessionManager, createSessionManager } from "./session-manager.js";
 export { AkanoBot, createBot } from "./bot.js";
-export { CommandRegistry, createCommandRegistry, CommandLoader, createCommandLoader } from "./commands/index.js";
-export type { SessionPlatform, SessionStatus, SessionInfo, SessionOptions, SessionManagerOptions, PlatformAdapter } from "./session-types.js";
+export {
+  CommandRegistry,
+  createCommandRegistry,
+  CommandLoader,
+  createCommandLoader
+} from "./commands/index.js";
+export type {
+  SessionPlatform,
+  SessionStatus,
+  SessionInfo,
+  SessionOptions,
+  SessionManagerOptions,
+  PlatformAdapter
+} from "./session-types.js";
 export type { IncomingMessage, IncomingMessageFields } from "./message.js";
 export { textOf, chatTypeOf } from "./message.js";
 export type { PreParsedCommand } from "./message.js";
@@ -93,15 +131,56 @@ export type { BotOptions, AddSessionOptions, PlatformHandle, BotCommands } from 
 export { qualifySessionId, parseSessionId, validateAccountId, isValidTransition } from "./session-types.js";
 export { scheduleTyping } from "./actions.js";
 export type { UnifiedActions } from "./actions.js";
-export { formatMarkdown, markdown, formatFor, escapeTelegramMarkdownV2, normalizeMarkdownFormat } from "./format.js";
+export {
+  formatMarkdown,
+  markdown,
+  formatFor,
+  escapeTelegramMarkdownV2,
+  normalizeMarkdownFormat
+} from "./format.js";
 export type { MarkdownFormat } from "./format.js";
-export { WebhookServer, createWebhookServer, verifyDiscordSignature, headerOf, readRequestBody } from "./webhook.js";
-export type { WebhookRequest, WebhookResponse, WebhookAdapter, WebhookServerOptions, WebhookBotLike } from "./webhook.js";
+export {
+  WebhookServer,
+  createWebhookServer,
+  verifyDiscordSignature,
+  headerOf,
+  readRequestBody
+} from "./webhook.js";
+export type {
+  WebhookRequest,
+  WebhookResponse,
+  WebhookAdapter,
+  WebhookServerOptions,
+  WebhookBotLike
+} from "./webhook.js";
 export { BroadcastEngine, createBroadcastEngine, isOptOutMessage, optOutKey } from "./broadcast.js";
-export type { BroadcastOptions, BroadcastRecipient, BroadcastMessage, BroadcastResult, BroadcastItemResult, BroadcastProgress, BroadcastBotLike } from "./broadcast.js";
+export type {
+  BroadcastOptions,
+  BroadcastRecipient,
+  BroadcastMessage,
+  BroadcastResult,
+  BroadcastItemResult,
+  BroadcastProgress,
+  BroadcastBotLike
+} from "./broadcast.js";
 export { TestBot, createTestBot, MemoryAdapter, createMemoryAdapter } from "./testing.js";
-export type { TestBotOptions, TestSendOptions, TestSendResult, TestIncomingInput, OutboxRecord, MemoryAdapterOptions } from "./testing.js";
-export type { CommandContext, CommandDefinition, CommandCategory, CommandMiddleware, CommandRegistryOptions, CommandMatch, CommandPlatform } from "./commands/types.js";
+export type {
+  TestBotOptions,
+  TestSendOptions,
+  TestSendResult,
+  TestIncomingInput,
+  OutboxRecord,
+  MemoryAdapterOptions
+} from "./testing.js";
+export type {
+  CommandContext,
+  CommandDefinition,
+  CommandCategory,
+  CommandMiddleware,
+  CommandRegistryOptions,
+  CommandMatch,
+  CommandPlatform
+} from "./commands/types.js";
 export type * from "./whatsapp.js";
 export type * from "./verify.js";
 export type * from "./menu.js";
@@ -116,10 +195,34 @@ export { Logger, createLogger, silentLogger } from "./logger.js";
 export type { LoggerOptions, LogLevel, LogRecord } from "./logger.js";
 export { PersistentStore, openStore } from "./store.js";
 export type { StoreOptions } from "./store.js";
-export { isEncrypted, encryptString, decryptString, encryptJSON, decryptJSON, resolveEncryptionKey } from "./crypto.js";
+export {
+  isEncrypted,
+  encryptString,
+  decryptString,
+  encryptJSON,
+  decryptJSON,
+  resolveEncryptionKey
+} from "./crypto.js";
 export type { EncryptionSetting } from "./crypto.js";
-export { isUnifiedContent, normalizeContent, unifiedText, buildTelegramContent, buildDiscordContent, buildWhatsAppContent, resolveMediaBuffer } from "./content.js";
-export type { UnifiedContent, ContentButton, UnifiedPoll, MediaSource, MediaKind, NormalizedContent, TelegramPayload, DiscordPayload } from "./content.js";
+export {
+  isUnifiedContent,
+  normalizeContent,
+  unifiedText,
+  buildTelegramContent,
+  buildDiscordContent,
+  buildWhatsAppContent,
+  resolveMediaBuffer
+} from "./content.js";
+export type {
+  UnifiedContent,
+  ContentButton,
+  UnifiedPoll,
+  MediaSource,
+  MediaKind,
+  NormalizedContent,
+  TelegramPayload,
+  DiscordPayload
+} from "./content.js";
 export { toSyncCommands, toTelegramCommands, toDiscordCommands, isSyncableCommand } from "./commands/sync.js";
 export type { SyncCommand, SyncCommandsOptions, DiscordSyncOptions, SyncResult } from "./commands/sync.js";
 export type { BotEvents, BotMetrics, BotHealth } from "./bot.js";

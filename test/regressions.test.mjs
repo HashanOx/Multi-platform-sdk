@@ -37,19 +37,27 @@ describe("serialize fixes", () => {
   const sock = { decodeJid: (j) => j, user: { id: "bot@s.whatsapp.net" }, getName: () => "bot" };
 
   it("keeps text empty for media without caption", async () => {
-    const m = await serializeM(sock, {
-      key: { id: "IMG1", remoteJid: "1@s.whatsapp.net", fromMe: false },
-      message: { imageMessage: { mimetype: "image/jpeg", url: "https://x" } }
-    }, {});
+    const m = await serializeM(
+      sock,
+      {
+        key: { id: "IMG1", remoteJid: "1@s.whatsapp.net", fromMe: false },
+        message: { imageMessage: { mimetype: "image/jpeg", url: "https://x" } }
+      },
+      {}
+    );
     assert.equal(typeof m.text, "string");
     assert.equal(m.text, "");
   });
 
   it("unwraps view-once / ephemeral containers", async () => {
-    const m = await serializeM(sock, {
-      key: { id: "VO1", remoteJid: "1@s.whatsapp.net", fromMe: false },
-      message: { viewOnceMessage: { message: { imageMessage: { mimetype: "image/jpeg" } } } }
-    }, {});
+    const m = await serializeM(
+      sock,
+      {
+        key: { id: "VO1", remoteJid: "1@s.whatsapp.net", fromMe: false },
+        message: { viewOnceMessage: { message: { imageMessage: { mimetype: "image/jpeg" } } } }
+      },
+      {}
+    );
     assert.equal(m.mtype, "imageMessage");
     assert.equal(m.msg.mimetype, "image/jpeg");
     assert.equal(m.text, "");
@@ -59,13 +67,22 @@ describe("serialize fixes", () => {
     const calls = [];
     const socket = {
       ...sock,
-      sendMessage: async (jid, content, opts) => { calls.push([jid, content, opts]); return { key: { id: "X" } }; },
-      reply: async () => { throw new Error("should not call reply for media"); }
+      sendMessage: async (jid, content, opts) => {
+        calls.push([jid, content, opts]);
+        return { key: { id: "X" } };
+      },
+      reply: async () => {
+        throw new Error("should not call reply for media");
+      }
     };
-    const m = await serializeM(socket, {
-      key: { id: "M1", remoteJid: "1@s.whatsapp.net", fromMe: false },
-      message: { conversation: "hi" }
-    }, {});
+    const m = await serializeM(
+      socket,
+      {
+        key: { id: "M1", remoteJid: "1@s.whatsapp.net", fromMe: false },
+        message: { conversation: "hi" }
+      },
+      {}
+    );
     await m.reply("my caption", { image: Buffer.from([1, 2, 3]) });
     assert.equal(calls.length, 1);
     assert.equal(calls[0][0], "1@s.whatsapp.net");
@@ -79,10 +96,18 @@ describe("telegram helper fixes", () => {
   it("passes strings (not payload objects) to profile methods", async () => {
     const calls = [];
     const api = {
-      setMyDescription: async (...a) => { calls.push(["desc", ...a]); },
-      setMyName: async (...a) => { calls.push(["name", ...a]); },
-      setMyShortDescription: async (...a) => { calls.push(["short", ...a]); },
-      setMessageReaction: async (...a) => { calls.push(["react", ...a]); }
+      setMyDescription: async (...a) => {
+        calls.push(["desc", ...a]);
+      },
+      setMyName: async (...a) => {
+        calls.push(["name", ...a]);
+      },
+      setMyShortDescription: async (...a) => {
+        calls.push(["short", ...a]);
+      },
+      setMessageReaction: async (...a) => {
+        calls.push(["react", ...a]);
+      }
     };
     await tg.setBio(api, "hello", "en");
     await tg.setName(api, "Bot", "en");
@@ -97,8 +122,14 @@ describe("telegram helper fixes", () => {
   it("sendLivePhoto passes two positional files and options last", async () => {
     const calls = [];
     const ctx = {
-      replyWithLivePhoto: async (...a) => { calls.push(a); },
-      api: { sendLivePhoto: async (...a) => { calls.push(a); } },
+      replyWithLivePhoto: async (...a) => {
+        calls.push(a);
+      },
+      api: {
+        sendLivePhoto: async (...a) => {
+          calls.push(a);
+        }
+      },
       chat: { id: 1 }
     };
     await tg.sendLivePhoto(ctx, "live-id", { photo: "photo-id", caption: "c" });
@@ -119,17 +150,31 @@ describe("whatsapp helper fixes", () => {
   });
 
   it("forwardInfo reads outer flags before inner message", () => {
-    assert.deepEqual(
-      wa.forwardInfo({ isForwarded: true, forwardScore: 4, message: { conversation: "x" } }),
-      { forwarded: true, score: 4 }
-    );
+    assert.deepEqual(wa.forwardInfo({ isForwarded: true, forwardScore: 4, message: { conversation: "x" } }), {
+      forwarded: true,
+      score: 4
+    });
   });
 
   it("watchPoll registers only one socket listener", () => {
     let count = 0;
-    const sock = { ev: { on: (ev, fn) => { count += 1; } } };
-    wa.watchPoll(sock, async () => null, () => {});
-    wa.watchPoll(sock, async () => null, () => {});
+    const sock = {
+      ev: {
+        on: (_ev, _fn) => {
+          count += 1;
+        }
+      }
+    };
+    wa.watchPoll(
+      sock,
+      async () => null,
+      () => {}
+    );
+    wa.watchPoll(
+      sock,
+      async () => null,
+      () => {}
+    );
     assert.equal(count, 1);
   });
 });
@@ -148,21 +193,39 @@ describe("discord poll helper", () => {
 describe("define fixes", () => {
   it("whatsapp ctx excludes the command/prefix when args provided", async () => {
     let got = null;
-    const p = sdk.define({ name: "ping", run: async (ctx) => { got = ctx; } });
-    await p.whatsapp.run({ text: ".ping foo bar", sender: "1@s.whatsapp.net", reply: async () => {} }, { args: ["foo", "bar"], command: "ping" });
+    const p = sdk.define({
+      name: "ping",
+      run: async (ctx) => {
+        got = ctx;
+      }
+    });
+    await p.whatsapp.run(
+      { text: ".ping foo bar", sender: "1@s.whatsapp.net", reply: async () => {} },
+      { args: ["foo", "bar"], command: "ping" }
+    );
     assert.equal(got.text, "foo bar");
     assert.deepEqual(got.args, ["foo", "bar"]);
   });
 
   it("defineBot exposes telegram/discord/whatsapp handlers", async () => {
-    const phase = sdk.defineBot({ name: "hello", desc: "hi", run: async (ctx) => { ctx.__called = true; return "ok"; } });
+    const phase = sdk.defineBot({
+      name: "hello",
+      desc: "hi",
+      run: async (ctx) => {
+        ctx.__called = true;
+        return "ok";
+      }
+    });
     assert.ok(phase.telegram && typeof phase.telegram.run === "function");
     assert.ok(phase.discord && typeof phase.discord.run === "function");
     assert.ok(phase.whatsapp && typeof phase.whatsapp.run === "function");
     const phase2 = sdk.defineBot({
       name: "echo",
       options: [{ name: "text", desc: "text", required: true }],
-      run: async (ctx) => { ctx.__args = ctx.args; return "done"; }
+      run: async (ctx) => {
+        ctx.__args = ctx.args;
+        return "done";
+      }
     });
     const ctx = { message: { text: "/echo hello world" }, reply: async () => {}, api: {} };
     await phase2.telegram.run(ctx);
@@ -195,7 +258,14 @@ describe("spam and detection fixes", () => {
   });
 
   it("SpamDetection keeps BANNED state through the RESET_TIMER window", async () => {
-    const spam = new sdk.common.cooldown.SpamDetection({ RESET_TIMER: 20, HOLD_TIMER: 5000, NOT_T: 2, HOLD_THRESHOLD: 99, PERM_T: 99, BAN_T: 3 });
+    const spam = new sdk.common.cooldown.SpamDetection({
+      RESET_TIMER: 20,
+      HOLD_TIMER: 5000,
+      NOT_T: 2,
+      HOLD_THRESHOLD: 99,
+      PERM_T: 99,
+      BAN_T: 3
+    });
     spam.detection("u");
     spam.detection("u");
     assert.equal(spam.detection("u").state, "BANNED");
@@ -206,7 +276,10 @@ describe("spam and detection fixes", () => {
   });
 
   it("permission strips device suffix from JIDs", () => {
-    assert.equal(sdk.common.permission.getPermission("12345:12@s.whatsapp.net", { owners: ["12345"] }), "owner");
+    assert.equal(
+      sdk.common.permission.getPermission("12345:12@s.whatsapp.net", { owners: ["12345"] }),
+      "owner"
+    );
   });
 });
 
@@ -254,7 +327,12 @@ describe("adapter message normalization", () => {
     const msgs = [];
     adapter.on("message", (m) => msgs.push(m));
     adapter.handleUpdate({
-      channel_post: { message_id: 7, text: "hello channel", date: 1700000000, chat: { id: -100, type: "channel", title: "Chan" } },
+      channel_post: {
+        message_id: 7,
+        text: "hello channel",
+        date: 1700000000,
+        chat: { id: -100, type: "channel", title: "Chan" }
+      },
       chat: { id: -100, type: "channel", title: "Chan" },
       api: { deleteMessage: async () => true }
     });
@@ -308,7 +386,9 @@ describe("adapter message normalization", () => {
         name: "Alice",
         text: "hi group",
         messageTimestamp: 1700000000,
-        reply: async (content) => { replies.push(content); }
+        reply: async (content) => {
+          replies.push(content);
+        }
       }
     });
     assert.equal(msgs.length, 1);

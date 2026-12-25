@@ -72,7 +72,11 @@ export class MemoryAdapter extends BaseAdapter {
     return `${prefix}-${++this.seq}`;
   }
 
-  private record(kind: OutboxRecord["kind"], chatId: string, extra: Partial<OutboxRecord> = {}): OutboxRecord {
+  private record(
+    kind: OutboxRecord["kind"],
+    chatId: string,
+    extra: Partial<OutboxRecord> = {}
+  ): OutboxRecord {
     const rec: OutboxRecord = {
       id: this.nextId("out"),
       platform: this.platform,
@@ -100,7 +104,11 @@ export class MemoryAdapter extends BaseAdapter {
   }
 
   private editTarget(chatId: string, messageId: string, content: unknown): OutboxRecord {
-    const rec = this.record("edit", chatId, { content, text: this.previewText(content), targetId: messageId });
+    const rec = this.record("edit", chatId, {
+      content,
+      text: this.previewText(content),
+      targetId: messageId
+    });
     const original = this.outbox.find((r) => r.id === messageId);
     if (original) {
       original.content = content;
@@ -176,7 +184,18 @@ export class MemoryAdapter extends BaseAdapter {
   }
 
   getCapabilities(): string[] {
-    return ["sendMessage", "reply", "edit", "typing", "react", "delete", "forward", "read", "syncCommands", "memory"];
+    return [
+      "sendMessage",
+      "reply",
+      "edit",
+      "typing",
+      "react",
+      "delete",
+      "forward",
+      "read",
+      "syncCommands",
+      "memory"
+    ];
   }
 
   /** Build a normalized incoming message without emitting it. */
@@ -329,8 +348,12 @@ export class TestBot {
   }
 
   /** Simulate an incoming message and run it through the bot's command dispatch. */
-  async send(textOrInput: string | TestSendOptions = "", overrides: TestSendOptions = {}): Promise<TestSendResult> {
-    const input: TestSendOptions = typeof textOrInput === "string" ? { text: textOrInput } : { ...textOrInput };
+  async send(
+    textOrInput: string | TestSendOptions = "",
+    overrides: TestSendOptions = {}
+  ): Promise<TestSendResult> {
+    const input: TestSendOptions =
+      typeof textOrInput === "string" ? { text: textOrInput } : { ...textOrInput };
     const merged: TestSendOptions = { ...input, ...overrides };
     const platform = (merged.platform || "telegram") as SessionPlatform;
     const adapter = this.adapters[platform];
@@ -350,7 +373,9 @@ export class TestBot {
   }
 
   /** Outbox records, optionally filtered by chat id and/or kind. */
-  outboxFor(filter: { chatId?: string; kind?: OutboxRecord["kind"]; platform?: SessionPlatform } = {}): OutboxRecord[] {
+  outboxFor(
+    filter: { chatId?: string; kind?: OutboxRecord["kind"]; platform?: SessionPlatform } = {}
+  ): OutboxRecord[] {
     return this.outbox.filter(
       (r) =>
         (filter.chatId === undefined || r.chatId === filter.chatId) &&

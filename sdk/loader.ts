@@ -26,11 +26,19 @@ function requireChain(): RequireFn {
   // Prefer the SDK's own install location so dependencies resolve no matter
   // what directory the bot process was started from.
   const bases: string[] = [];
-  try { bases.push(path.join(moduleDir(), "package.json")); } catch {}
-  try { bases.push(path.join(process.cwd(), "package.json")); } catch {}
-  try { if (process.argv[1]) bases.push(path.join(path.dirname(process.argv[1]), "package.json")); } catch {}
+  try {
+    bases.push(path.join(moduleDir(), "package.json"));
+  } catch {}
+  try {
+    bases.push(path.join(process.cwd(), "package.json"));
+  } catch {}
+  try {
+    if (process.argv[1]) bases.push(path.join(path.dirname(process.argv[1]), "package.json"));
+  } catch {}
   for (const base of bases) {
-    try { return createRequire(base) as unknown as RequireFn; } catch {}
+    try {
+      return createRequire(base) as unknown as RequireFn;
+    } catch {}
   }
   return createRequire(path.join(process.cwd(), "package.json")) as unknown as RequireFn;
 }
@@ -72,7 +80,9 @@ export function freshRequire(file: string): any {
   // edited files are really reloaded.
   try {
     const resolved = reqChain.resolve ? reqChain.resolve(file) : file;
-    try { if (reqChain.cache) delete reqChain.cache[resolved]; } catch {}
+    try {
+      if (reqChain.cache) delete reqChain.cache[resolved];
+    } catch {}
     return reqChain(resolved);
   } catch {
     const local = createRequire(file);

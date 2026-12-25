@@ -19,10 +19,18 @@ describe("antidelete", () => {
 
   it("watches import + delete events", () => {
     const handlers = {};
-    const conn = { on: (e, fn) => { handlers[e] = fn; } };
+    const conn = {
+      on: (e, fn) => {
+        handlers[e] = fn;
+      }
+    };
     let got = null;
-    sdk.antidelete.watchAntiDelete(conn, (stored) => { got = stored; });
-    handlers["import"]({ m: { key: { id: "k1" }, chat: "c", sender: "s", text: "secret", mtype: "conversation" } });
+    sdk.antidelete.watchAntiDelete(conn, (stored) => {
+      got = stored;
+    });
+    handlers["import"]({
+      m: { key: { id: "k1" }, chat: "c", sender: "s", text: "secret", mtype: "conversation" }
+    });
     handlers["message.delete"]({ id: "k1" });
     assert.equal(got.text, "secret");
     got = "kept";
@@ -33,8 +41,14 @@ describe("antidelete", () => {
   it("discord watcher skips bots", () => {
     let n = 0;
     let captured = null;
-    const client = { on: (e, fn) => { captured = fn; } };
-    sdk.antidelete.watchAntiDeleteDiscord(client, () => { n++; });
+    const client = {
+      on: (e, fn) => {
+        captured = fn;
+      }
+    };
+    sdk.antidelete.watchAntiDeleteDiscord(client, () => {
+      n++;
+    });
     captured({ id: "1", channel: { id: "c" }, author: { id: "b", bot: true }, content: "x" });
     assert.equal(n, 0);
     captured({ id: "2", channel: { id: "c" }, author: { id: "u" }, content: "hi" });
@@ -72,10 +86,18 @@ describe("buttons builder", () => {
   it("sends via platform targets", async () => {
     const b = sdk.buttons.buttons().setBody("Hi").addReply("a", "A");
     let tgSent = null;
-    await b.sendTelegram({ reply: async (t, ex) => { tgSent = [t, ex]; } });
+    await b.sendTelegram({
+      reply: async (t, ex) => {
+        tgSent = [t, ex];
+      }
+    });
     assert.equal(tgSent[0], "Hi");
     let dcSent = null;
-    await b.sendDiscord({ send: async (p) => { dcSent = p; } });
+    await b.sendDiscord({
+      send: async (p) => {
+        dcSent = p;
+      }
+    });
     assert.ok(dcSent.content.includes("Hi"));
   });
 });
@@ -89,7 +111,12 @@ describe("ads", () => {
 
   it("sends ad text", async () => {
     let sent = null;
-    const sock = { sendMessage: async (jid, c) => { sent = c; return {}; } };
+    const sock = {
+      sendMessage: async (jid, c) => {
+        sent = c;
+        return {};
+      }
+    };
     await sdk.sdk.whatsapp.sendAd(sock, "c", "Hello", { title: "T" });
     assert.equal(sent.text, "Hello");
     assert.equal(sent.contextInfo.externalAdReply.title, "T");
@@ -97,10 +124,16 @@ describe("ads", () => {
 });
 
 describe("wizard", () => {
-  const make = () => new sdk.wizard.Wizard([
-    { prompt: "Name?", key: "name" },
-    { prompt: "Age?", key: "age", parse: (t) => (/^\d+$/.test(t) ? { ok: true, value: Number(t) } : { ok: false, error: "Numbers only" }) }
-  ]);
+  const make = () =>
+    new sdk.wizard.Wizard([
+      { prompt: "Name?", key: "name" },
+      {
+        prompt: "Age?",
+        key: "age",
+        parse: (t) =>
+          /^\d+$/.test(t) ? { ok: true, value: Number(t) } : { ok: false, error: "Numbers only" }
+      }
+    ]);
 
   it("walks steps with validation", () => {
     const w = make();
@@ -114,8 +147,12 @@ describe("wizard", () => {
     const sent = [];
     const done = [];
     const r = new sdk.wizard.WizardRunner(make, {
-      send: async (k, t) => { sent.push([k, t]); },
-      onDone: async (k, d) => { done.push([k, d]); }
+      send: async (k, t) => {
+        sent.push([k, t]);
+      },
+      onDone: async (k, d) => {
+        done.push([k, d]);
+      }
     });
     await r.start("u1");
     assert.deepEqual(sent, [["u1", "Name?"]]);
@@ -134,7 +171,9 @@ describe("session", () => {
     const saved = {};
     const s = sdk.session.createSession({
       defaults: { xp: 0 },
-      save: async (id, d) => { saved[id] = d; }
+      save: async (id, d) => {
+        saved[id] = d;
+      }
     });
     assert.deepEqual(await s.get("u1"), { xp: 0 });
     await s.set("u1", { xp: 5 });

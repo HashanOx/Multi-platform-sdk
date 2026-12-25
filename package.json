@@ -62,48 +62,47 @@
     "templates"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
     "@cacheable/node-cache": "^1.7.2",
-    "@discordjs/opus": "^0.10.0",
-    "@discordjs/voice": "^0.19.2",
+    "@grammyjs/auto-retry": "^2.0.0",
+    "@grammyjs/files": "^1.1.0",
+    "@types/node": "^22.0.0",
     "@whiskeysockets/baileys": "v7.0.0-rc14",
     "awesome-phonenumber": "2.59.0",
     "baileys_helper": "^1.0.6",
     "chokidar": "4.0.3",
+    "discord.js": "^14.26.0",
     "dotenv": "^16.5.0",
-    "file-type": "16.5.2",
+    "file-type": "22.4.0",
     "fluent-ffmpeg": "2.1.3",
-    "form-data": "4.0.4",
+    "form-data": "4.0.7",
+    "grammy": "^1.46.0",
     "https-proxy-agent": "^5.0.1",
     "libsodium-wrappers": "^0.8.4",
     "mime-types": "3.0.1",
     "miniget": "4.2.3",
     "moment": "^2.31.0",
     "moment-timezone": "^0.6.0",
-    "mongodb": "6.21.0",
     "node-cron": "^4.2.1",
     "node-id3": "0.2.7",
     "node-webpmux": "^3.2.1",
+    "opusscript": "0.0.8",
     "pino": "^9.7.0",
     "qrcode-terminal": "^0.12.0",
     "rootpath": "^0.1.2",
-    "sharp": "0.35.4",
-    "syntax-error": "^1.4.0",
-    "grammy": "^1.46.0",
-    "@grammyjs/files": "^1.1.0",
-    "@grammyjs/auto-retry": "^2.0.0",
-    "discord.js": "^14.26.0",
-    "opusscript": "0.0.8",
-    "@types/node": "^22.0.0",
-    "typescript": "^5.6.0"
+    "sharp": "0.35.6",
+    "syntax-error": "^1.4.0"
   },
   "peerDependencies": {
     "better-sqlite3": "12.6.2",
     "ioredis": "5.6.0",
     "mysql2": "3.16.2",
-    "pg": "8.17.2"
+    "pg": "8.17.2",
+    "mongodb": ">=8.0.0",
+    "@discordjs/opus": "^0.10.0",
+    "@discordjs/voice": "^0.19.2"
   },
   "peerDependenciesMeta": {
     "better-sqlite3": {
@@ -117,19 +116,35 @@
     },
     "ioredis": {
       "optional": true
+    },
+    "mongodb": {
+      "optional": true
+    },
+    "@discordjs/opus": {
+      "optional": true
+    },
+    "@discordjs/voice": {
+      "optional": true
     }
   },
   "directories": {
     "lib": "lib"
   },
   "scripts": {
-    "test": "npm run build && node --test \"test/*.test.mjs\"",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:only": "node --test test/*.test.mjs",
+    "test:coverage": "npm run build && node --test --experimental-test-coverage --test-coverage-include=\"dist/cjs/sdk/**/*.js\" --test-coverage-lines=55 --test-coverage-functions=50 --test-coverage-branches=55 test/*.test.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.cjs.json",
+    "lint": "eslint sdk lib test bin index.ts eslint.config.mjs",
+    "lint:fix": "eslint sdk lib test bin index.ts eslint.config.mjs --fix",
+    "format": "prettier --write \"sdk/**/*.ts\" \"test/**/*.mjs\" \"bin/**/*.js\" \"index.ts\" \"eslint.config.mjs\"",
+    "format:check": "prettier --check \"sdk/**/*.ts\" \"test/**/*.mjs\" \"bin/**/*.js\" \"index.ts\" \"eslint.config.mjs\"",
+    "verify": "npm run lint && npm run format:check && npm run typecheck && npm run test:coverage",
+    "prepublishOnly": "npm run verify",
     "build": "npm run build:cjs && npm run build:esm && node -e \"require('fs').writeFileSync('dist/esm/package.json', JSON.stringify({ type: 'module' }))\"",
     "build:cjs": "tsc -p tsconfig.cjs.json",
     "build:esm": "tsc -p tsconfig.esm.json",
-    "prepare": "npm run build",
-    "test:only": "node --test \"test/*.test.mjs\""
+    "prepare": "npm run build"
   },
   "type": "commonjs",
   "bin": {
@@ -138,5 +153,16 @@
   "homepage": "https://github.com/HashanOx/sdk#readme",
   "bugs": {
     "url": "https://github.com/HashanOx/sdk/issues"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3",
+    "typescript": "^5.6.0",
+    "typescript-eslint": "^8.77.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

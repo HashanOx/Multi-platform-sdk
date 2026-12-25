@@ -54,8 +54,12 @@ export function saveStreamToFile(stream: Readable, filePath: string): Promise<vo
     const fail = (err: unknown) => {
       if (settled) return;
       settled = true;
-      try { stream.unpipe(ws); } catch {}
-      try { ws.destroy(); } catch {}
+      try {
+        stream.unpipe(ws);
+      } catch {}
+      try {
+        ws.destroy();
+      } catch {}
       fs.promises.unlink(filePath).catch(() => {});
       reject(err);
     };
@@ -83,11 +87,6 @@ export function getSpawnEnv(): NodeJS.ProcessEnv {
   }
   return env;
 }
-
-const DANGEROUS_FFMPEG_FLAGS = new Set([
-  "-i", "-f", "-protocol_whitelist", "-protocol_blacklist", "-allowed_extensions",
-  "-fflags", "-bsf", "-filter_complex", "-vf", "-af", "-map", "-c", "-codec"
-]);
 
 function validateFfmpegArgs(args: string[]): void {
   // Arguments are passed to spawn() as an array (no shell), so filter syntax
@@ -155,7 +154,8 @@ export async function ffmpeg(
     if (isStream) {
       await saveStreamToFile(bufferOrStream as Readable, tmp);
     } else {
-      if (!Buffer.isBuffer(bufferOrStream)) throw new Error("ffmpeg: input must be Buffer or Readable Stream");
+      if (!Buffer.isBuffer(bufferOrStream))
+        throw new Error("ffmpeg: input must be Buffer or Readable Stream");
       await fs.promises.writeFile(tmp, bufferOrStream);
     }
     tmpCreated = true;
@@ -210,7 +210,9 @@ export async function ffmpeg(
 }
 
 export function toPTT(buffer: Buffer, ext?: string): Promise<FfmpegResult> {
-  return ffmpeg(buffer, ["-vn", "-c:a", "libopus", "-b:a", "128k", "-vbr", "on"], ext, "ogg", { isAudio: true });
+  return ffmpeg(buffer, ["-vn", "-c:a", "libopus", "-b:a", "128k", "-vbr", "on"], ext, "ogg", {
+    isAudio: true
+  });
 }
 
 export function toAudio(buffer: Buffer, ext?: string): Promise<FfmpegResult> {
@@ -224,10 +226,20 @@ export function toAudio(buffer: Buffer, ext?: string): Promise<FfmpegResult> {
 }
 
 export function toVideo(buffer: Buffer, ext?: string): Promise<FfmpegResult> {
-  return ffmpeg(buffer, ["-c:v", "libx264", "-c:a", "aac", "-ab", "128k", "-ar", "44100", "-crf", "32", "-preset", "slow"], ext, "mp4");
+  return ffmpeg(
+    buffer,
+    ["-c:v", "libx264", "-c:a", "aac", "-ab", "128k", "-ar", "44100", "-crf", "32", "-preset", "slow"],
+    ext,
+    "mp4"
+  );
 }
 
-export function makeExif(packname?: string, author?: string, categories: string[] = [""], extra: Record<string, unknown> = {}): Buffer {
+export function makeExif(
+  packname?: string,
+  author?: string,
+  categories: string[] = [""],
+  extra: Record<string, unknown> = {}
+): Buffer {
   const json = {
     "sticker-pack-id": "sdk",
     "sticker-pack-name": packname || "Sticker",
@@ -242,36 +254,48 @@ export function makeExif(packname?: string, author?: string, categories: string[
   return exif;
 }
 
-export async function addExif(webpBuffer: Buffer, packname?: string, author?: string, categories: string[] = [""], extra: Record<string, unknown> = {}): Promise<Buffer> {
+export async function addExif(
+  webpBuffer: Buffer,
+  packname?: string,
+  author?: string,
+  categories: string[] = [""],
+  extra: Record<string, unknown> = {}
+): Promise<Buffer> {
   const img = new Image();
   await img.load(webpBuffer);
   img.exif = makeExif(packname, author, categories, extra);
   return (await img.save(null)) as Buffer;
 }
 
-function getMediaDuration(buffer: Buffer, ext?: string): Promise<number> {
-  return new Promise(async (resolve) => {
-    const tmpFile = path.join(TMP_DIR, `_dur_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.${ext}`);
+async function getMediaDuration(buffer: Buffer, ext?: string): Promise<number> {
+  const tmpFile = path.join(TMP_DIR, `_dur_${Date.now()}_${crypto.randomBytes(3).toString("hex")}.${ext}`);
+  try {
+    await fs.promises.mkdir(TMP_DIR, { recursive: true });
+    await fs.promises.writeFile(tmpFile, buffer);
+  } catch {
+    return 6;
+  }
+  try {
+    const out = await runFfprobe([
+      "-v",
+      "error",
+      "-show_entries",
+      "format=duration",
+      "-of",
+      "csv=p=0",
+      tmpFile
+    ]);
     try {
-      await fs.promises.mkdir(TMP_DIR, { recursive: true });
-      await fs.promises.writeFile(tmpFile, buffer);
-    } catch {
-      return resolve(6);
-    }
+      await fs.promises.unlink(tmpFile);
+    } catch {}
+    const dur = parseFloat(String(out).trim());
+    return isNaN(dur) ? 6 : Math.min(dur, 6);
+  } catch {
     try {
-      const out = await runFfprobe(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", tmpFile]);
-      try {
-        await fs.promises.unlink(tmpFile);
-      } catch {}
-      const dur = parseFloat(String(out).trim());
-      resolve(isNaN(dur) ? 6 : Math.min(dur, 6));
-    } catch {
-      try {
-        await fs.promises.unlink(tmpFile);
-      } catch {}
-      resolve(6);
-    }
-  });
+      await fs.promises.unlink(tmpFile);
+    } catch {}
+    return 6;
+  }
 }
 
 export async function sticker(buffer: Buffer, options: StickerOptions = {}): Promise<Buffer> {
@@ -292,9 +316,47 @@ export async function sticker(buffer: Buffer, options: StickerOptions = {}): Pro
   let args: string[];
   if (isAnimated) {
     const duration = await getMediaDuration(buffer, ext);
-    args = ["-y", "-i", inputFile, "-vcodec", "libwebp", "-vf", "scale=512:512:force_original_aspect_ratio=decrease,fps=15,pad=512:512:-1:-1:color=0x00000000,split[a][b];[a]palettegen=reserve_transparent=on:transparency_color=000000[p];[b][p]paletteuse", "-loop", "0", "-t", String(Math.min(duration, 6)), "-preset", "default", "-an", "-pix_fmt", "yuva420p", tmpOut];
+    args = [
+      "-y",
+      "-i",
+      inputFile,
+      "-vcodec",
+      "libwebp",
+      "-vf",
+      "scale=512:512:force_original_aspect_ratio=decrease,fps=15,pad=512:512:-1:-1:color=0x00000000,split[a][b];[a]palettegen=reserve_transparent=on:transparency_color=000000[p];[b][p]paletteuse",
+      "-loop",
+      "0",
+      "-t",
+      String(Math.min(duration, 6)),
+      "-preset",
+      "default",
+      "-an",
+      "-pix_fmt",
+      "yuva420p",
+      tmpOut
+    ];
   } else {
-    args = ["-y", "-i", inputFile, "-vcodec", "libwebp", "-vf", "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:-1:-1:color=0x00000000,split[a][b];[a]palettegen=reserve_transparent=on:transparency_color=000000[p];[b][p]paletteuse", "-lossless", "0", "-compression_level", "6", "-quality", "80", "-loop", "0", "-an", "-pix_fmt", "yuva420p", tmpOut];
+    args = [
+      "-y",
+      "-i",
+      inputFile,
+      "-vcodec",
+      "libwebp",
+      "-vf",
+      "scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:-1:-1:color=0x00000000,split[a][b];[a]palettegen=reserve_transparent=on:transparency_color=000000[p];[b][p]paletteuse",
+      "-lossless",
+      "0",
+      "-compression_level",
+      "6",
+      "-quality",
+      "80",
+      "-loop",
+      "0",
+      "-an",
+      "-pix_fmt",
+      "yuva420p",
+      tmpOut
+    ];
   }
   try {
     await runFfmpeg(args);
@@ -323,7 +385,12 @@ export interface ResizeOptions {
   proxy?: string;
 }
 
-export async function resize(input: Buffer | string, width?: number, height?: number, opts: ResizeOptions = {}): Promise<Buffer | null> {
+export async function resize(
+  input: Buffer | string,
+  width?: number,
+  height?: number,
+  opts: ResizeOptions = {}
+): Promise<Buffer | null> {
   try {
     const w = width || 300;
     const h = height || 300;

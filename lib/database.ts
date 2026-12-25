@@ -49,7 +49,7 @@ function jsonDriver(file: string): DatabaseDriver {
         const parsed = JSON.parse(raw);
         return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
       } catch (e: any) {
-        throw new Error(`Corrupt database file ${file}: ${e?.message || e}`);
+        throw new Error(`Corrupt database file ${file}: ${e?.message || e}`, { cause: e });
       }
     },
     async save(data) {

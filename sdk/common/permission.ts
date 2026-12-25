@@ -34,7 +34,7 @@ export class Notifier {
       const msg = this.queue.shift() as string;
       try {
         await this.sock?.sendMessage?.(this.ownerJid, { text: msg });
-      } catch {  }
+      } catch {}
       await new Promise((r) => setTimeout(r, 1000));
     }
     this.sending = false;
@@ -48,7 +48,9 @@ function normList(list: unknown): string[] {
 export type PermissionLevel = "owner" | "premium" | "admin" | "user";
 
 function bareId(value: unknown): string {
-  return String(value || "").split("@")[0].split(":")[0];
+  return String(value || "")
+    .split("@")[0]
+    .split(":")[0];
 }
 
 export function getPermission(sender: unknown, opts: PermissionOptions = {}): PermissionLevel {
@@ -91,7 +93,10 @@ export function isAdmin(sender: unknown, groupMetadata?: GroupMetadataLike | nul
   });
 }
 
-export function isBotAdmin(groupMetadata: GroupMetadataLike | null | undefined, sock?: { user?: { id?: string } } | null): boolean {
+export function isBotAdmin(
+  groupMetadata: GroupMetadataLike | null | undefined,
+  sock?: { user?: { id?: string } } | null
+): boolean {
   if (!groupMetadata?.participants) return false;
   const botJid = sock?.user?.id?.replace(/:\d+/, "") || "";
   return groupMetadata.participants.some((p) => {

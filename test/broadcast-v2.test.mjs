@@ -73,7 +73,10 @@ describe("BroadcastEngine v2 — concurrency", () => {
     const result = await engine.broadcast(recipients, "hi {chatId}");
     assert.equal(result.sent, 7);
     assert.equal(result.results.length, 7);
-    assert.deepEqual(result.results.map((r) => r.chatId), recipients.map((r) => r.chatId));
+    assert.deepEqual(
+      result.results.map((r) => r.chatId),
+      recipients.map((r) => r.chatId)
+    );
     assert.ok(maxInFlight >= 2, `expected parallel workers, max in flight was ${maxInFlight}`);
     assert.ok(maxInFlight <= 3, `concurrency exceeded: ${maxInFlight}`);
     assert.equal(bot.sent.length, 7);
@@ -162,7 +165,10 @@ describe("BroadcastEngine v2 — checkpoint / resume", () => {
     assert.equal(resumed.attempts, 1);
     assert.equal(second.results.find((r) => r.chatId === "2").resumed, undefined);
     // chat "1" was not sent again; "2" and "3" were
-    assert.deepEqual(bot.sent.map((s) => s.chatId), ["1", "2", "2", "3"]);
+    assert.deepEqual(
+      bot.sent.map((s) => s.chatId),
+      ["1", "2", "2", "3"]
+    );
 
     // A fresh job (no resume) sends everything again.
     const third = await engine.broadcast(recipients, "again", { stateFile });

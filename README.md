@@ -6,6 +6,11 @@
 
 Forked from *kutashiakanocanzy*
 
+[![CI](https://github.com/HashanOx/sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/HashanOx/sdk/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@hashan/sdk.svg)](https://www.npmjs.com/package/@hashan/sdk)
+[![node](https://img.shields.io/node/v/@hashan/sdk.svg)](https://www.npmjs.com/package/@hashan/sdk)
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+
 *CJS + ESM + `.d.ts`. Connection, session, plugins, serialize and media convert handled — you just write commands.*
 
 | Platform | Engine | Login |
@@ -44,17 +49,18 @@ Forked from *kutashiakanocanzy*
 - [Project Structure](#project-structure)
 - [Troubleshooting](#troubleshooting)
 - [TypeScript](#typescript)
+- [Development](#development)
 
 ## Requirements
 
 | Need | Detail |
 |---|---|
-| Node.js | `>= 20` |
+| Node.js | `>= 22` |
 | Media | `ffmpeg` + `ffprobe` in PATH (sticker, PTT, video, voice) |
 | WhatsApp | 1x QR scan (or pairing code), session auto-persist |
 | Telegram | Token from [@BotFather](https://t.me/BotFather), needs `grammy` |
 | Discord | Token from [Developer Portal](https://discord.com/developers), needs `discord.js`, intent `Guilds` minimum |
-| Optional DB | `better-sqlite3`, `ioredis`, `mysql2`, or `pg` (peer deps, install only what you use) |
+| Optional DB | `better-sqlite3`, `ioredis`, `mysql2`, `pg`, or `mongodb` (peer deps, install only what you use) |
 
 ## Install
 
@@ -67,6 +73,8 @@ npm install better-sqlite3   # sqlite://
 # npm install ioredis        # redis://
 # npm install mysql2         # mysql://
 # npm install pg             # postgres://
+# npm install mongodb        # mongodb://
+# npm install @discordjs/voice @discordjs/opus   # Discord voice helpers
 ```
 
 Build output is `dist/cjs` (require) + `dist/esm` (import) + `.d.ts`, built via `prepare` (`npm run build`).
@@ -1920,6 +1928,28 @@ const { Cooldown, Queue, resize, texted, reply, media, smsg, AIRichBuilder } = r
 ```
 
 Deep imports tetap didukung untuk development: `@hashan/sdk/lib/voip`, `@hashan/sdk/sdk/*`, `@hashan/sdk/lib/*`.
+
+## Development
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full guide. Quick reference:
+
+| Command | What it does |
+|---|---|
+| `npm run build` | Compile CJS + ESM + declarations into `dist/` |
+| `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
+| `npm run lint` / `npm run lint:fix` | ESLint over `sdk/`, `lib/`, `test/`, `bin/` |
+| `npm run format` / `npm run format:check` | Prettier for maintained sources (`sdk/`, `test/`, `bin/`) |
+| `npm test` | Build + all tests (`node --test`) |
+| `npm run test:coverage` | Tests + coverage gate for `dist/cjs/sdk` (lines ≥ 55%, functions ≥ 50%, branches ≥ 55%) |
+| `npm run verify` | lint + format check + typecheck + coverage — what CI runs |
+
+CI ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) runs lint, format
+check, typecheck, build and tests on Node 22 and 24, plus the coverage gate on
+Node 22. Releases are tag-driven (`v*`) via
+[`.github/workflows/publish.yml`](./.github/workflows/publish.yml) with npm
+provenance. Dependabot watches npm and GitHub Actions. See
+[CHANGELOG.md](./CHANGELOG.md) for release history and
+[SECURITY.md](./SECURITY.md) for vulnerability reporting and security notes.
 
 ## Limitations
 

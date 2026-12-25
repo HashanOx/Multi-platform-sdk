@@ -27,7 +27,7 @@ export interface BotPlugin {
 
 export function loadPlugins(dir: string): BotPlugin[] {
   const out: BotPlugin[] = [];
-  let files: string[] = [];
+  let files: string[];
   try {
     files = fs.readdirSync(dir).filter((f) => f.endsWith(".js"));
   } catch {
@@ -38,7 +38,7 @@ export function loadPlugins(dir: string): BotPlugin[] {
       const full = path.join(dir, f);
       const pl = freshRequire(full) as BotPlugin;
       if (pl && (pl.whatsapp || pl.telegram || pl.discord || pl.wa || pl.tg || pl.dc || pl.run)) out.push(pl);
-    } catch {  }
+    } catch {}
   }
   return out;
 }
@@ -158,7 +158,8 @@ export class Platform {
     const platform = String(this.opts.platform || "all").toLowerCase();
     if (platform === "telegram" || platform === "tg") return ["ready", "error", "message"];
     if (platform === "discord" || platform === "dc") return ["ready", "error", "message"];
-    if (platform === "whatsapp" || platform === "wa") return ["prepare", "ready", "connect", "error", "call", "reconnecting"];
+    if (platform === "whatsapp" || platform === "wa")
+      return ["prepare", "ready", "connect", "error", "call", "reconnecting"];
     return ["prepare", "ready", "connect", "error", "call", "reconnecting", "message"];
   }
 
@@ -168,7 +169,9 @@ export class Platform {
     for (const evt of Object.keys(this.events)) {
       if (translated.has(evt)) continue; // Platform.emit already dispatches these
       for (const fn of this.events[evt]) {
-        try { this.client.on(evt, fn); } catch {}
+        try {
+          this.client.on(evt, fn);
+        } catch {}
       }
     }
   }
@@ -179,7 +182,7 @@ export class Platform {
     if (this.client && typeof this.client.on === "function" && !new Set(this.translatedEvents()).has(evt)) {
       try {
         this.client.on(evt, fn);
-      } catch {  }
+      } catch {}
     }
     return this;
   }
@@ -192,7 +195,7 @@ export class Platform {
     if (this.client && typeof this.client.off === "function") {
       try {
         this.client.off(evt, fn);
-      } catch {  }
+      } catch {}
     }
     return this;
   }
@@ -201,7 +204,7 @@ export class Platform {
     for (const fn of this.events[evt] || []) {
       try {
         fn(data);
-      } catch {  }
+      } catch {}
     }
   }
 
@@ -231,7 +234,9 @@ export class Platform {
   }
 
   loadPlugins(): BotPlugin[] {
-    const dir = path.isAbsolute(this.opts.plugins_dir) ? this.opts.plugins_dir : path.join(process.cwd(), this.opts.plugins_dir);
+    const dir = path.isAbsolute(this.opts.plugins_dir)
+      ? this.opts.plugins_dir
+      : path.join(process.cwd(), this.opts.plugins_dir);
     this.plugins = loadPlugins(dir);
     return this.plugins;
   }
@@ -243,7 +248,14 @@ export class Platform {
     if (platform === "telegram") return this.startTelegram();
     if (platform === "discord") return this.startDiscord();
     if (platform === "whatsapp") return this.startWhatsapp();
-    const out: PlatformStartResult = { whatsapp: null, telegram: null, discord: null, wa: null, tg: null, dc: null };
+    const out: PlatformStartResult = {
+      whatsapp: null,
+      telegram: null,
+      discord: null,
+      wa: null,
+      tg: null,
+      dc: null
+    };
     const tasks: Promise<void>[] = [];
     tasks.push(
       this.startWhatsapp()
@@ -314,9 +326,13 @@ export class Platform {
   }
 
   async rejectCall(callId: string, callFrom: string): Promise<unknown> {
-    const client = this.client as { rejectCall?: (id: string, from: string) => Promise<unknown>; sock?: { rejectCall?: (id: string, from: string) => Promise<unknown> } | null } | null;
+    const client = this.client as {
+      rejectCall?: (id: string, from: string) => Promise<unknown>;
+      sock?: { rejectCall?: (id: string, from: string) => Promise<unknown> } | null;
+    } | null;
     if (client && typeof client.rejectCall === "function") return client.rejectCall(callId, callFrom);
-    if (client && client.sock && typeof client.sock.rejectCall === "function") return client.sock.rejectCall(callId, callFrom);
+    if (client && client.sock && typeof client.sock.rejectCall === "function")
+      return client.sock.rejectCall(callId, callFrom);
     if (client && !client.sock) throw new Error("WhatsApp socket is not connected yet.");
     throw new Error("No WhatsApp client started.");
   }
@@ -330,7 +346,10 @@ export class Platform {
   }
 
   watchPoll(fn: (key: any, tally: unknown, updates: unknown[]) => void): void {
-    const client = this.client as { watchPoll?: (fn: (key: any, tally: unknown, updates: unknown[]) => void) => void; sock?: unknown } | null;
+    const client = this.client as {
+      watchPoll?: (fn: (key: any, tally: unknown, updates: unknown[]) => void) => void;
+      sock?: unknown;
+    } | null;
     if (client && typeof client.watchPoll === "function") {
       if (!client.sock) throw new Error("WhatsApp socket is not connected yet.");
       return client.watchPoll(fn);
@@ -380,9 +399,14 @@ export class Platform {
         for (const n of namesOf(handler)) {
           try {
             bot.command(n, (ctx: unknown) => (handler.run as (...a: any[]) => unknown)(ctx));
-          } catch {  }
+          } catch {}
           if (!commands.some((c) => c.command === n)) {
-            commands.push({ command: n, description: String(pl.description || (handler as { description?: unknown }).description || n).slice(0, 256) });
+            commands.push({
+              command: n,
+              description: String(
+                pl.description || (handler as { description?: unknown }).description || n
+              ).slice(0, 256)
+            });
           }
         }
       }
@@ -423,7 +447,12 @@ export class Platform {
       const handler = (pl.discord || pl.dc) as PlatformPlugin | undefined;
       if (handler && typeof handler.run === "function") {
         const n = namesOf(handler)[0];
-        if (n) routes.push({ name: n, description: String(pl.description || handler.description || n).slice(0, 100), options: (handler as { options?: unknown[] }).options || [] });
+        if (n)
+          routes.push({
+            name: n,
+            description: String(pl.description || handler.description || n).slice(0, 100),
+            options: (handler as { options?: unknown[] }).options || []
+          });
       }
     }
     const byName: Record<string, PlatformPlugin> = {};
@@ -436,19 +465,25 @@ export class Platform {
         if (interaction.isChatInputCommand() && byName[interaction.commandName]) {
           await byName[interaction.commandName].run!(interaction);
         }
-      } catch {  }
+      } catch {}
       this.emit("message", interaction);
     });
     client.once("clientReady", async () => {
       try {
         if (this.opts.presence || this.opts.online) {
-          const data = typeof this.opts.presence === "object" && this.opts.presence !== null ? this.opts.presence : { status: "online" };
+          const data =
+            typeof this.opts.presence === "object" && this.opts.presence !== null
+              ? this.opts.presence
+              : { status: "online" };
           client.user.setPresence(data);
         }
         const rest = new REST().setToken(token);
-        const guilds = guildIds(this.opts.discord_guild_id ?? (this.extra as Record<string, unknown>).discordGuildId);
+        const guilds = guildIds(
+          this.opts.discord_guild_id ?? (this.extra as Record<string, unknown>).discordGuildId
+        );
         if (guilds.length) {
-          for (const gid of guilds) await rest.put(Routes.applicationGuildCommands(client.user.id, gid), { body: routes });
+          for (const gid of guilds)
+            await rest.put(Routes.applicationGuildCommands(client.user.id, gid), { body: routes });
         } else {
           await rest.put(Routes.applicationCommands(client.user.id), { body: routes });
         }

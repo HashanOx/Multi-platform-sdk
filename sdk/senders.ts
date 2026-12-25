@@ -1,7 +1,7 @@
 import { need } from "./loader.js";
 import fs from "node:fs";
 import crypto from "node:crypto";
-import FileType from "file-type";
+import { fileTypeFromBuffer } from "./common/filetype.js";
 import PhoneNumber from "awesome-phonenumber";
 import { sticker, resize as sdkResize } from "./common/converter.js";
 import { proxyFetch } from "./common/proxy.js";
@@ -73,11 +73,26 @@ async function mediaBuf(input: any): Promise<Buffer> {
   return Buffer.alloc(0);
 }
 
-export async function sendMessageModify(sock: any, jid: string, text: string, msg: any, options: any = {}): Promise<any> {
-  const { largeThumb = false, thumbnail = "", url = "", body = "", title = "", ads = false, isForwarded = false, type } = options;
+export async function sendMessageModify(
+  sock: any,
+  jid: string,
+  text: string,
+  msg: any,
+  options: any = {}
+): Promise<any> {
+  const {
+    largeThumb = false,
+    thumbnail = "",
+    url = "",
+    body = "",
+    title = "",
+    ads = false,
+    isForwarded = false,
+    type
+  } = options;
   if (type === "preview-link") {
     const rawThumb = url || thumbnail || "";
-    const thumbToUse = isUrl(rawThumb) ? rawThumb : (url || "");
+    const thumbToUse = isUrl(rawThumb) ? rawThumb : url || "";
     const messageOptions: any = {
       text,
       contextInfo: {
@@ -121,7 +136,16 @@ export async function sendMessageModify(sock: any, jid: string, text: string, ms
   return await sock.sendMessage(jid, messageOptions, { quoted: msg });
 }
 
-export async function sendMessageVerify(sock: any, jid: string, text: string, fakeName: any = "© Akano-Bot", options: any = {}, useAdReply = false, extra: any = {}, ephemeral: any = {}): Promise<any> {
+export async function sendMessageVerify(
+  sock: any,
+  jid: string,
+  text: string,
+  fakeName: any = "© Akano-Bot",
+  options: any = {},
+  useAdReply = false,
+  extra: any = {},
+  ephemeral: any = {}
+): Promise<any> {
   let jpegThumb: any = null;
   try {
     if (options && options.thumbnail) jpegThumb = await thumbOf(sock, options.thumbnail);
@@ -132,7 +156,7 @@ export async function sendMessageVerify(sock: any, jid: string, text: string, fa
   } else if (useAdReply && (fakeName === null || (fakeName && typeof fakeName === "object"))) {
     quotedFake = fakeName;
   } else {
-    const locName = typeof fakeName === "string" ? (fakeName || "© Akano-Bot") : (options.title || "© Akano-Bot");
+    const locName = typeof fakeName === "string" ? fakeName || "© Akano-Bot" : options.title || "© Akano-Bot";
     quotedFake = {
       key: {
         fromMe: false,
@@ -149,7 +173,15 @@ export async function sendMessageVerify(sock: any, jid: string, text: string, fa
     };
   }
   if (useAdReply) {
-    const { largeThumb = false, thumbnail = "", url = "", body = "", title = "", ads = false, isForwarded = false } = options;
+    const {
+      largeThumb = false,
+      thumbnail = "",
+      url = "",
+      body = "",
+      title = "",
+      ads = false,
+      isForwarded = false
+    } = options;
     const messageOptions: any = {
       text,
       contextInfo: {
@@ -171,25 +203,48 @@ export async function sendMessageVerify(sock: any, jid: string, text: string, fa
     };
     return await sock.sendMessage(jid, messageOptions, { quoted: quotedFake });
   }
-  return await sock.sendMessage(jid, {
-    text,
-    mentions: parseMentionOf(sock, text),
-    ...options
-  }, {
-    quoted: quotedFake,
-    ...ephemeral
-  });
+  return await sock.sendMessage(
+    jid,
+    {
+      text,
+      mentions: parseMentionOf(sock, text),
+      ...options
+    },
+    {
+      quoted: quotedFake,
+      ...ephemeral
+    }
+  );
 }
 
-export async function sendMessageModifyV2(sock: any, jid: string, text: string, fakeTitle: any, options: any = {}, extra: any = {}): Promise<any> {
+export async function sendMessageModifyV2(
+  sock: any,
+  jid: string,
+  text: string,
+  fakeTitle: any,
+  options: any = {},
+  extra: any = {}
+): Promise<any> {
   return sendMessageVerify(sock, jid, text, fakeTitle, options, true, extra);
 }
 
-export async function sendMessageVerifyV2(sock: any, jid: string, text: string, fakeName: any = "© Akano-Bot", options: any = {}): Promise<any> {
+export async function sendMessageVerifyV2(
+  sock: any,
+  jid: string,
+  text: string,
+  fakeName: any = "© Akano-Bot",
+  options: any = {}
+): Promise<any> {
   return sendMessageVerify(sock, jid, text, fakeName, options);
 }
 
-export async function sendProgress(sock: any, jid: string, text: string, quoted: any, options: any = {}): Promise<any> {
+export async function sendProgress(
+  sock: any,
+  jid: string,
+  text: string,
+  quoted: any,
+  _options: any = {}
+): Promise<any> {
   const steps = ["⬢⬡⬡⬡⬡⬡⬡⬡⬡⬡ 10%", "⬢⬢⬢⬡⬡⬡⬡⬡⬡⬡ 30%", "⬢⬢⬢⬢⬢⬡⬡⬡⬡⬡ 50%", "⬢⬢⬢⬢⬢⬢⬢⬢⬢⬢ 100%", text];
   try {
     const msg: any = await sock.sendMessage(jid, { text: "⬡⬡⬡⬡⬡⬡⬡⬡⬡⬡ 0%" }, { quoted });
@@ -200,13 +255,17 @@ export async function sendProgress(sock: any, jid: string, text: string, quoted:
         await sock.sendMessage(jid, { text: c, edit: msg.key });
       } catch {
         try {
-          await sock.relayMessage(jid, {
-            protocolMessage: {
-              key: msg.key,
-              type: 14,
-              editedMessage: { conversation: c }
-            }
-          }, {});
+          await sock.relayMessage(
+            jid,
+            {
+              protocolMessage: {
+                key: msg.key,
+                type: 14,
+                editedMessage: { conversation: c }
+              }
+            },
+            {}
+          );
         } catch {}
       }
     }
@@ -224,7 +283,8 @@ export async function sndAlb(sock: any, jid: string, medias: any[], options: any
     }
     if (!m || typeof m !== "object") return m;
     // Shorthand shapes: { image: urlOrBuffer }, { video: urlOrBuffer }, { url }, { data: { url } }
-    const inlineType = m.type || (m.video !== undefined ? "video" : m.image !== undefined ? "image" : undefined);
+    const inlineType =
+      m.type || (m.video !== undefined ? "video" : m.image !== undefined ? "image" : undefined);
     const inlineValue = m.video !== undefined ? m.video : m.image !== undefined ? m.image : undefined;
     if (inlineValue !== undefined) {
       if (Buffer.isBuffer(inlineValue)) {
@@ -251,7 +311,11 @@ export async function sndAlb(sock: any, jid: string, medias: any[], options: any
       };
     }
     if (m.data && m.data.url) {
-      return { type: m.type || (new RegExp("\\.(mp4|mov|avi)$", "i").test(m.data.url) ? "video" : "image"), data: m.data, caption: m.caption || "" };
+      return {
+        type: m.type || (new RegExp("\\.(mp4|mov|avi)$", "i").test(m.data.url) ? "video" : "image"),
+        data: m.data,
+        caption: m.caption || ""
+      };
     }
     return m;
   });
@@ -268,30 +332,42 @@ export async function sndAlb(sock: any, jid: string, medias: any[], options: any
   const delayMs = !isNaN(options.delay) ? options.delay : 500;
   const quoted = options.quoted || options.quotedMessage || null;
   const waUp = waUploadOf(sock);
-  const album: any = await baileys().generateWAMessageFromContent(jid, {
-    messageContextInfo: { messageSecret: new Uint8Array(crypto.randomBytes(32)) },
-    albumMessage: {
-      expectedImageCount: normalized.filter((media: any) => media.type === "image").length,
-      expectedVideoCount: normalized.filter((media: any) => media.type === "video").length,
-      ...(quoted && quoted.message ? {
-        contextInfo: {
-          remoteJid: quoted.key.remoteJid,
-          fromMe: quoted.key.fromMe,
-          stanzaId: quoted.key.id,
-          participant: quoted.key.participant || quoted.key.remoteJid,
-          quotedMessage: quoted.message || ""
-        }
-      } : {})
-    }
-  } as any, {} as any);
+  const album: any = await baileys().generateWAMessageFromContent(
+    jid,
+    {
+      messageContextInfo: { messageSecret: new Uint8Array(crypto.randomBytes(32)) },
+      albumMessage: {
+        expectedImageCount: normalized.filter((media: any) => media.type === "image").length,
+        expectedVideoCount: normalized.filter((media: any) => media.type === "video").length,
+        ...(quoted && quoted.message
+          ? {
+              contextInfo: {
+                remoteJid: quoted.key.remoteJid,
+                fromMe: quoted.key.fromMe,
+                stanzaId: quoted.key.id,
+                participant: quoted.key.participant || quoted.key.remoteJid,
+                quotedMessage: quoted.message || ""
+              }
+            }
+          : {})
+      }
+    } as any,
+    {} as any
+  );
   await sock.relayMessage(album.key.remoteJid, album.message, { messageId: album.key.id });
   for (const i in normalized) {
     const { type, data, caption: cap } = normalized[i];
     const useCaption = i === "0" ? caption || cap || "" : cap || "";
-    const img: any = await baileys().generateWAMessage(album.key.remoteJid, {
-      [type]: typeof data === "object" && data.url ? data : data,
-      ...(useCaption ? { caption: useCaption } : {})
-    } as any, { upload: waUp } as any).catch(() => null);
+    const img: any = await baileys()
+      .generateWAMessage(
+        album.key.remoteJid,
+        {
+          [type]: typeof data === "object" && data.url ? data : data,
+          ...(useCaption ? { caption: useCaption } : {})
+        } as any,
+        { upload: waUp } as any
+      )
+      .catch(() => null);
     if (!img || !img.message) continue;
     img.message.messageContextInfo = {
       messageSecret: new Uint8Array(crypto.randomBytes(32)),
@@ -306,7 +382,14 @@ export async function sndAlb(sock: any, jid: string, medias: any[], options: any
 export { sndAlb as sendAlbumMessage };
 export { sndAlb as sendAlbum };
 
-export async function sendVideoAsSticker(sock: any, jid: string, pathData: any, quoted: any, options: any = {}, ephemeral: any = {}): Promise<any> {
+export async function sendVideoAsSticker(
+  sock: any,
+  jid: string,
+  pathData: any,
+  quoted: any,
+  options: any = {},
+  ephemeral: any = {}
+): Promise<any> {
   const buff = await mediaBuf(pathData);
   if (!buff || buff.length === 0) throw new Error("Invalid media for sendVideoAsSticker");
   const meta = stickerMeta();
@@ -323,10 +406,21 @@ export async function sendVideoAsSticker(sock: any, jid: string, pathData: any, 
   return buffer;
 }
 
-export async function sendContact(sock: any, jid: string, data: any, quoted: any, options: any = {}, ephemeral: any = {}): Promise<any> {
-  let contactsInput: any[] = [];
+export async function sendContact(
+  sock: any,
+  jid: string,
+  data: any,
+  quoted: any,
+  options: any = {},
+  ephemeral: any = {}
+): Promise<any> {
+  let contactsInput: any[];
   if (Array.isArray(data) && data.length > 0 && typeof data[0] === "object" && !Array.isArray(data[0])) {
-    contactsInput = data.map((c: any) => [c.number || c.phone || c.id, c.name || c.displayName, c.about || c.status || ""]);
+    contactsInput = data.map((c: any) => [
+      c.number || c.phone || c.id,
+      c.name || c.displayName,
+      c.about || c.status || ""
+    ]);
   } else if (Array.isArray(data) && Array.isArray(data[0]) && typeof data[0] === "string") {
     contactsInput = data;
   } else if (Array.isArray(data) && typeof data[0] === "string" && typeof data[1] === "string") {
@@ -354,7 +448,7 @@ export async function sendContact(sock: any, jid: string, data: any, quoted: any
     const njid = number + "@s.whatsapp.net";
     let biz: any = {};
     try {
-      biz = await sock.getBusinessProfile(njid).catch(() => null) || {};
+      biz = (await sock.getBusinessProfile(njid).catch(() => null)) || {};
     } catch {}
     let displayPhone: string;
     try {
@@ -363,7 +457,18 @@ export async function sendContact(sock: any, jid: string, data: any, quoted: any
       displayPhone = "+" + number;
     }
     const esc = (s: any) => String(s == null ? "" : s).replace(new RegExp("\\n", "g"), "\\n");
-    let vcard = ["BEGIN:VCARD", "VERSION:3.0", "FN:" + esc(name), "ORG:" + esc(org), "TEL;type=CELL;type=VOICE;waid=" + number + ":" + displayPhone, "EMAIL;type=Email:" + esc(email), "URL;type=Website:" + esc(website), "ADR;type=Location:;;Unknown;;", "NOTE:" + esc(about || biz.description || ""), "END:VCARD"].join("\n");
+    let vcard = [
+      "BEGIN:VCARD",
+      "VERSION:3.0",
+      "FN:" + esc(name),
+      "ORG:" + esc(org),
+      "TEL;type=CELL;type=VOICE;waid=" + number + ":" + displayPhone,
+      "EMAIL;type=Email:" + esc(email),
+      "URL;type=Website:" + esc(website),
+      "ADR;type=Location:;;Unknown;;",
+      "NOTE:" + esc(about || biz.description || ""),
+      "END:VCARD"
+    ].join("\n");
     try {
       const ppUrl = await sock.profilePictureUrl(njid, "image").catch(() => null);
       if (ppUrl) {
@@ -374,25 +479,38 @@ export async function sendContact(sock: any, jid: string, data: any, quoted: any
       }
     } catch {}
     if (biz.description) {
-      vcard = vcard.replace("END:VCARD", "X-WA-BIZ-DESCRIPTION:" + esc(biz.description) + "\nX-WA-BIZ-NAME:" + esc(name) + "\nEND:VCARD");
+      vcard = vcard.replace(
+        "END:VCARD",
+        "X-WA-BIZ-DESCRIPTION:" + esc(biz.description) + "\nX-WA-BIZ-NAME:" + esc(name) + "\nEND:VCARD"
+      );
     }
     contacts.push({ displayName: name, vcard });
   }
   if (contacts.length === 0) throw new Error("No valid contacts");
   const { text: _text, caption: _caption, ...extraOptions } = options || {};
-  return sock.sendMessage(jid, {
-    ...extraOptions,
-    contacts: {
-      displayName: (contacts.length >= 2 ? contacts.length + " contacts" : contacts[0].displayName) || null,
-      contacts
+  return sock.sendMessage(
+    jid,
+    {
+      ...extraOptions,
+      contacts: {
+        displayName: (contacts.length >= 2 ? contacts.length + " contacts" : contacts[0].displayName) || null,
+        contacts
+      }
+    },
+    {
+      quoted,
+      ...ephemeral
     }
-  }, {
-    quoted,
-    ...ephemeral
-  });
+  );
 }
 
-export async function pollResult(sock: any, jid: string, pollData: any, quoted: any, options: any = {}): Promise<any> {
+export async function pollResult(
+  sock: any,
+  jid: string,
+  pollData: any,
+  quoted: any,
+  options: any = {}
+): Promise<any> {
   const name = pollData.name || pollData.title || "Poll Result";
   const votes = (pollData.votes || pollData.options || []).map((v: any) => ({
     name: v.name || v.optionName || v.text || "",
@@ -406,24 +524,39 @@ export async function pollResult(sock: any, jid: string, pollData: any, quoted: 
     }
   };
   try {
-    const msg: any = await baileys().generateWAMessage(jid, content, { upload: waUploadOf(sock), ...options });
+    const msg: any = await baileys().generateWAMessage(jid, content, {
+      upload: waUploadOf(sock),
+      ...options
+    });
     await sock.relayMessage(jid, msg.message, { messageId: msg.key.id });
     return msg;
   } catch {
     let txt = "*" + name + "*\n";
     votes.forEach((v: any, i: number) => {
-      txt += (i + 1) + ". " + v.name + ": " + v.voteCount + " votes\n";
+      txt += i + 1 + ". " + v.name + ": " + v.voteCount + " votes\n";
     });
     return await sock.sendMessage(jid, { text: txt.trim() }, { quoted });
   }
 }
 
-export async function sendPtv(sock: any, jid: string, media: any, quoted: any, options: any = {}): Promise<any> {
+export async function sendPtv(
+  sock: any,
+  jid: string,
+  media: any,
+  quoted: any,
+  options: any = {}
+): Promise<any> {
   const buffer = await mediaBuf(media);
   return await sock.sendMessage(jid, { video: buffer, ptv: true, ...options }, { quoted });
 }
 
-export async function copyNForward(sock: any, jid: string, msg: any, forceForward = false, options: any = {}): Promise<any> {
+export async function copyNForward(
+  sock: any,
+  jid: string,
+  msg: any,
+  forceForward = false,
+  options: any = {}
+): Promise<any> {
   if (options.readViewOnce) {
     const vtype = msg.message.viewOnceMessage?.message;
     const ptype = msg.message.viewOnceMessageV2?.message;
@@ -434,26 +567,35 @@ export async function copyNForward(sock: any, jid: string, msg: any, forceForwar
   const mtype = Object.keys(msg.message)[0];
   const cMsg: any = (baileys().proto as any).Message.fromObject(msg.message);
   const content = cMsg[mtype];
-  if (content && typeof content === "object" && content.contextInfo) cMsg[mtype].contextInfo = content.contextInfo;
-  if (forceForward && cMsg[mtype] && typeof cMsg[mtype] === "object") cMsg[mtype].contextInfo = {
-    ...(cMsg[mtype].contextInfo || {}),
-    forwardingScore: forceForward ? 1 : 0,
-    isForwarded: true
-  };
+  if (content && typeof content === "object" && content.contextInfo)
+    cMsg[mtype].contextInfo = content.contextInfo;
+  if (forceForward && cMsg[mtype] && typeof cMsg[mtype] === "object")
+    cMsg[mtype].contextInfo = {
+      ...(cMsg[mtype].contextInfo || {}),
+      forwardingScore: forceForward ? 1 : 0,
+      isForwarded: true
+    };
   await sock.relayMessage(jid, { [mtype]: cMsg[mtype] }, { messageId: msg.key.id, ...options });
   return msg;
 }
 
-export async function downloadAndSaveMediaMessage(sock: any, message: any, filename: string, attachExtension = true): Promise<string> {
+export async function downloadAndSaveMediaMessage(
+  sock: any,
+  message: any,
+  filename: string,
+  attachExtension = true
+): Promise<string> {
   const quoted = message.msg ? message.msg : message;
   const mime = (message.msg || message).mimetype || "";
-  const messageType = message.mtype ? message.mtype.replace(new RegExp("Message", "gi"), "") : mime.split("/")[0];
+  const messageType = message.mtype
+    ? message.mtype.replace(new RegExp("Message", "gi"), "")
+    : mime.split("/")[0];
   const stream = await baileys().downloadContentFromMessage(quoted, messageType as any);
   let buffer = Buffer.from([]);
   for await (const chunk of stream) {
     buffer = Buffer.concat([buffer, chunk as Buffer]);
   }
-  const type: any = await (FileType as any).fromBuffer(buffer).catch(() => null);
+  const type: any = await fileTypeFromBuffer(buffer);
   const trueFileName = attachExtension ? filename + "." + ((type && type.ext) || "bin") : filename;
   await fs.promises.writeFile(trueFileName, buffer);
   return trueFileName;
@@ -461,16 +603,20 @@ export async function downloadAndSaveMediaMessage(sock: any, message: any, filen
 
 export async function groupStatus(sock: any, jid: string, content: any, options: any = {}): Promise<any> {
   const waUp = waUploadOf(sock);
-  let msgContent: any = {};
+  let msgContent: any;
   const isPrivate = !!options.private;
   if (content && content.key && content.message) {
     const mtype = Object.keys(content.message)[0];
     const inner = content.message[mtype];
     try {
-      const msg: any = await baileys().generateWAMessage(jid, {
-        [mtype.replace("Message", "").toLowerCase()]: inner,
-        groupStatus: jid
-      } as any, { upload: waUp } as any);
+      const msg: any = await baileys().generateWAMessage(
+        jid,
+        {
+          [mtype.replace("Message", "").toLowerCase()]: inner,
+          groupStatus: jid
+        } as any,
+        { upload: waUp } as any
+      );
       await sock.relayMessage(jid, msg.message, { messageId: msg.key.id });
       return msg;
     } catch {
@@ -505,7 +651,7 @@ export async function groupStatus(sock: any, jid: string, content: any, options:
     }
     let mime = "";
     try {
-      const type: any = await (FileType as any).fromBuffer(buffer).catch(() => null);
+      const type: any = await fileTypeFromBuffer(buffer);
       mime = type?.mime || "";
     } catch {}
     if (new RegExp("image").test(mime)) {
@@ -563,8 +709,13 @@ export async function groupStatus(sock: any, jid: string, content: any, options:
     return msg;
   } catch (e) {
     try {
-      const msg2: any = await baileys().generateWAMessage("status@broadcast", msgContent, { upload: waUp } as any);
-      await sock.relayMessage("status@broadcast", msg2.message, { messageId: msg2.key.id, statusJidList: [jid] });
+      const msg2: any = await baileys().generateWAMessage("status@broadcast", msgContent, {
+        upload: waUp
+      } as any);
+      await sock.relayMessage("status@broadcast", msg2.message, {
+        messageId: msg2.key.id,
+        statusJidList: [jid]
+      });
       return msg2;
     } catch {
       throw e;
