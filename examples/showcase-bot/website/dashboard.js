@@ -201,13 +201,18 @@ class ShowcaseManager {
     bot.on("session:error", (data) => {
       const detail = data && (data.error || data.message);
       if (detail) {
-        this._log("error", `${data.sessionId || "session"}: ${truncate(detail, 240)}`, {
-          sessionId: data.sessionId
+        const text = String(detail);
+        if (data && data.sessionId && /pairing failed/i.test(text)) {
+          this._pairing.delete(data.sessionId);
+        }
+        this._log("error", `${(data && data.sessionId) || "session"}: ${truncate(text, 240)}`, {
+          sessionId: data && data.sessionId
         });
       }
     });
     bot.on("session:failed", (data) => {
       const error = data && data.error;
+      if (data && data.sessionId) this._pairing.delete(data.sessionId);
       this._log(
         "error",
         `${(data && data.sessionId) || "session"} failed${error ? `: ${truncate(error, 200)}` : ""}`,
@@ -338,14 +343,21 @@ class ShowcaseManager {
     if (!sid) return;
     const display = data.display;
     if (display === "pairing") {
-      const code = (data.code && String(data.code).toUpperCase()) || extractPairingCode(data.message);
+      const rawCode = (data.code && String(data.code).toUpperCase()) || extractPairingCode(data.message);
+      const code = String(rawCode || "")
+        .replace(/[^A-Z0-9]/g, "")
+        .toUpperCase();
       if (!code) return;
+      const formatted =
+        (data.formatted && String(data.formatted).toUpperCase()) ||
+        (code.match(/.{1,4}/g) || [code]).join("-");
       this._pairing.set(sid, {
         type: "pairing",
         code,
+        formatted,
         updatedAt: Date.now()
       });
-      this._log("info", `Pairing code for ${sid}: ${code}`, { sessionId: sid });
+      this._log("info", `Pairing code for ${sid}: ${formatted}`, { sessionId: sid });
       return;
     }
     if (display === "qr" && data.qr) {

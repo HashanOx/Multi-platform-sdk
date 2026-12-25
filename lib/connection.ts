@@ -93,6 +93,7 @@ export class Connection extends EventEmitter {
   private reconnectMaxMs = 30000;
   private connecting: Promise<unknown> | null = null;
   private watcher: any = null;
+  private handshakeReady = false;
 
   constructor(opts: ConnectionOptions = {}, extra: Record<string, unknown> = {}) {
     super();
@@ -176,7 +177,7 @@ export class Connection extends EventEmitter {
 
   private emitError(data: unknown): void {
     if (this.listenerCount("error") > 0) {
-      try { this.emitError(data); } catch {}
+      try { this.emit("error", data); } catch {}
       return;
     }
     try {
@@ -187,7 +188,16 @@ export class Connection extends EventEmitter {
 
   async connect(): Promise<unknown> {
     if (this.connecting) return this.connecting;
-    if (this.sock && !this.closed) return this.sock;
+    if (this.sock && !this.closed) {
+      try {
+        const ws: any = (this.sock as any).ws;
+        const dead =
+          ws && (ws.isClosed === true || (typeof ws.readyState === "number" && ws.readyState === 3));
+        if (!dead) return this.sock;
+      } catch {
+        return this.sock;
+      }
+    }
     this.closed = false;
     this.connecting = this.link().finally(() => {
       this.connecting = null;
@@ -204,6 +214,7 @@ export class Connection extends EventEmitter {
       }
     } catch {}
     this.sock = null;
+    this.handshakeReady = false;
     const pino = need("pino");
     const sessionDir = this.opts.session_dir;
     let state: any;
@@ -356,6 +367,42 @@ export class Connection extends EventEmitter {
     return sock;
   }
 
+  private wantsPairingCode(): boolean {
+    const p = (this.opts.pairing || {}) as PairingOptions;
+    const creds = this.sock && (this.sock as any).authState && (this.sock as any).authState.creds;
+    return !!(p.state && !(creds && creds.registered) && String(p.number || "").replace(/\D/g, ""));
+  }
+
+  private waitForPairingReady(sock: any): Promise<void> {
+    return new Promise((resolve) => {
+      if (this.handshakeReady) return resolve();
+      let done = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      function finish() {
+        if (done) return;
+        done = true;
+        try {
+          if (sock.ev && typeof sock.ev.off === "function") sock.ev.off("connection.update", onUpdate);
+          else if (sock.ev && typeof sock.ev.removeListener === "function") {
+            sock.ev.removeListener("connection.update", onUpdate);
+          }
+        } catch {}
+        clearTimeout(timer);
+        resolve();
+      }
+      function onUpdate(update: any) {
+        if (!update) return;
+        if (update.qr || update.connection === "open" || update.connection === "close") finish();
+      }
+      timer = setTimeout(finish, 10000);
+      try {
+        sock.ev.on("connection.update", onUpdate);
+      } catch {
+        finish();
+      }
+    });
+  }
+
   async maybePairing(sock: any, state: any): Promise<void> {
     const p = (this.opts.pairing || {}) as PairingOptions;
     if (!p.state || (state.creds && state.creds.registered)) return;
@@ -364,37 +411,27 @@ export class Connection extends EventEmitter {
       this.emitError({ message: "pairing.state is true but pairing.number is empty." });
       return;
     }
-    const waitOpen = () =>
-      new Promise<void>((resolve) => {
-        const start = Date.now();
-        const timer = setInterval(() => {
-          try {
-            if (sock.ws && sock.ws.readyState === 1) {
-              clearInterval(timer);
-              resolve();
-            } else if (Date.now() - start > 30000) {
-              clearInterval(timer);
-              resolve();
-            }
-          } catch {
-            clearInterval(timer);
-            resolve();
-          }
-        }, 500);
-      });
-    await waitOpen();
+    // The server's pair-device/QR frame means the Noise handshake is complete.
+    // Calling requestPairingCode earlier sends the IQ before transport is ready.
+    await this.waitForPairingReady(sock);
+    if (this.closed || this.sock !== sock) return;
     for (let i = 1; i <= 5; i++) {
+      if (this.closed || this.sock !== sock) return;
       try {
-        const code = await sock.requestPairingCode(number, p.code || undefined);
-        const formatted = (code && code.match(/.{1,4}/g) || [code]).join("-");
+        const rawCode = await sock.requestPairingCode(number, p.code || undefined);
+        if (this.closed || this.sock !== sock) return;
+        const code = String(rawCode || "").toUpperCase();
+        const formatted = code.match(/.{1,4}/g)?.join("-") || code;
         this.emit("prepare", {
           display: "pairing",
           message: "Pairing code: " + formatted,
-          code: formatted,
+          code,
+          formatted,
           number
         });
         return;
       } catch (e: any) {
+        if (this.closed || this.sock !== sock) return;
         if (i === 5) this.emitError({ message: "Pairing failed: " + ((e && e.message) || e) });
         else await new Promise((r) => setTimeout(r, 3000));
       }
@@ -405,12 +442,16 @@ export class Connection extends EventEmitter {
     void _state;
     const { connection, lastDisconnect, qr } = update || {};
     if (qr) {
-      try {
-        qrcode.generate(qr, { small: true });
-      } catch {  }
-      this.emit("prepare", { display: "qr", message: "Scan the QR code above.", qr });
+      this.handshakeReady = true;
+      if (!this.wantsPairingCode()) {
+        try {
+          qrcode.generate(qr, { small: true });
+        } catch {  }
+        this.emit("prepare", { display: "qr", message: "Scan the QR code above.", qr });
+      }
     }
     if (connection === "open") {
+      this.handshakeReady = true;
       this.reconnectAttempts = 0;
       if (this.reconnectTimer) {
         clearTimeout(this.reconnectTimer);
@@ -424,10 +465,13 @@ export class Connection extends EventEmitter {
     if (connection === "close") {
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code === (B.DisconnectReason && B.DisconnectReason.loggedOut)) {
+        this.sock = null;
         this.emitError({ message: "Logged out. Delete session_dir and scan again." });
         return;
       }
       if (this.closed) return;
+      this.sock = null;
+      this.handshakeReady = false;
       this.reconnectAttempts += 1;
       const delay = Math.min(this.reconnectMaxMs, this.reconnectBaseMs * 2 ** (this.reconnectAttempts - 1)) + Math.floor(Math.random() * 500);
       this.emit("reconnecting", { display: "reconnecting", message: `Connection closed (${code || "?"}). Retry ${this.reconnectAttempts} in ${delay}ms.` });

@@ -384,7 +384,7 @@ function renderPairing(session) {
       <button type="button" class="btn tiny ghost" data-copy="${escapeHtml(pairing.code)}">Copy code</button>
       <p class="pairing-help">Open WhatsApp → Linked devices → Link with phone number${
         session.phone ? ` for ${escapeHtml(session.phone)}` : ""
-      }, then enter this code. Restart the session for a fresh code.</p>
+      }, then enter these 8 characters (no dash). Restart the session for a fresh code.</p>
     </div>`;
   }
   if (pairing.type === "qr") {

@@ -203,12 +203,14 @@ describe("showcase website dashboard", () => {
     pairingAdapter.emit("prepare", {
       display: "pairing",
       message: "Pairing code: ABCD-EFGH",
-      code: "ABCD-EFGH"
+      code: "ABCDEFGH",
+      formatted: "ABCD-EFGH"
     });
     let state = await request("/api/state", { cookie: true });
     const support = state.json.sessions.find((session) => session.sessionId === "whatsapp:support");
     assert.equal(support.pairing.type, "pairing");
-    assert.equal(support.pairing.code, "ABCD-EFGH");
+    assert.equal(support.pairing.code, "ABCDEFGH");
+    assert.equal(support.pairing.formatted, "ABCD-EFGH");
 
     const qrAdapter = tb.bot.getSession("whatsapp:sales");
     assert.ok(qrAdapter);

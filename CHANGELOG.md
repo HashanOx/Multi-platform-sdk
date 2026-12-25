@@ -16,6 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pairing and management for WhatsApp, Telegram and Discord, with live status,
   logs, command sync and password authentication.
 
+### Fixed
+
+- **WhatsApp pairing code flow**: `Connection.maybePairing()` now waits for the
+  Baileys Noise handshake / `pair-device` frame instead of polling a
+  non-existent `sock.ws.readyState` (which added a 30 second delay and made
+  codes fail). Pairing-code mode also suppresses QR `prepare` events so the
+  dashboard keeps showing the code, and emits the raw 8-character code plus a
+  formatted display value.
+- **WhatsApp reconnect**: unexpected connection closes now clear the dead
+  socket before retrying, so reconnects work (including the server's
+  `restartRequired` close right after a successful pairing).
+- **WhatsApp error reporting**: `Connection.emitError()` emits the `error`
+  event instead of recursing and swallowing it, so pairing/session failures
+  surface in logs and the dashboard.
+
 ### Changed
 
 - License changed from MIT to **MPL-2.0**: `LICENSE` now contains the full
