@@ -1,7 +1,8 @@
-import type { PlatformAdapter } from "../session-types.js";
+import type { PlatformAdapter, SessionPlatform } from "../session-types.js";
 import type { IncomingMedia, DownloadedMedia } from "../message.js";
 
-export type CommandPlatform = "whatsapp" | "telegram" | "discord" | "all";
+/** `"all"` restricts nothing; any registered platform name is also accepted. */
+export type CommandPlatform = "all" | SessionPlatform | (string & {});
 
 /** Argument schema for a command (also used for Discord slash options). */
 export interface CommandOption {

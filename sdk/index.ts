@@ -2,15 +2,28 @@
 // SessionManager adapters) and free of legacy v1 modules, which live behind
 // `@hashan/sdk/legacy` and `@hashan/sdk/tools`.
 
-export { SessionManager, createSessionManager } from "./session-manager.js";
-export { qualifySessionId, parseSessionId, validateAccountId, isValidTransition } from "./session-types.js";
+export { SessionManager, createSessionManager, SESSION_LOCK_FILE } from "./session-manager.js";
+export {
+  BUILTIN_PLATFORMS,
+  PLATFORM_NAME_RE,
+  isBuiltinPlatform,
+  validatePlatformName,
+  qualifySessionId,
+  parseSessionId,
+  validateAccountId,
+  isValidTransition
+} from "./session-types.js";
 export type {
+  BuiltinSessionPlatform,
   SessionPlatform,
   SessionStatus,
   SessionInfo,
   SessionOptions,
   SessionManagerOptions,
-  PlatformAdapter
+  SessionLockOptions,
+  ReconnectPolicy,
+  PlatformAdapter,
+  PlatformAdapterFactory
 } from "./session-types.js";
 
 export { AkanoBot, createBot } from "./bot.js";
@@ -21,7 +34,8 @@ export type {
   BotCommands,
   BotEvents,
   BotMetrics,
-  BotHealth
+  BotHealth,
+  ShutdownInfo
 } from "./bot.js";
 
 export {
@@ -36,7 +50,13 @@ export {
   discordOptionType
 } from "./commands/index.js";
 export type { DefineCommandInput } from "./commands/index.js";
-export { toSyncCommands, toTelegramCommands, toDiscordCommands, isSyncableCommand } from "./commands/sync.js";
+export {
+  toSyncCommands,
+  toTelegramCommands,
+  toDiscordCommands,
+  toGenericCommands,
+  isSyncableCommand
+} from "./commands/sync.js";
 export type { SyncCommand, SyncCommandsOptions, DiscordSyncOptions, SyncResult } from "./commands/sync.js";
 export type {
   CommandContext,

@@ -115,8 +115,9 @@ function jsonResponse(status: number, body: unknown, headers?: Record<string, st
  * Tiny HTTP server that routes platform webhook POSTs to the matching
  * session adapter:
  *
- *   POST {basePath}/telegram/{accountId}  → TelegramAdapter.handleWebhook
- *   POST {basePath}/discord/{accountId}   → DiscordAdapter.handleWebhook
+ *   POST {basePath}/{platform}/{accountId} → adapter.handleWebhook
+ *        (e.g. /webhooks/telegram/{accountId}, /webhooks/discord/{accountId},
+ *        or any custom platform adapter that implements handleWebhook)
  *   GET  {basePath}/health                → { ok, sessions }
  *
  * You can also call `handleRequest()` yourself from Express/Fastify instead of
@@ -140,13 +141,14 @@ export class WebhookServer {
   /** Handle a parsed webhook request (no live HTTP server required). */
   async handleRequest(req: WebhookRequest): Promise<WebhookResponse> {
     const pathname = String(req.url || "/").split("?")[0];
-    const m = /(?:^|\/)(telegram|discord)\/([^/]+)\/?$/.exec(pathname);
+    const m = /(?:^|\/)([a-z][a-z0-9_-]{0,31})\/([^/]+)\/?$/.exec(pathname);
     if (!m) return jsonResponse(404, { ok: false, error: "not found" });
     const platform = m[1] as SessionPlatform;
     let accountId = m[2];
     try {
       accountId = decodeURIComponent(accountId);
     } catch {}
+    if (!accountId) return jsonResponse(404, { ok: false, error: "not found" });
     const sessionId = `${platform}:${accountId}`;
     const adapter = this.bot.getSession(sessionId) as WebhookAdapter | null;
     if (!adapter) return jsonResponse(404, { ok: false, error: `session not found: ${sessionId}` });

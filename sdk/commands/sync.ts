@@ -78,6 +78,7 @@ export interface SyncResult {
 
 export const TELEGRAM_COMMAND_RE = /^[a-z0-9_]{1,32}$/;
 export const DISCORD_COMMAND_RE = /^[a-z0-9_-]{1,32}$/;
+export const GENERIC_COMMAND_RE = /^[a-z0-9_-]{1,64}$/;
 
 export function isSyncableCommand(
   cmd: CommandDefinition,
@@ -130,6 +131,28 @@ export function toDiscordCommands(commands: CommandDefinition[], opts: SyncComma
   return out;
 }
 
+/**
+ * Convert registry command definitions to the generic `{ name, description }`
+ * menu payload used for custom platform adapters.
+ */
+export function toGenericCommands(
+  commands: CommandDefinition[],
+  platform: SessionPlatform,
+  opts: SyncCommandsOptions = {}
+): SyncCommand[] {
+  const seen = new Set<string>();
+  const out: SyncCommand[] = [];
+  for (const cmd of commands || []) {
+    if (!isSyncableCommand(cmd, platform, opts)) continue;
+    const name = String(cmd.name).toLowerCase();
+    if (!GENERIC_COMMAND_RE.test(name) || seen.has(name)) continue;
+    seen.add(name);
+    out.push({ name, description: descriptionOf(cmd).slice(0, 256) });
+    if (out.length >= 100) break;
+  }
+  return out;
+}
+
 /** Convert registry command definitions to the payload for a platform's command menu. */
 export function toSyncCommands(
   commands: CommandDefinition[],
@@ -138,5 +161,7 @@ export function toSyncCommands(
 ): SyncCommand[] {
   if (platform === "telegram") return toTelegramCommands(commands, opts);
   if (platform === "discord") return toDiscordCommands(commands, opts);
-  return [];
+  // WhatsApp has no slash-command menu; custom platforms receive generic menus.
+  if (platform === "whatsapp") return [];
+  return toGenericCommands(commands, platform, opts);
 }

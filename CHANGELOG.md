@@ -15,8 +15,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Showcase bot web control room (`examples/showcase-bot/website/`): multi-session
   pairing and management for WhatsApp, Telegram and Discord, with live status,
   logs, command sync and password authentication.
+- **Custom platform adapters**: `SessionManager#registerPlatform()`,
+  `sessions.customPlatforms`, `bot.registerPlatform()` and `bot.platform(name)`
+  let any `PlatformAdapter` work as a first-class platform. `SessionPlatform`
+  and `CommandPlatform` accept registered platform names, `parseSessionId()`
+  accepts custom names, command sync falls back to `toGenericCommands()` for
+  custom platforms, and `WebhookServer` routes
+  `POST /webhooks/:platform/:accountId` to any adapter implementing
+  `handleWebhook()`. Note: `SessionPlatform`/`CommandPlatform` accept custom
+  names, so consumers with an exhaustive `switch` over the old union should add
+  a default branch.
+- **Cross-process session locking**: active sessions hold
+  `<session dir>/.session.lock` (PID, hostname, process start marker, token,
+  timestamp) with exclusive creation, stale-lock recovery for dead PIDs,
+  recycled PIDs (same host) and old corrupt locks, and release on
+  stop/destroy/shutdown (configurable via `sessions.lock`). `recover()` reports
+  lock conflicts instead of taking over an active session.
+- **Automatic reconnect policy**: `sessions.reconnect` (enabled by default:
+  5 attempts, exponential backoff with jitter, 1s base / 30s max) restarts
+  sessions that enter unexpected `failed`/`offline` states or emit `error` /
+  throw from `connect()`. Attempts reset on `online`, cancel on manual stop or
+  adapter-driven `reconnecting`, never start sessions that were never started or
+  were explicitly stopped, and emit `reconnect` / `session:reconnect` events
+  (`scheduled`, `attempt`, `recovered`, `exhausted`). `maxDelayMs: 0` means no
+  delay and non-finite numeric options fall back to defaults.
+- **Graceful shutdown draining**: `bot.drain(timeoutMs?)` waits for in-flight
+  command dispatches before sessions stop; `bot.shutdown(timeoutMs?)` uses
+  `shutdownTimeoutMs` (default 5000 ms), emits a `shutdown` event with
+  `{ drained, activeDispatches }`, and logs when the drain times out.
+- Public API type tests (`test/types/public-api.ts` via `test/types.test.mjs`),
+  fixture-based adapter tests (`telegram`, `discord`, `whatsapp` payloads and
+  message actions), and tests for the previously excluded helper modules
+  (`senders`, `telegram`, `discord`, `exif`, `voip`); 307 tests total.
 
 ### Fixed
+
+- `SessionStatus` transitions now allow `offline -> reconnecting` so adapters
+  that report offline before reconnecting (e.g. Discord shard events) reflect
+  the real state.
+- Session metadata (`session.json`) is written atomically through a temporary
+  file + rename, preventing truncated metadata on a crash mid-write.
+- Reserved the custom platform name `all` to avoid colliding with the `"all"`
+  command-platform filter.
 
 - **WhatsApp pairing code flow**: `Connection.maybePairing()` now waits for the
   Baileys Noise handshake / `pair-device` frame instead of polling a
@@ -41,6 +81,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - License changed from MIT to **MPL-2.0**: `LICENSE` now contains the full
   Mozilla Public License 2.0 text, `package.json` reports `MPL-2.0`, and the
   README badge and package metadata test were updated.
+- Coverage gate now includes `sdk/telegram`, `sdk/discord`, `sdk/senders`,
+  `sdk/exif` and `sdk/voip` (no test exclusions) and is raised to lines ≥ 80%,
+  functions ≥ 78%, branches ≥ 68% (current ~84% / 82% / 72%).
+
+### Removed
+
+- Unused runtime dependencies with no references in the codebase:
+  `fluent-ffmpeg`, `form-data`, `libsodium-wrappers`, `mime-types`, `miniget`,
+  `node-id3` and `rootpath` (lockfile pruned; `npm audit` remains clean).
 
 ## [2.1.0] - 2026-12-25
 

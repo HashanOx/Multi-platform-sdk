@@ -21,5 +21,11 @@ export type {
   CommandPlatform,
   CommandOption
 } from "./types.js";
-export { toSyncCommands, toTelegramCommands, toDiscordCommands, isSyncableCommand } from "./sync.js";
+export {
+  toSyncCommands,
+  toTelegramCommands,
+  toDiscordCommands,
+  toGenericCommands,
+  isSyncableCommand
+} from "./sync.js";
 export type { SyncCommand, SyncCommandsOptions, DiscordSyncOptions, SyncResult } from "./sync.js";

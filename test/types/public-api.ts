@@ -1,0 +1,194 @@
+// Compile-only public API type tests. Run via test/types.test.mjs.
+import {
+  createBot,
+  SessionManager,
+  createSessionManager,
+  qualifySessionId,
+  parseSessionId,
+  validateAccountId,
+  validatePlatformName,
+  isBuiltinPlatform,
+  isValidTransition,
+  type BotEvents,
+  type BotHealth,
+  type BuiltinSessionPlatform,
+  type CommandContext,
+  type CommandDefinition,
+  type CommandPlatform,
+  type IncomingMessage,
+  type PlatformAdapter,
+  type PlatformAdapterFactory,
+  type ReconnectPolicy,
+  type SessionInfo,
+  type SessionLockOptions,
+  type SessionManagerOptions,
+  type SessionOptions,
+  type SessionPlatform,
+  type SessionStatus,
+  type ShutdownInfo
+} from "../../dist/cjs/index.js";
+
+class DemoAdapter implements PlatformAdapter {
+  readonly platform: SessionPlatform;
+  readonly sessionId: string;
+  readonly accountId: string;
+  readonly status: SessionStatus = "stopped";
+  private listeners = new Map<string, Array<(data: unknown) => void>>();
+
+  constructor(platform: SessionPlatform, sessionId: string, accountId: string, _opts: SessionOptions) {
+    this.platform = platform;
+    this.sessionId = sessionId;
+    this.accountId = accountId;
+  }
+
+  async initialize(): Promise<void> {}
+  async connect(): Promise<void> {}
+  async disconnect(): Promise<void> {}
+  async destroy(): Promise<void> {}
+  async sendMessage(chatId: string, content: unknown): Promise<unknown> {
+    return { chatId, content };
+  }
+  getCapabilities(): string[] {
+    return ["sendMessage"];
+  }
+  on(event: string, listener: (data: unknown) => void): void {
+    const list = this.listeners.get(event) || [];
+    list.push(listener);
+    this.listeners.set(event, list);
+  }
+  off(event: string, listener: (data: unknown) => void): void {
+    const list = this.listeners.get(event) || [];
+    this.listeners.set(
+      event,
+      list.filter((fn) => fn !== listener)
+    );
+  }
+}
+
+const demoFactory: PlatformAdapterFactory = (platform, sessionId, accountId, opts) =>
+  new DemoAdapter(platform, sessionId, accountId, opts);
+
+const lock: SessionLockOptions = { enabled: true, stealStale: true, staleMs: 30_000 };
+const reconnect: ReconnectPolicy = {
+  enabled: true,
+  maxAttempts: 5,
+  baseDelayMs: 500,
+  maxDelayMs: 10_000,
+  jitter: 0.2
+};
+const sessionOptions: SessionManagerOptions = {
+  dir: "./sessions",
+  customPlatforms: { slack: demoFactory },
+  lock,
+  reconnect
+};
+
+export async function typecheckPublicApi(): Promise<void> {
+  const bot = createBot({
+    sessions: { ...sessionOptions, directory: "./sessions" },
+    commands: { dir: "./commands", prefix: "!" },
+    prefix: "!",
+    shutdownTimeoutMs: 3000,
+    syncCommandsOnStart: true
+  });
+
+  // Custom platform handles and registration.
+  bot.registerPlatform("matrix", demoFactory);
+  const slack: PlatformAdapter = await bot.platform("slack").add({ id: "team1" });
+  const slackInfo: SessionInfo | undefined = bot.platform("slack").list()[0];
+  const status: SessionStatus | null = bot.platform("slack").status("team1");
+  const session: PlatformAdapter | null = bot.getSession("slack:team1");
+  const slackPlatform: SessionPlatform = "slack";
+  const builtin: BuiltinSessionPlatform = "discord";
+
+  // Session manager API.
+  const manager = createSessionManager(sessionOptions);
+  manager.registerPlatform("zulip", demoFactory);
+  const platformNames: SessionPlatform[] = manager.listPlatforms();
+  const manager2 = new SessionManager({ customPlatforms: { slack: demoFactory } });
+
+  // IDs / validation helpers.
+  const sessionId: string = qualifySessionId(slackPlatform, "team1");
+  const parsed = parseSessionId(sessionId);
+  const parsedPlatform: SessionPlatform | undefined = parsed?.platform;
+  const validId: boolean = validateAccountId("team1");
+  const validPlatform: boolean = validatePlatformName("slack");
+  const builtinCheck: boolean = isBuiltinPlatform("telegram");
+  const transition: boolean = isValidTransition("offline", "reconnecting");
+
+  // Command platform filters accept built-in and custom names.
+  const cmdPlatform: CommandPlatform = "slack";
+  const command: CommandDefinition = {
+    name: "hello",
+    description: "Says hello",
+    platform: ["all", "slack"],
+    execute: async (ctx: CommandContext) => {
+      const platform: SessionPlatform = ctx.platform;
+      const adapter: PlatformAdapter | null | undefined = ctx.adapter;
+      return ctx.reply(`${String(platform)} ${adapter ? "adapter" : "none"}`);
+    }
+  };
+  bot.commands.register(command, "general");
+
+  // Typed events including reconnect/shutdown.
+  bot.on("message", (msg: IncomingMessage) => {
+    const p: SessionPlatform = msg.platform;
+    return p;
+  });
+  bot.on("session:reconnect", (event) => {
+    const state: "scheduled" | "attempt" | "recovered" | "exhausted" = event.state;
+    const attempt: number | undefined = event.attempt;
+    return [state, attempt];
+  });
+  bot.on("shutdown", (event) => {
+    const drained: boolean = event.drained;
+    const active: number = event.activeDispatches;
+    return [drained, active];
+  });
+
+  // Lifecycle: drain + shutdown with timeout.
+  const drained: boolean = await bot.drain(1000);
+  await bot.shutdown(2500);
+
+  const health: BotHealth = bot.health();
+  const events: BotEvents["shutdown"] = { drained, activeDispatches: 0 };
+  const shutdownInfo: ShutdownInfo = events;
+  void [
+    slack,
+    slackInfo,
+    status,
+    session,
+    builtin,
+    manager2,
+    platformNames,
+    parsedPlatform,
+    validId,
+    validPlatform,
+    builtinCheck,
+    transition,
+    cmdPlatform,
+    health,
+    shutdownInfo
+  ];
+}
+
+// Type-level negative checks.
+export function typeErrors(): void {
+  // @ts-expect-error invalid session status
+  const badStatus: SessionStatus = "not-a-status";
+  // @ts-expect-error accountId is required on SessionOptions
+  const missingAccount: SessionOptions = { platform: "telegram" };
+  // @ts-expect-error lock must be boolean or options object
+  const badLock: SessionManagerOptions = { lock: "yes" };
+  // @ts-expect-error reconnect maxAttempts must be a number
+  const badReconnect: ReconnectPolicy = { maxAttempts: "five" };
+  void [badStatus, missingAccount, badLock, badReconnect];
+
+  void demoFactory;
+  void customPlatformCheck;
+}
+
+export const customPlatformCheck: { name: string; create: PlatformAdapterFactory } = {
+  name: "slack",
+  create: demoFactory
+};

@@ -18,7 +18,8 @@ import type {
   SessionInfo,
   SessionOptions,
   SessionManagerOptions,
-  PlatformAdapter
+  PlatformAdapter,
+  PlatformAdapterFactory
 } from "./session-types.js";
 import type { CommandContext, CommandRegistryOptions } from "./commands/types.js";
 import type { HelpOptions } from "./commands/registry.js";
@@ -43,6 +44,8 @@ export interface BotOptions {
   logSink?: (record: LogRecord) => void;
   /** Call `syncCommands()` automatically after `start()` brings sessions online. */
   syncCommandsOnStart?: boolean;
+  /** Max time (ms) to wait for in-flight commands during `shutdown()` (default `5000`). */
+  shutdownTimeoutMs?: number;
 }
 
 export type AddSessionOptions = Omit<SessionOptions, "accountId"> & {
@@ -127,6 +130,15 @@ export interface BotEvents {
     qr?: string;
     number?: string;
   };
+  "session:reconnect": {
+    sessionId: string;
+    state: "scheduled" | "attempt" | "recovered" | "exhausted";
+    attempt?: number;
+    attempts?: number;
+    delayMs?: number;
+    reason?: string;
+  };
+  shutdown: ShutdownInfo;
   "bot:error": { error: Error };
   error: Error;
   [event: string]: unknown;
@@ -140,6 +152,11 @@ export interface BotMetrics {
   unknownCommands: number;
   webhookRequests: number;
   errors: number;
+}
+
+export interface ShutdownInfo {
+  drained: boolean;
+  activeDispatches: number;
 }
 
 export interface BotHealth {
@@ -167,11 +184,20 @@ export class AkanoBot extends EventEmitter {
   private webhookServer: WebhookServer | null = null;
   private autoSyncOnStart: boolean;
   private counters: BotMetrics;
+  private shutdownTimeoutMs: number;
+  private activeDispatches = 0;
+  private drainWaiters: Array<{
+    resolve: (drained: boolean) => void;
+    timer: ReturnType<typeof setTimeout> | null;
+  }> = [];
+  private customHandles = new Map<string, PlatformHandle>();
 
   constructor(opts: BotOptions = {}) {
     super();
     this.startedAt = Date.now();
     this.autoSyncOnStart = !!(opts.syncCommandsOnStart ?? (opts.commands as any)?.syncOnStart);
+    const drainMs = Number(opts.shutdownTimeoutMs ?? 5000);
+    this.shutdownTimeoutMs = Number.isFinite(drainMs) ? Math.max(0, drainMs) : 5000;
     this.logger =
       opts.logger ||
       (opts.logLevel
@@ -192,7 +218,10 @@ export class AkanoBot extends EventEmitter {
       dir: sessionsDir,
       onEvent: opts.onEvent,
       adapterFactory: opts.sessions?.adapterFactory,
-      encryption: opts.sessions?.encryption
+      encryption: opts.sessions?.encryption,
+      customPlatforms: opts.sessions?.customPlatforms,
+      lock: opts.sessions?.lock,
+      reconnect: opts.sessions?.reconnect
     });
 
     const prefix = opts.commands?.prefix ?? opts.prefix ?? ".";
@@ -238,19 +267,9 @@ export class AkanoBot extends EventEmitter {
       sync: (o?: SyncCommandsOptions) => this.syncCommands(o)
     };
 
-    const makeHandle = (platform: SessionPlatform): PlatformHandle => ({
-      add: (o: AddSessionOptions) => this.addSession(platform, o),
-      start: (ref?: string) => this.start(this.resolveRef(platform, ref)),
-      stop: (ref?: string) => this.stop(this.resolveRef(platform, ref)),
-      destroy: (ref?: string) => this.destroy(this.resolveRef(platform, ref)),
-      restart: (ref?: string) => this.restart(this.resolveRef(platform, ref)),
-      get: (ref: string) => this.session.getSession(this.resolveRef(platform, ref)),
-      status: (ref: string) => this.session.getStatus(this.resolveRef(platform, ref)),
-      list: () => this.session.listSessions().filter((s) => s.platform === platform)
-    });
-    this.whatsapp = makeHandle("whatsapp");
-    this.telegram = makeHandle("telegram");
-    this.discord = makeHandle("discord");
+    this.whatsapp = this.createPlatformHandle("whatsapp");
+    this.telegram = this.createPlatformHandle("telegram");
+    this.discord = this.createPlatformHandle("discord");
 
     for (const evt of [
       "status",
@@ -264,6 +283,7 @@ export class AkanoBot extends EventEmitter {
       "destroyed",
       "stopped",
       "started",
+      "reconnect",
       "message_update"
     ]) {
       this.session.on(evt, (data: any) => {
@@ -321,6 +341,41 @@ export class AkanoBot extends EventEmitter {
     this.emit("bot:error", data);
   }
 
+  private createPlatformHandle(platform: SessionPlatform): PlatformHandle {
+    return {
+      add: (o: AddSessionOptions) => this.addSession(platform, o),
+      start: (ref?: string) => this.start(this.resolveRef(platform, ref)),
+      stop: (ref?: string) => this.stop(this.resolveRef(platform, ref)),
+      destroy: (ref?: string) => this.destroy(this.resolveRef(platform, ref)),
+      restart: (ref?: string) => this.restart(this.resolveRef(platform, ref)),
+      get: (ref: string) => this.session.getSession(this.resolveRef(platform, ref)),
+      status: (ref: string) => this.session.getStatus(this.resolveRef(platform, ref)),
+      list: () => this.session.listSessions().filter((s) => s.platform === platform)
+    };
+  }
+
+  /**
+   * Handle for any platform, including custom ones registered with
+   * `bot.registerPlatform()` / `sessions.customPlatforms`.
+   */
+  platform(name: SessionPlatform): PlatformHandle {
+    if (name === "whatsapp") return this.whatsapp;
+    if (name === "telegram") return this.telegram;
+    if (name === "discord") return this.discord;
+    let handle = this.customHandles.get(name);
+    if (!handle) {
+      handle = this.createPlatformHandle(name);
+      this.customHandles.set(name, handle);
+    }
+    return handle;
+  }
+
+  /** Register a custom platform adapter factory (see `SessionManager#registerPlatform`). */
+  registerPlatform(name: string, factory: PlatformAdapterFactory): this {
+    this.session.registerPlatform(name, factory);
+    return this;
+  }
+
   private async addSession(platform: SessionPlatform, opts: AddSessionOptions): Promise<PlatformAdapter> {
     const { id, auth, ...rest } = opts || ({} as AddSessionOptions);
     const accountId = String(rest.accountId || id || "");
@@ -345,6 +400,51 @@ export class AkanoBot extends EventEmitter {
 
   /** Dispatch a normalized incoming message through the command registry. */
   async dispatch(
+    msg: IncomingMessage
+  ): Promise<{ matched: boolean; result?: unknown; error?: Error } | null> {
+    if (!msg || !msg.message) return null;
+    if (this.shuttingDown) return null;
+    this.activeDispatches++;
+    try {
+      return await this.dispatchMessage(msg);
+    } finally {
+      this.finishDispatch();
+    }
+  }
+
+  private finishDispatch(): void {
+    this.activeDispatches = Math.max(0, this.activeDispatches - 1);
+    if (this.activeDispatches > 0) return;
+    const waiters = this.drainWaiters;
+    this.drainWaiters = [];
+    for (const waiter of waiters) {
+      if (waiter.timer) clearTimeout(waiter.timer);
+      waiter.resolve(true);
+    }
+  }
+
+  /**
+   * Wait for in-flight command dispatches to finish. Resolves `true` when all
+   * drained in time, `false` when the timeout elapsed first.
+   */
+  async drain(timeoutMs: number = this.shutdownTimeoutMs): Promise<boolean> {
+    if (this.activeDispatches === 0) return true;
+    const ms = Math.max(0, Number(timeoutMs) || 0);
+    if (ms === 0) return false;
+    return new Promise<boolean>((resolve) => {
+      const waiter: { resolve: (drained: boolean) => void; timer: ReturnType<typeof setTimeout> | null } = {
+        resolve,
+        timer: null
+      };
+      waiter.timer = setTimeout(() => {
+        this.drainWaiters = this.drainWaiters.filter((w) => w !== waiter);
+        resolve(false);
+      }, ms);
+      this.drainWaiters.push(waiter);
+    });
+  }
+
+  private async dispatchMessage(
     msg: IncomingMessage
   ): Promise<{ matched: boolean; result?: unknown; error?: Error } | null> {
     if (!msg || !msg.message) return null;
@@ -542,16 +642,24 @@ export class AkanoBot extends EventEmitter {
     await this.session.destroyAll();
   }
 
-  async shutdown(): Promise<void> {
+  async shutdown(timeoutMs: number = this.shutdownTimeoutMs): Promise<void> {
     this.shuttingDown = true;
     await this.closeWebhookServer();
+    const drained = await this.drain(timeoutMs);
+    if (!drained) {
+      this.logger.warn("shutdown drain timed out", { activeDispatches: this.activeDispatches });
+    }
+    try {
+      this.emit("shutdown", { drained, activeDispatches: this.activeDispatches });
+    } catch {}
     await this.session.shutdown();
   }
 
   /**
    * Start an HTTP server that receives platform webhooks and routes them to
-   * the matching session adapter (`/webhooks/telegram/:accountId`,
-   * `/webhooks/discord/:accountId`, `GET /webhooks/health`, `GET /webhooks/metrics`).
+   * the matching session adapter (`/webhooks/:platform/:accountId`, e.g.
+   * `/webhooks/telegram/:accountId`, `/webhooks/discord/:accountId`, plus
+   * `GET /webhooks/health` and `GET /webhooks/metrics`).
    */
   async startWebhookServer(
     opts: WebhookServerOptions = {}
@@ -583,9 +691,8 @@ export class AkanoBot extends EventEmitter {
 
   /**
    * Handle one webhook request yourself (for Express/Fastify/other HTTP
-   * frameworks). `req.url` must end with `/telegram/:accountId` or
-   * `/discord/:accountId`; for Discord pass the raw body string so the
-   * signature can be verified.
+   * frameworks). `req.url` must end with `/<platform>/:accountId`; for Discord
+   * pass the raw body string so the signature can be verified.
    */
   async handleWebhookRequest(req: WebhookRequest, opts: WebhookServerOptions = {}): Promise<WebhookResponse> {
     this.counters.webhookRequests++;
@@ -659,10 +766,7 @@ export class AkanoBot extends EventEmitter {
    * `setMyCommands` and Discord application slash commands.
    */
   async syncCommands(opts: SyncCommandsOptions = {}): Promise<SyncResult[]> {
-    const platforms =
-      opts.platforms && opts.platforms.length
-        ? opts.platforms
-        : (["whatsapp", "telegram", "discord"] as SessionPlatform[]);
+    const platforms = opts.platforms && opts.platforms.length ? opts.platforms : this.session.listPlatforms();
     const all = this.commands.registry.listCommands();
     const results: SyncResult[] = [];
     for (const session of this.session.listSessions()) {

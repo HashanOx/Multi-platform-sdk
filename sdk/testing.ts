@@ -347,13 +347,7 @@ export class TestBot {
   async start(platforms: SessionPlatform[] = this.platforms): Promise<this> {
     for (const platform of platforms) {
       if (this.adapters[platform]) continue;
-      const handle =
-        platform === "telegram"
-          ? this.bot.telegram
-          : platform === "discord"
-            ? this.bot.discord
-            : this.bot.whatsapp;
-      await handle.add({ id: this.accountId });
+      await this.bot.platform(platform).add({ id: this.accountId });
       await this.bot.start(`${platform}:${this.accountId}`);
     }
     return this;

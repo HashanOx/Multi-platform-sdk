@@ -288,6 +288,47 @@ bot.on("command", ({ command, ctx, result }) => {
 > `status` and `list`; when you have a single session on a platform you can omit
 > its id (`await bot.telegram.start()`).
 
+### Custom platforms
+
+Any adapter that implements `PlatformAdapter` (or extends `BaseAdapter`) can be
+registered as a new platform. The name becomes part of session IDs
+(`slack:team1`) and session directories, so it must match
+`/^[a-z][a-z0-9_-]{0,31}$/` and cannot be a built-in name.
+
+```javascript
+const { createBot, MemoryAdapter } = require('@hashan/sdk')
+
+class SlackAdapter extends MemoryAdapter {
+  // implement initialize/connect/disconnect/destroy/sendMessage/getCapabilities
+  // optionally handleWebhook(req), isBotAdmin(chatId), syncCommands(commands)
+}
+
+const bot = createBot({
+  sessions: {
+    dir: './sessions',
+    customPlatforms: {
+      slack: (platform, sessionId, accountId, opts) =>
+        new SlackAdapter(platform, sessionId, accountId)
+    }
+  }
+})
+
+// Or register later:
+// bot.registerPlatform('matrix', (platform, sessionId, accountId, opts) => adapter)
+
+await bot.platform('slack').add({ id: 'team1', token: 'xoxb-...' })
+bot.commands.register(
+  { name: 'hello', platform: 'slack', execute: (ctx) => ctx.reply(`hi on ${ctx.platform}`) },
+  'general'
+)
+await bot.platform('slack').start('team1')
+```
+
+Custom adapters can also implement `handleWebhook(req)` — the webhook server
+routes `POST /webhooks/<platform>/<accountId>` to any adapter that supports it,
+and `syncCommands()` converts commands to a generic `{ name, description }`
+menu via `toGenericCommands()` for platforms other than Telegram/Discord/WhatsApp.
+
 ### Session lifecycle states
 
 `stopped` → `starting` → `connecting` → `awaiting_auth` → `online` → (`reconnecting` | `offline` | `stopping` | `logged_out` | `failed`)
@@ -299,13 +340,16 @@ bot.on("command", ({ command, ctx, result }) => {
 | `bot.whatsapp.add(opts)` | Add a WhatsApp session (`id`/`accountId`, `session_dir`/`auth`) |
 | `bot.telegram.add(opts)` | Add a Telegram session (`id`, `token`) |
 | `bot.discord.add(opts)` | Add a Discord session (`id`, `token`) |
+| `bot.platform(name)` | Get a `PlatformHandle` for any built-in or custom platform |
+| `bot.registerPlatform(name, factory)` | Register a custom `PlatformAdapterFactory` |
 | `bot.start(sessionId?)` | Initialize + connect a session, or all stopped sessions when omitted |
 | `bot.stop(sessionId)` | Disconnect a session |
 | `bot.destroy(sessionId)` | Stop + remove a session (also deletes its persisted session directory — use `bot.stop()` to keep credentials) |
 | `bot.restart(sessionId)` | Stop + start a session |
 | `bot.stopAll()` | Disconnect all sessions |
 | `bot.destroyAll()` | Stop + remove all sessions |
-| `bot.shutdown()` | Graceful shutdown of all sessions |
+| `bot.drain(timeoutMs?)` | Wait for in-flight command dispatches to finish (`true` when drained) |
+| `bot.shutdown(timeoutMs?)` | Close webhook server, wait for in-flight commands, then stop all sessions (default drain timeout `5000` ms via `shutdownTimeoutMs`) |
 | `bot.getStatus(sessionId)` | Get session status |
 | `bot.getSession(sessionId)` | Get the platform adapter |
 | `bot.listSessions()` | List all session info |
@@ -323,6 +367,8 @@ bot.on("command", ({ command, ctx, result }) => {
 | `bot.on("command:executed" / "command:error", fn)` | Command finished successfully / with an error (includes `durationMs`) |
 | `bot.on("command:duration", fn)` | Every matched command's timing: `{ command, resolved, platform, sessionId, durationMs }` |
 | `bot.on("unknown", fn)` | A prefixed message named an unknown command |
+| `bot.on("session:reconnect", fn)` | Auto-reconnect lifecycle: `{ state: "scheduled" \| "attempt" \| "recovered" \| "exhausted", attempt?, delayMs?, reason? }` |
+| `bot.on("shutdown", fn)` | Shutdown began after draining: `{ drained, activeDispatches }` |
 
 Events are typed — `bot.on("message", msg => ...)` infers `IncomingMessage`, and
 `bot.on("command:executed", e => ...)` infers `{ command, resolved, ctx, result, durationMs }`
@@ -337,7 +383,7 @@ via the session's `prefix` option) and executes the matching command.
 
 | Field | Description |
 |---|---|
-| `msg.platform` | `"whatsapp" \| "telegram" \| "discord"` |
+| `msg.platform` | `"whatsapp" \| "telegram" \| "discord"` or a registered custom platform |
 | `msg.sessionId` / `msg.accountId` | `"platform:accountId"` / account id |
 | `msg.chat` | `{ id, type: "private" \| "group" \| "channel", name? }` |
 | `msg.sender` | `{ id, name, username? }` |
@@ -358,7 +404,7 @@ from a webhook). `bot.commands.parse(text)` uses the same parser the bot uses.
 
 | Option | Type | Description |
 |---|---|---|
-| `platform` | `"whatsapp" \| "telegram" \| "discord"` | Platform (default: `"whatsapp"`) |
+| `platform` | `"whatsapp" \| "telegram" \| "discord"` or a registered custom platform | Platform (default: `"whatsapp"`) |
 | `accountId` | string | Unique account identifier (alias: `id`) |
 | `token` | string | Bot token (Telegram, Discord) |
 | `session_dir` | string | Auth/session directory (alias: `auth`) |
@@ -368,9 +414,39 @@ from a webhook). `bot.commands.parse(text)` uses the same parser the bot uses.
 | `presence` | boolean \| object | Presence/activity status |
 
 Session metadata (`platform`, `accountId`, `token`, `prefix`, `pairing`, ...) is
-saved to `<sessions dir>/<platform>/<accountId>/session.json` (mode 0600) when
-a session is added, so `bot.recover()` can bring Telegram and Discord sessions
-back after a restart. On WhatsApp, `creds.json` is used as well.
+saved atomically to `<sessions dir>/<platform>/<accountId>/session.json` (mode
+0600) when a session is added, so `bot.recover()` can bring Telegram and Discord
+sessions back after a restart. On WhatsApp, `creds.json` is used as well.
+
+### Session manager options (`createBot({ sessions: ... })`)
+
+| Option | Type | Description |
+|---|---|---|
+| `dir` / `directory` | string | Root directory for session data |
+| `encryption` | boolean \| string \| object | Encrypt `session.json` and auth state at rest |
+| `customPlatforms` | `Record<string, PlatformAdapterFactory>` | Register custom adapters before recovery |
+| `lock` | boolean \| `{ enabled?, stealStale?, staleMs? }` | Cross-process session lock (default enabled) |
+| `reconnect` | boolean \| `{ enabled?, maxAttempts?, baseDelayMs?, maxDelayMs?, jitter? }` | Auto-reconnect policy for unexpected `failed`/`offline` states |
+| `adapterFactory` | `PlatformAdapterFactory` | Override adapter creation (used by tests/custom setups) |
+
+Active sessions hold `<sessions dir>/<platform>/<accountId>/.session.lock` (PID,
+host, process start marker, token, timestamp) so two processes cannot open the
+same account and corrupt credentials. Locks from dead PIDs or recycled PIDs on
+the same host, and old corrupt lock files, are removed automatically
+(`stealStale: false` disables that; `staleMs` handles unknown hosts). `stop()`,
+`destroy()` and `shutdown()` release the lock.
+
+Unexpected `failed`/`offline` states, adapter `error` events and plain
+`connect()` throws are retried with exponential backoff and jitter (`reconnect`
+defaults: 5 attempts, 1s base, 30s max, 0.2 jitter). `reconnecting`/`online`
+from the adapter cancels the timer, `stop()` cancels it too, and sessions that
+were never started or explicitly stopped are never auto-started. `reconnect`
+events report `scheduled`, `attempt`, `recovered` and `exhausted`. Pass
+`reconnect: false` to disable.
+
+During `shutdown()` (or `drain()`), in-flight command dispatches are allowed to
+finish (replies still go out before sessions stop) up to `shutdownTimeoutMs`
+(default `5000`).
 
 ## Unified Actions & Markdown
 
@@ -544,6 +620,7 @@ await bot.start("discord:main")
 |---|---|
 | `POST /webhooks/telegram/:accountId` | Telegram update → `telegram:accountId` session |
 | `POST /webhooks/discord/:accountId` | Discord interaction → `discord:accountId` session |
+| `POST /webhooks/:platform/:accountId` | Any custom adapter implementing `handleWebhook` |
 | `GET /webhooks/health` | `{ ok: true, sessions: [...] }` |
 
 Mount it in your own framework instead:
@@ -2027,7 +2104,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full guide. Quick reference:
 | `npm run lint` / `npm run lint:fix` | ESLint over `sdk/`, `lib/`, `legacy/`, `tools/`, `test/`, `bin/` |
 | `npm run format` / `npm run format:check` | Prettier for maintained sources (`sdk/`, `lib/`, `legacy/`, `tools/`, `test/`, `bin/`) |
 | `npm test` | Build + all tests (`node --test`) |
-| `npm run test:coverage` | Tests + coverage gate for `dist/cjs/sdk` (lines ≥ 70%, functions ≥ 70%, branches ≥ 65%; heavy platform helper modules excluded) |
+| `npm run test:coverage` | Tests + coverage gate for `dist/cjs/sdk` including platform helpers and tools (lines ≥ 80%, functions ≥ 78%, branches ≥ 68%) |
 | `npm run verify` | lint + format check + typecheck + coverage — what CI runs |
 
 CI ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) runs lint, format
