@@ -1,13 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { freshRequire, need } from "../loader.js";
-import type { CommandCategory } from "./types.js";
+import type { CommandDefinition } from "./types.js";
 import { CommandRegistry } from "./registry.js";
+import { commandFromExport } from "./define.js";
 
 export interface CommandLoaderOptions {
   dir?: string;
   registry?: CommandRegistry;
   watch?: boolean;
+  /** Also accept v1 plugin-style files (define/defineBot/plain plugin shape). Default true. */
+  compat?: boolean;
   onLoad?: (category: string, count: number) => void;
   onError?: (file: string, error: Error) => void;
 }
@@ -22,6 +25,7 @@ export class CommandLoader {
   private dir: string;
   private registry: CommandRegistry;
   private watch: boolean;
+  private compat: boolean;
   private onLoad?: (category: string, count: number) => void;
   private onError?: (file: string, error: Error) => void;
   private watcher: any = null;
@@ -31,6 +35,7 @@ export class CommandLoader {
     this.dir = path.resolve(opts.dir || path.join(process.cwd(), "commands"));
     this.registry = opts.registry || new CommandRegistry();
     this.watch = !!opts.watch;
+    this.compat = opts.compat !== false;
     this.onLoad = opts.onLoad;
     this.onError = opts.onError;
   }
@@ -86,15 +91,43 @@ export class CommandLoader {
     return { categories: cats.size, commands };
   }
 
-  private readCategory(file: string): CommandCategory | null {
+  private readExport(file: string): {
+    category: string;
+    description?: string;
+    commands: CommandDefinition[];
+    isCategory: boolean;
+  } | null {
     try {
-      const mod = freshRequire(file) as CommandCategory | { default: CommandCategory };
-      const cat = ((mod as { default?: CommandCategory }).default || mod) as CommandCategory;
-      if (!cat || !cat.category || !Array.isArray(cat.commands)) {
-        this.onError?.(file, new Error("Invalid category export"));
+      const mod = freshRequire(file) as any;
+      if (Array.isArray(mod)) {
+        return { category: path.basename(file, ".js"), commands: mod, isCategory: false };
+      }
+      const exp = mod && typeof mod === "object" ? mod : null;
+      if (!exp) {
+        this.onError?.(file, new Error("Invalid command export"));
         return null;
       }
-      return cat;
+      // Category file: `{ category, description?, commands: [...] }`
+      if (typeof exp.category === "string" && Array.isArray(exp.commands)) {
+        return {
+          category: exp.category,
+          description: exp.description,
+          commands: exp.commands as CommandDefinition[],
+          isCategory: true
+        };
+      }
+      if (this.compat) {
+        const converted = commandFromExport(exp, path.basename(file, ".js"));
+        if (converted) {
+          return {
+            category: converted.category,
+            commands: [converted.command],
+            isCategory: false
+          };
+        }
+      }
+      this.onError?.(file, new Error("Invalid category or command export"));
+      return null;
     } catch (e: any) {
       this.onError?.(file, e instanceof Error ? e : new Error(String(e)));
       return null;
@@ -102,13 +135,28 @@ export class CommandLoader {
   }
 
   private loadFile(file: string): { category: string; count: number } | null {
-    const cat = this.readCategory(file);
-    if (!cat) return null;
-    this.registry.registerCategory(cat);
-    const names = cat.commands.map((c) => String(c.name));
-    this.loaded.set(file, { category: cat.category, count: names.length, names });
-    this.onLoad?.(cat.category, cat.commands.length);
-    return { category: cat.category, count: cat.commands.length };
+    const parsed = this.readExport(file);
+    if (!parsed) return null;
+    let names: string[];
+    if (parsed.isCategory) {
+      this.registry.registerCategory({
+        category: parsed.category,
+        ...(parsed.description ? { description: parsed.description } : {}),
+        commands: parsed.commands
+      });
+      names = parsed.commands.map((c) => String(c.name));
+    } else {
+      names = [];
+      for (const command of parsed.commands) {
+        if (!command || !command.name) continue;
+        if (!this.registry.has(command.name)) this.registry.register(command, parsed.category);
+        names.push(String(command.name));
+      }
+      if (!names.length) return null;
+    }
+    this.loaded.set(file, { category: parsed.category, count: names.length, names });
+    this.onLoad?.(parsed.category, names.length);
+    return { category: parsed.category, count: names.length };
   }
 
   private reloadFile(file: string): void {

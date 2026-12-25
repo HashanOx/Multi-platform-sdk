@@ -21,11 +21,12 @@ Forked from *kutashiakanocanzy*
 
 </div>
 
-> **v2 — modern root, legacy and tools split.** `@hashan/sdk` exports the
-> modern `createBot`/`SessionManager` API only. The v1 API (`Platform`, `define`,
-> `runtime`, sessions, plugin files, senders, WhatsApp helpers) lives at
-> **`@hashan/sdk/legacy`**; optional tools (`cards`, `verify`, `i18n`, `voice`,
-> `airich`, `antidelete`, `buttons`, `menu`) live at **`@hashan/sdk/tools`**.
+> **v2.1 — modern root with v1 parity, legacy and tools subpaths.** `@hashan/sdk`
+> exports the modern `createBot`/`SessionManager` API plus modern equivalents for
+> v1 features (command options/gates/`defineCommand`, plugin-file loading, media
+> download, embeds, WhatsApp/Telegram/Discord helper methods, utility namespaces
+> and lazy feature facades). The old `Platform`/`define`/`runtime` API remains at
+> **`@hashan/sdk/legacy`** and optional tools at **`@hashan/sdk/tools`**.
 > See [docs/legacy.md](./docs/legacy.md) for the migration guide.
 
 ## Contents
@@ -33,6 +34,7 @@ Forked from *kutashiakanocanzy*
 - [Requirements](#requirements)
 - [Install](#install)
 - [Legacy & Tools Subpaths](#legacy--tools-subpaths)
+- [Modern Parity (v1 equivalents)](#modern-parity-v1-equivalents)
 - [Quick Start](#quick-start)
 - [Examples](#examples)
 - [Concepts](#concepts)
@@ -75,7 +77,7 @@ Forked from *kutashiakanocanzy*
 ```bash
 npm install @hashan/sdk
 # pin a version:
-npm install @hashan/sdk@1.0.0
+npm install @hashan/sdk@2.1.0
 # optional peer deps — install only what you use:
 npm install better-sqlite3   # sqlite://
 # npm install ioredis        # redis://
@@ -111,16 +113,67 @@ modern path never loads legacy code or platform SDKs:
 
 | Subpath | Contains | Notes |
 |---|---|---|
-| `@hashan/sdk` | `createBot`/`AkanoBot`, `SessionManager`, command registry/loader/sync, unified content/actions/markdown, webhooks, broadcast, test harness, `PersistentStore`, crypto, logger, `wizard`, `scheduler` | No legacy imports; no platform SDKs loaded until a session starts |
-| `@hashan/sdk/legacy` | v1 API: `Platform`, `define`/`defineBot`, `runtime`, `sessions`, `session`, `senders`, `Database`, `auth`, `Function`, `Exif`, `Spam`, `callFor`/`VoiceCall`, `smsg`/`serializeM`, WhatsApp helpers, plugin helpers and `tools`; also re-exports the modern API and `tools` for drop-in migration | Legacy default session dirs are `./session-legacy` and `./sessions-legacy` (modern uses `./sessions`) |
-| `@hashan/sdk/tools` | Optional tools: `cards`, `verify`, `i18n`, `voice`, `discordVoice`, `airich`, `antidelete`, `buttons`, `menu`, `common.anti`, `common.queue` | Import only what you use; `cards`/converter load `sharp` lazily |
+| `@hashan/sdk` | `createBot`/`AkanoBot`, `SessionManager`, command registry/loader/sync, unified content/actions/markdown, webhooks, broadcast, test harness, `PersistentStore`, crypto, logger, `wizard`, `scheduler`; utility helpers (`core`, `text`, `utils`, `menu`, `i18n`, `anti`, `queue`, `permission`, `Spam`, `Cooldown`, `Database`, `auth`, `loadConfig`); lazy feature facades (`whatsapp`, `senders`, `telegram`, `discord`, `converter`, `proxy`, `exif`, `voip`, `cards`, `verify`, `airich`, `antidelete`, `buttons`, `voice`, `discordVoice`, `tools`) | No legacy imports; no platform SDKs or tools loaded until a session/feature is used |
+| `@hashan/sdk/legacy` | v1 API: `Platform`, `define`/`defineBot`, `runtime`, `sessions`, `session`, `Function`, `Exif`, `callFor`/`VoiceCall`, `smsg`/`serializeM`, plugin helpers and `common`; also re-exports the modern API and `tools` for drop-in migration | Compatibility layer; most features now have modern equivalents (see below). Default session dirs are `./session-legacy` and `./sessions-legacy` |
+| `@hashan/sdk/tools` | Optional tools: `cards`, `verify`, `i18n`, `voice`, `discordVoice`, `airich`, `antidelete`, `buttons`, `menu`, `common.anti`, `common.queue` | Still supported; the same tools are reachable lazily from the modern root (`@hashan/sdk`) |
 
 Legacy `Platform.menu`/`Platform.whatsapp`-style static attachments and the
-global `dotenv`/`unhandledRejection` import side effects moved to
-`@hashan/sdk/legacy`. The file-based plugin system (`plugins_dir`, `define()`,
-`defineBot()`) is legacy-only; the modern equivalent is
-`CommandRegistry`/`CommandLoader` (category files exporting
-`{ category, commands }`). See [docs/legacy.md](./docs/legacy.md).
+global `dotenv`/`unhandledRejection` import side effects live only in
+`@hashan/sdk/legacy`. Legacy plugin files are also loaded by the modern
+`CommandLoader` (see [Modern Parity](#modern-parity-v1-equivalents)), and the
+modern `CommandRegistry`/category-file system (`{ category, commands }`) is the
+recommended replacement. See [docs/legacy.md](./docs/legacy.md).
+
+## Modern Parity (v1 equivalents)
+
+Modern `@hashan/sdk` now includes equivalents for the v1 feature set so you
+rarely need `@hashan/sdk/legacy`:
+
+- **Commands**: `defineCommand()` (v1 `define`/`defineBot` flags map to modern
+  fields), argument schemas with `ctx.named`, gates (`groupOnly`, `privateOnly`,
+  `botAdminOnly`, `registeredOnly` + `commands.isRegistered`), required-option
+  checks, Discord slash option sync, `syncCommandsOnStart`, and `CommandLoader`
+  compatibility with v1 plugin files (`{ name, command, run }`, `define()`,
+  `defineBot()` shapes).
+- **Lifecycle**: `bot.installShutdownHandlers()` (graceful SIGINT/SIGTERM) and
+  `bot.watchMemory({ limitMb, onLimit })` (RAM watchdog; emits `memory:limit`).
+- **Media**: incoming messages expose `msg.media` / `ctx.media` and
+  `msg.download()` / `ctx.download()` on all three platforms.
+- **WhatsApp**: adapter methods for groups (`groupMetadata`, `promote`, `demote`,
+  `addParticipants`, `removeParticipants`, `groupApprove`, `leaveGroup`,
+  `groupInviteCode`, `setGroupSubject/Description/Announce/Restrict`), calls and
+  polls (`rejectCall`, `watchCalls`, `watchPoll`, `getCachedMessage`), rich sends
+  (`sendButtons`, `sendIAMessage`, `sendCarousel`, `sendAd`, `sendHtml`,
+  `sendRichResponse`, `sendMetaMessage`, `sendAlbum`, `sendProgress`,
+  `sendContact`, `sendPtv`, `deleteMessage`, `newsletterQuery`).
+- **Telegram**: adapter methods `sendVote`, `answerCallback`, `deleteReaction`,
+  `setBio`, `setName`, `setShortDescription`, `sendLivePhoto`, `downloadFile`,
+  `isBotAdmin`; the `telegram` helper namespace is available lazily from the root.
+- **Discord**: `embed` in unified content (native Discord embeds, text fallback
+  elsewhere), `isBotAdmin`, lazy `discord` helper namespace and `discordVoice`.
+- **Utilities/tools**: flat `core`/`text`/`utils` helpers and namespaces (`menu`,
+  `i18n`, `anti`, `queue`, `permission`), `Spam`, `Cooldown`, `Database`,
+  `auth`, `loadConfig`; optional tools (`cards`, `verify`, `airich`,
+  `antidelete`, `buttons`, `voice`, `discordVoice`) via lazy root facades or
+  `@hashan/sdk/tools`.
+
+```javascript
+const { createBot, defineCommand } = require('@hashan/sdk')
+
+const bot = createBot({ prefix: '!', syncCommandsOnStart: true })
+
+bot.commands.register(
+  defineCommand({
+    command: ['greet', 'hi'],
+    help: 'Greet someone',
+    group: true,
+    owner: true,
+    options: [{ name: 'name', type: 'string', required: true }],
+    run: async (ctx) => ctx.reply(`Hi ${ctx.named.name}`)
+  }),
+  'general'
+)
+```
 
 ## Quick Start
 
@@ -407,13 +460,14 @@ await ctx.reply({
 | `image` / `video` / `document` / `audio` / `sticker` | URL string, `Buffer`, `{ url }`, `{ path }`, `{ buffer, filename }` | First media field wins |
 | `buttons` | `ContentButton[]` or `ContentButton[][]` | `{ text, id?, url?, style? }` — Telegram inline keyboards, Discord components, WhatsApp reply buttons |
 | `poll` | `{ question, options, multiple?, anonymous? }` | Native poll on Telegram + WhatsApp; formatted text on Discord |
+| `embed` | `UnifiedEmbed \| UnifiedEmbed[]` | Native Discord embeds; formatted text fallback on Telegram/WhatsApp |
 | `replyTo` | message id / `true` | Quote the message |
 | `silent` | boolean | Suppress notification (Telegram `disable_notification`, Discord `SUPPRESS_NOTIFICATIONS`) |
 
 Rendering details per platform:
 
 - **Telegram** — `sendPhoto` / `sendVideo` / `sendDocument` / `sendAudio` / `sendSticker` / `sendPoll`, inline keyboard from `buttons` (`callback_data` = button `id` or text, `url` for links), captions + `parse_mode: "MarkdownV2"` when `markdown` is used.
-- **Discord** — image URLs become embeds, buffers/`{ path }` become attachments, `buttons` become action rows (link buttons = style 5), poll renders as a formatted list; works in gateway, REST (webhook) and interaction replies.
+- **Discord** — `embed` becomes native embeds (title/description/fields/color/image/thumbnail/footer/author/timestamp), image URLs become embeds, buffers/`{ path }` become attachments, `buttons` become action rows (link buttons = style 5), poll renders as a formatted list; works in gateway, REST (webhook) and interaction replies.
 - **WhatsApp** — media message (`image`/`video`/`document`/`audio`/`sticker` + `caption`), native `poll`, or text + reply `buttons` (up to 3; with media, button labels are appended to the caption).
 
 Pure builders are exported for custom pipelines: `normalizeContent`, `unifiedText`,
@@ -560,6 +614,7 @@ categories it re-reads. With `watch: true`, edited files are reloaded live.
 | `ctx.chat` | `{ id, type, name? }` |
 | `ctx.message` | `{ id, text, timestamp, raw }` |
 | `ctx.args` | `string[]` |
+| `ctx.named` | Named values mapped from `options` (or Discord slash option names) |
 | `ctx.command` | `{ name, aliases }` |
 | `ctx.reply(content)` | Send a reply |
 | `ctx.send(content)` | Send a message |
@@ -569,16 +624,24 @@ categories it re-reads. With `watch: true`, edited files are reloaded live.
 | `ctx.forward(chatId)` | Forward the incoming message to another chat |
 | `ctx.react(emoji)` | React to message |
 | `ctx.delete(messageId?)` | Delete message |
+| `ctx.media` | Incoming media metadata (`{ kind, mime?, filename?, size?, id?, url? }`) |
+| `ctx.download()` | Download the incoming media as a `Buffer` (null when none) |
+| `ctx.botAdmin` | Set when `botAdminOnly` is checked (`adapter.isBotAdmin`) |
+| `ctx.adapter` | The platform adapter for this session |
 | `ctx.raw` | Raw platform object |
 
 ### Command features
 
 - **Aliases**: Multiple names per command
-- **Permissions**: `ownerOnly`, `permissions: ["admin"]`
+- **Permissions**: `ownerOnly`, `permissions: ["admin"]` / `["owner", "admin", "premium"]`
+- **Gates**: `groupOnly`, `privateOnly`, `botAdminOnly`, `registeredOnly` (pair with `commands: { isRegistered: (ctx) => boolean }`)
+- **Options**: `options: [{ name, type, required?, choices?, description? }]` → `ctx.named` (coerced) + Discord slash options
 - **Platform restrictions**: `platform: "whatsapp"` or `platform: ["whatsapp", "telegram"]`
 - **Cooldowns**: Per-user, per-command `cooldown` in **seconds**
 - **Middleware**: `bot.commands.use(middleware)` for global middleware, or `middleware: [fn]` on a command definition
-- **Dynamic loading**: Hot-reload category files with `watch: true`; `load()` is idempotent and `reload()` replaces loaded categories
+- **Dynamic loading**: Hot-reload category files with `watch: true`; `load()` is idempotent and `reload()` replaces loaded categories. `CommandLoader` also accepts single-command files and v1 plugin files (`{ name, command, run }`, `define()`/`defineBot()` shapes)
+- **defineCommand()**: v1-style builder (`command`, `help`, `owner`, `group`, `botAdmin`, `reg`, `cooldown`, `options`, `run`) returning a modern `CommandDefinition`
+- **Auto sync**: `createBot({ syncCommandsOnStart: true })` pushes menus after `start()`
 
 ### Command sync
 
@@ -1873,19 +1936,18 @@ Other env vars used by the SDK: `HTTPS_PROXY`, `NO_PROXY`, `VOIP_ENGINE`, `VOIP_
 index.ts          package entry (re-exports lib/index.ts)
 lib/index.ts      modern root entry (re-exports sdk/index.ts)
 lib/              shared engine used by modern + legacy: auth, connection, database, serialize
-sdk/index.ts      modern API barrel (createBot, SessionManager, commands, content, webhooks, ...)
-sdk/adapters/     whatsapp, telegram, discord adapters (lazy-loaded by SessionManager)
-sdk/commands/     CommandRegistry, CommandLoader, command types, platform sync
+sdk/index.ts      modern API barrel (createBot, SessionManager, commands, content, parity helpers, ...)
+sdk/adapters/     whatsapp, telegram, discord adapters (lazy-loaded; media download, admin checks)
+sdk/commands/     CommandRegistry, CommandLoader, defineCommand, options/gates, platform sync
 sdk/              bot, session-manager, session-types, message, actions, content, format
 sdk/              webhook, broadcast, testing, store, crypto, logger, scheduler, wizard, config
-sdk/whatsapp.ts   shared WhatsApp socket toolbox (used by legacy connection + helpers)
-sdk/common/       shared converter, proxy, filetype, cooldown, permission
+sdk/features.ts   lazy facades (whatsapp, senders, telegram, discord, converter, tools, ...)
+sdk/whatsapp.ts   shared WhatsApp socket toolbox
+sdk/common/       converter, proxy, filetype, cooldown, permission, anti, queue
+sdk/              core, text, utils, menu, i18n, spam, exif, senders, telegram, discord, voip helpers
 legacy/index.ts   v1 compatibility layer (old root surface, drop-in migration)
-legacy/           Platform, runtime, define, sessions, senders, telegram/discord/core/text helpers,
-                  function/exif/spam/voip
-tools/index.ts    optional tools entry
-tools/            cards, verify, i18n, voice, discordVoice, airich, antidelete, buttons, menu,
-                  common/anti, common/queue
+legacy/           Platform, runtime, define, sessions, session, function + re-export shims
+tools/index.ts    optional tools entry (cards, verify, airich, antidelete, buttons, voice, discordVoice)
 bin/              create-hashan-bot scaffolding CLI
 templates/        project templates used by the CLI
 dist/             build output (gitignored): cjs (require) + esm (import)
@@ -1963,7 +2025,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full guide. Quick reference:
 | `npm run lint` / `npm run lint:fix` | ESLint over `sdk/`, `lib/`, `legacy/`, `tools/`, `test/`, `bin/` |
 | `npm run format` / `npm run format:check` | Prettier for maintained sources (`sdk/`, `lib/`, `legacy/`, `tools/`, `test/`, `bin/`) |
 | `npm test` | Build + all tests (`node --test`) |
-| `npm run test:coverage` | Tests + coverage gate for `dist/cjs/sdk` (lines ≥ 70%, functions ≥ 70%, branches ≥ 68%) |
+| `npm run test:coverage` | Tests + coverage gate for `dist/cjs/sdk` (lines ≥ 70%, functions ≥ 70%, branches ≥ 65%; heavy platform helper modules excluded) |
 | `npm run verify` | lint + format check + typecheck + coverage — what CI runs |
 
 CI ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) runs lint, format

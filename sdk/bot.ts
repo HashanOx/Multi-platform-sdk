@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { SessionManager } from "./session-manager.js";
 import { CommandRegistry } from "./commands/registry.js";
 import { CommandLoader } from "./commands/loader.js";
-import { qualifySessionId } from "./session-types.js";
+import { qualifySessionId, parseSessionId } from "./session-types.js";
 import { WebhookServer } from "./webhook.js";
 import type { WebhookRequest, WebhookResponse, WebhookServerOptions } from "./webhook.js";
 import { BroadcastEngine } from "./broadcast.js";
@@ -23,11 +23,12 @@ import type {
 import type { CommandContext, CommandRegistryOptions } from "./commands/types.js";
 import type { HelpOptions } from "./commands/registry.js";
 import type { IncomingMessage } from "./message.js";
+import { buildNamedArgs } from "./commands/define.js";
 
 export interface BotOptions {
   /** `dir` (or `directory`) is where per-session auth data is stored. */
   sessions?: SessionManagerOptions & { directory?: string };
-  commands?: CommandRegistryOptions & { dir?: string; watch?: boolean };
+  commands?: CommandRegistryOptions & { dir?: string; watch?: boolean; syncOnStart?: boolean };
   /** Default command prefix (can also be set as `commands.prefix`). */
   prefix?: string;
   owners?: string[];
@@ -40,6 +41,8 @@ export interface BotOptions {
   logLevel?: LogLevel;
   /** Custom sink for the logger created from `logLevel`. */
   logSink?: (record: LogRecord) => void;
+  /** Call `syncCommands()` automatically after `start()` brings sessions online. */
+  syncCommandsOnStart?: boolean;
 }
 
 export type AddSessionOptions = Omit<SessionOptions, "accountId"> & {
@@ -153,11 +156,13 @@ export class AkanoBot extends EventEmitter {
   readonly startedAt: number;
   private shuttingDown = false;
   private webhookServer: WebhookServer | null = null;
+  private autoSyncOnStart: boolean;
   private counters: BotMetrics;
 
   constructor(opts: BotOptions = {}) {
     super();
     this.startedAt = Date.now();
+    this.autoSyncOnStart = !!(opts.syncCommandsOnStart ?? (opts.commands as any)?.syncOnStart);
     this.logger =
       opts.logger ||
       (opts.logLevel
@@ -186,7 +191,8 @@ export class AkanoBot extends EventEmitter {
       prefix,
       owners: opts.owners ?? opts.commands?.owners,
       admins: opts.admins ?? opts.commands?.admins,
-      premium: opts.premium ?? opts.commands?.premium
+      premium: opts.premium ?? opts.commands?.premium,
+      isRegistered: opts.commands?.isRegistered
     });
     const loader = new CommandLoader({
       dir: opts.commands?.dir,
@@ -352,6 +358,7 @@ export class AkanoBot extends EventEmitter {
       ? {
           command: String(msg.command.name).toLowerCase(),
           args: Array.isArray(msg.command.args) ? msg.command.args.map(String) : [],
+          named: msg.command.named,
           prefix: "/",
           raw: "/" + msg.command.name
         }
@@ -359,6 +366,21 @@ export class AkanoBot extends EventEmitter {
     if (!parsed) return null;
 
     const cmd = this.commands.registry.resolveCommand(parsed.command);
+    const adapter = this.session.getSession(msg.sessionId);
+    const named =
+      (parsed as { named?: Record<string, unknown> }).named ||
+      buildNamedArgs(cmd?.options || undefined, parsed.args);
+    let botAdmin: boolean | undefined;
+    if (cmd && cmd.botAdminOnly) {
+      try {
+        botAdmin =
+          adapter && typeof (adapter as any).isBotAdmin === "function"
+            ? !!(await (adapter as any).isBotAdmin(msg.chat.id, msg.raw))
+            : false;
+      } catch {
+        botAdmin = false;
+      }
+    }
     const ctx: CommandContext = {
       platform: msg.platform,
       sessionId: msg.sessionId,
@@ -372,6 +394,7 @@ export class AkanoBot extends EventEmitter {
         raw: msg.raw
       },
       args: parsed.args,
+      named,
       command: { name: parsed.command, aliases: (cmd && cmd.aliases) || [] },
       prefix: parsed.prefix,
       reply: msg.reply,
@@ -382,6 +405,10 @@ export class AkanoBot extends EventEmitter {
       typing: msg.typing,
       read: msg.read,
       forward: msg.forward,
+      ...(msg.media ? { media: msg.media } : {}),
+      ...(msg.download ? { download: msg.download } : {}),
+      ...(botAdmin !== undefined ? { botAdmin } : {}),
+      adapter,
       raw: msg.raw
     };
 
@@ -454,6 +481,7 @@ export class AkanoBot extends EventEmitter {
   }
 
   async start(sessionId?: string): Promise<void> {
+    const started = new Set<SessionPlatform>();
     if (!sessionId) {
       const ids = this.session
         .listSessions()
@@ -465,10 +493,23 @@ export class AkanoBot extends EventEmitter {
             s.status === "offline"
         )
         .map((s) => s.sessionId);
-      for (const id of ids) await this.session.start(id);
-      return;
+      for (const id of ids) {
+        await this.session.start(id);
+        const parsed = parseSessionId(id);
+        if (parsed) started.add(parsed.platform);
+      }
+    } else {
+      await this.session.start(sessionId);
+      const parsed = parseSessionId(sessionId);
+      if (parsed) started.add(parsed.platform);
     }
-    await this.session.start(sessionId);
+    if (this.autoSyncOnStart && started.size) {
+      try {
+        await this.syncCommands({ platforms: [...started] });
+      } catch (e) {
+        this.safeError(e);
+      }
+    }
   }
 
   async stop(sessionId: string): Promise<boolean> {
@@ -540,6 +581,62 @@ export class AkanoBot extends EventEmitter {
     this.counters.webhookRequests++;
     const server = new WebhookServer(this, opts);
     return server.handleRequest(req);
+  }
+
+  /**
+   * Wire SIGINT/SIGTERM to graceful `shutdown()` (v1 Platform did this globally).
+   * Returns an uninstall function.
+   */
+  installShutdownHandlers(signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"]): () => void {
+    const handlers: Array<{ signal: NodeJS.Signals; handler: () => void }> = [];
+    for (const signal of signals) {
+      const handler = () => {
+        void this.shutdown().finally(() => {
+          try {
+            process.exit(0);
+          } catch {}
+        });
+      };
+      try {
+        process.on(signal, handler);
+        handlers.push({ signal, handler });
+      } catch {}
+    }
+    return () => {
+      for (const { signal, handler } of handlers) {
+        try {
+          process.off(signal, handler);
+        } catch {}
+      }
+    };
+  }
+
+  /**
+   * Modern replacement for the v1 runtime RAM watchdog: polls RSS and calls
+   * `onLimit(rssMb)` (and emits `memory:limit`) whenever it reaches `limitMb`.
+   * The timer is unref'd; returns a stop function.
+   */
+  watchMemory(opts: {
+    limitMb: number;
+    intervalMs?: number;
+    onLimit?: (rssMb: number, limitMb: number) => void;
+  }): () => void {
+    const limitMb = Number(opts.limitMb) || 0;
+    const intervalMs = Math.max(10, Number(opts.intervalMs) || 60000);
+    const timer = setInterval(() => {
+      if (limitMb <= 0) return;
+      const rssMb = process.memoryUsage().rss / (1024 * 1024);
+      if (rssMb >= limitMb) {
+        try {
+          this.emit("memory:limit", { rssMb, limitMb });
+        } catch {}
+        try {
+          opts.onLimit?.(rssMb, limitMb);
+        } catch {}
+      }
+    }, intervalMs);
+    if (typeof (timer as any).unref === "function") (timer as any).unref();
+    return () => clearInterval(timer);
   }
 
   /** Create a cross-platform broadcast engine bound to this bot. */

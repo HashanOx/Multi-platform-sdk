@@ -1,4 +1,16 @@
+import type { PlatformAdapter } from "../session-types.js";
+import type { IncomingMedia, DownloadedMedia } from "../message.js";
+
 export type CommandPlatform = "whatsapp" | "telegram" | "discord" | "all";
+
+/** Argument schema for a command (also used for Discord slash options). */
+export interface CommandOption {
+  name: string;
+  description?: string;
+  type?: "string" | "integer" | "number" | "boolean" | "user" | "channel" | number;
+  required?: boolean;
+  choices?: Array<string | { name: string; value: unknown }>;
+}
 
 export interface CommandContext {
   platform: CommandPlatform;
@@ -8,6 +20,8 @@ export interface CommandContext {
   chat: { id: string; type: "private" | "group" | "channel"; name?: string };
   message: { id: string; text: string; timestamp: number; raw: unknown };
   args: string[];
+  /** Positional args mapped to the command's `options` schema (or Discord named options). */
+  named: Record<string, unknown>;
   command: { name: string; aliases: string[] };
   prefix: string;
   reply: (content: unknown, opts?: unknown) => Promise<unknown>;
@@ -22,8 +36,19 @@ export interface CommandContext {
   read: () => Promise<unknown>;
   /** Forward the incoming message to another chat. */
   forward: (chatId: string) => Promise<unknown>;
+  /** Incoming media metadata (when the message carries an attachment). */
+  media?: IncomingMedia;
+  /** Download incoming media (null when the message has none). */
+  download?: () => Promise<DownloadedMedia | null>;
+  /** True when the bot itself has admin rights in the chat (set when `botAdminOnly` is checked). */
+  botAdmin?: boolean;
+  /** Pre-computed registration flag used by `registeredOnly` commands. */
+  registered?: boolean;
+  /** Session adapter handling this message (for platform-specific helpers). */
+  adapter?: PlatformAdapter | null;
   raw: unknown;
 }
+
 
 export interface CommandDefinition {
   name: string;
@@ -34,6 +59,16 @@ export interface CommandDefinition {
   platform?: CommandPlatform | CommandPlatform[];
   ownerOnly?: boolean;
   permissions?: string[];
+  /** Argument schema (exposed as `ctx.named`; also synced to Discord slash options). */
+  options?: CommandOption[];
+  /** Only run in group/channel chats. */
+  groupOnly?: boolean;
+  /** Only run in private chats. */
+  privateOnly?: boolean;
+  /** Only run when the bot is a chat admin (uses adapter.isBotAdmin when available). */
+  botAdminOnly?: boolean;
+  /** Only run when the registry `isRegistered` hook (or `ctx.registered`) accepts the sender. */
+  registeredOnly?: boolean;
   /** Per-user cooldown in seconds. */
   cooldown?: number;
   hidden?: boolean;
@@ -55,6 +90,8 @@ export interface CommandRegistryOptions {
   admins?: string[];
   premium?: string[];
   cooldowns?: Map<string, number>;
+  /** Hook used by `registeredOnly` commands (e.g. check your user database). */
+  isRegistered?: (ctx: CommandContext) => boolean | Promise<boolean>;
 }
 
 export interface CommandMatch {

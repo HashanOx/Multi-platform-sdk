@@ -10,7 +10,18 @@ In v2 the package is split into three import surfaces:
 
 The modern root does **not** load any legacy module, tool module, or platform
 SDK (`baileys`, `grammy`, `discord.js`, `sharp`) on import. Adapters are
-lazy-loaded by `SessionManager`; tools load `sharp`/`baileys` only when called.
+lazy-loaded by `SessionManager`; tools and v1 helper namespaces load only when a
+lazy facade is accessed.
+
+**v2.1 parity:** `@hashan/sdk` now has modern equivalents for most v1 features —
+`defineCommand`, command options/gates, plugin-file loading in `CommandLoader`,
+`syncCommandsOnStart`, `installShutdownHandlers`, `watchMemory`, incoming
+`media`/`download()`, WhatsApp group/call/poll/rich-send adapter methods,
+Telegram poll/callback/profile/file helpers, Discord embeds + admin checks, flat
+utility helpers, and lazy `whatsapp`/`senders`/`telegram`/`discord`/tool
+facades. Prefer those for new code; use `@hashan/sdk/legacy` only for exact v1
+behavior (`Platform`, `runtime`, `defineBot` globals/DB hooks, legacy config
+loading, `Sessions`/`createSession`, `smsg`/`serializeM`, `Function`).
 
 ## Migrating a v1 import
 
@@ -144,13 +155,20 @@ await bot.start()
 |---|---|
 | `new Platform(...)` + `plugins_dir` | `createBot({ commands: { dir } })` + `bot.*Add()` + `bot.start()` |
 | `runtime.createRuntime(...)` | `createBot(...)` with one session per platform; `bot.start()` starts all |
-| `define()` / `defineBot()` plugin files | `CommandRegistry.register(def, category)` or category files (`{ category, commands }`) |
+| `define()` / `defineBot()` plugin files | `defineCommand()` + `CommandRegistry` (or keep the files: `CommandLoader` loads v1 plugin shapes too) |
 | `sessions` multi-account manager | `bot.session` (`SessionManager`) or `createSessionManager()` |
-| `Platform` send helpers | `ctx.reply` / `ctx.edit` / `ctx.typing` / `ctx.read` / `ctx.forward` and unified content objects |
-| WhatsApp raw socket helpers | `@hashan/sdk/legacy` (`whatsapp` namespace) while migrating; prefer `ctx.reply` + unified content |
+| `Platform` send helpers | `ctx.reply` / `ctx.edit` / `ctx.typing` / `ctx.read` / `ctx.forward` and unified content objects (now with `embed`) |
+| `Platform` group/call/poll/cache methods | WhatsApp adapter methods (`promote`/`demote`, `groupMetadata`, `rejectCall`, `watchCalls`, `watchPoll`, `getCachedMessage`, …) |
+| Telegram helpers (`sendVote`, `answerTap`, `setBio`, …) | Telegram adapter methods (`sendVote`, `answerCallback`, `setBio`, `setName`, `setShortDescription`, `deleteReaction`, `downloadFile`) + lazy `telegram` namespace |
+| Discord helpers/builders | Unified content `embed`, adapter `clientInstance`/`isBotAdmin`, lazy `discord`/`discordVoice` namespaces |
+| WhatsApp raw socket helpers | Lazy `whatsapp`/`senders` namespaces from `@hashan/sdk` (or adapter methods); legacy `whatsapp` namespace still works |
+| `runtime` RAM watchdog | `bot.watchMemory({ limitMb, onLimit })`; global shutdown → `bot.installShutdownHandlers()` |
+| Incoming media download (`fetchFile`, `download`, `downloadAndSaveMediaMessage`) | `msg.media` / `ctx.media` + `await msg.download()` (all platforms); `telegram.downloadFile` |
 | `auth` / `Database` | Still usable from `@hashan/sdk/legacy`; `PersistentStore` (`@hashan/sdk`) wraps the same database drivers for app state |
 | `cards`, `verify`, `i18n`, `voice`, `airich`, `antidelete`, `buttons`, `menu` | `@hashan/sdk/tools` (`cards`, `verify`, `i18n`, ...) |
 | `wizard` / `scheduler` | Already modern — import from `@hashan/sdk` (`wizard`, `scheduler` namespaces) |
+| `core`, `text`, `menu`, `i18n`, `anti`/`queue`/permission, `Spam`, `Exif`, `voip` | Flat helpers/namespaces exported from `@hashan/sdk` (or lazy `exif`/`voip` facades) |
 
 Legacy modules are kept working and tested, but new features land on the modern
-API only.
+API only. In v2.1 the shared implementations of many helpers moved into `sdk/`
+and `legacy/*` re-exports them, so both entries stay behaviorally identical.

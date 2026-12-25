@@ -1,10 +1,53 @@
-import type { CommandDefinition } from "./types.js";
+import type { CommandDefinition, CommandOption } from "./types.js";
 import type { SessionPlatform } from "../session-types.js";
+import { discordOptionType } from "./define.js";
+
+export interface SyncCommandOption {
+  name: string;
+  description: string;
+  type: number;
+  required?: boolean;
+  choices?: Array<{ name: string; value: string | number }>;
+}
 
 /** A command reduced to what platform command menus need. */
 export interface SyncCommand {
   name: string;
   description: string;
+  /** Discord slash command options (from `CommandDefinition.options`). */
+  options?: SyncCommandOption[];
+}
+
+function toDiscordOptions(options: CommandOption[] | undefined): SyncCommandOption[] {
+  if (!Array.isArray(options) || !options.length) return [];
+  const out: SyncCommandOption[] = [];
+  for (const opt of options.slice(0, 25)) {
+    if (!opt || !opt.name) continue;
+    const name = String(opt.name)
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, "_")
+      .slice(0, 32);
+    if (!name) continue;
+    const item: SyncCommandOption = {
+      name,
+      description: String(opt.description || opt.name).slice(0, 100),
+      type: discordOptionType(opt.type)
+    };
+    if (opt.required) item.required = true;
+    if (Array.isArray(opt.choices) && opt.choices.length) {
+      const choices = opt.choices
+        .slice(0, 25)
+        .map((c) =>
+          typeof c === "string"
+            ? { name: String(c).slice(0, 100), value: c }
+            : { name: String(c.name).slice(0, 100), value: c.value as string | number }
+        )
+        .filter((c) => typeof c.value === "string" || typeof c.value === "number");
+      if (choices.length) item.choices = choices;
+    }
+    out.push(item);
+  }
+  return out;
 }
 
 export interface SyncCommandsOptions {
@@ -80,7 +123,8 @@ export function toDiscordCommands(commands: CommandDefinition[], opts: SyncComma
     if (!DISCORD_COMMAND_RE.test(name) || seen.has(name)) continue;
     seen.add(name);
     const desc = descriptionOf(cmd);
-    out.push({ name, description: (desc || name).slice(0, 100) });
+    const options = toDiscordOptions(cmd.options);
+    out.push({ name, description: (desc || name).slice(0, 100), ...(options.length ? { options } : {}) });
     if (out.length >= 100) break;
   }
   return out;

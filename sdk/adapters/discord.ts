@@ -1,7 +1,7 @@
 import { Client, GatewayIntentBits, REST, Routes } from "discord.js";
 import type { SessionPlatform, SessionOptions } from "../session-types.js";
 import { BaseAdapter } from "./base.js";
-import type { IncomingMessageFields } from "../message.js";
+import type { IncomingMessageFields, IncomingMedia, IncomingMediaKind, DownloadedMedia } from "../message.js";
 import { textOf } from "../message.js";
 import { scheduleTyping } from "../actions.js";
 import { headerOf, verifyDiscordSignature } from "../webhook.js";
@@ -14,20 +14,63 @@ export interface DiscordWebhookOptions {
   publicKey?: string;
 }
 
-function flattenInteractionArgs(options: any[] | undefined): string[] {
-  const out: string[] = [];
-  if (!Array.isArray(options)) return out;
-  for (const opt of options) {
-    if (!opt || typeof opt !== "object") continue;
-    if (Array.isArray(opt.options)) out.push(...flattenInteractionArgs(opt.options));
-    if (opt.value !== undefined && opt.value !== null) out.push(String(opt.value));
-  }
-  return out;
+function collectInteractionArgs(options: any[] | undefined): {
+  args: string[];
+  named: Record<string, unknown>;
+} {
+  const args: string[] = [];
+  const named: Record<string, unknown> = {};
+  const walk = (list: any[] | undefined) => {
+    if (!Array.isArray(list)) return;
+    for (const opt of list) {
+      if (!opt || typeof opt !== "object") continue;
+      if (Array.isArray(opt.options)) walk(opt.options);
+      if (opt.value !== undefined && opt.value !== null) {
+        args.push(String(opt.value));
+        if (opt.name) named[String(opt.name)] = opt.value;
+      }
+    }
+  };
+  walk(options);
+  return { args, named };
 }
 
 function interactionUserName(user: any): string {
   if (!user) return "User";
   return String(user.globalName || user.global_name || user.username || "User");
+}
+
+function firstDiscordAttachment(raw: any): any {
+  const att = raw && raw.attachments;
+  if (!att) return null;
+  if (Array.isArray(att)) return att[0] || null;
+  if (typeof att.first === "function") return att.first();
+  if (typeof att.values === "function") {
+    for (const v of att.values()) return v;
+  }
+  if (typeof att === "object") {
+    for (const v of Object.values(att)) return v;
+  }
+  return null;
+}
+
+/** Extract normalized media metadata from a Discord message or payload. */
+export function extractDiscordMedia(raw: any): IncomingMedia | undefined {
+  const att = firstDiscordAttachment(raw);
+  if (!att || typeof att !== "object") return undefined;
+  const mime = String(att.contentType || att.content_type || "");
+  let kind: IncomingMediaKind = "document";
+  if (mime.startsWith("image/")) kind = "image";
+  else if (mime.startsWith("video/")) kind = "video";
+  else if (mime.startsWith("audio/")) kind = "audio";
+  return {
+    kind,
+    ...(mime ? { mime } : {}),
+    ...(att.name || att.filename ? { filename: String(att.name || att.filename) } : {}),
+    ...(typeof att.size === "number" ? { size: att.size } : {}),
+    ...(att.id ? { id: String(att.id) } : {}),
+    ...(att.url ? { url: String(att.url) } : {})
+  };
 }
 
 export class DiscordAdapter extends BaseAdapter {
@@ -144,6 +187,22 @@ export class DiscordAdapter extends BaseAdapter {
     const chatName = channel && typeof channel.name === "string" ? channel.name : undefined;
     const msgId = String(msg.id || "");
     const text = typeof msg.content === "string" ? msg.content : "";
+    const media = extractDiscordMedia(msg);
+    const attachment = firstDiscordAttachment(msg);
+    const download = async (): Promise<DownloadedMedia | null> => {
+      if (!attachment || !attachment.url) return null;
+      try {
+        const res = await fetch(String(attachment.url));
+        if (!res || !res.ok) return null;
+        return {
+          buffer: Buffer.from(await res.arrayBuffer()),
+          ...(media && media.mime ? { mime: media.mime } : {}),
+          ...(media && media.filename ? { filename: media.filename } : {})
+        };
+      } catch {
+        return null;
+      }
+    };
 
     const normalized: IncomingMessageFields = {
       chat: {
@@ -259,6 +318,8 @@ export class DiscordAdapter extends BaseAdapter {
           return undefined;
         }
       },
+      ...(media ? { media } : {}),
+      download,
       raw: msg
     };
     this.emitMessage(normalized);
@@ -329,7 +390,8 @@ export class DiscordAdapter extends BaseAdapter {
     const data = payload.data || {};
     const name = payload.type === 3 ? String(data.custom_id || "") : String(data.name || "");
     if (!name) return;
-    const args = payload.type === 3 ? [] : flattenInteractionArgs(data.options);
+    const collected = payload.type === 3 ? { args: [], named: {} } : collectInteractionArgs(data.options);
+    const args = collected.args;
     const chatId = String(payload.channel_id || payload.channel?.id || "interaction");
     const user = payload.member?.user || payload.user || {};
     const senderId = String(user.id || "");
@@ -370,7 +432,7 @@ export class DiscordAdapter extends BaseAdapter {
         text: "/" + name + (args.length ? " " + args.join(" ") : ""),
         timestamp: Date.now()
       },
-      command: { name, args },
+      command: { name, args, named: collected.named },
       reply: async (content: unknown, opts?: unknown) => {
         try {
           if (!replied) {
@@ -501,7 +563,10 @@ export class DiscordAdapter extends BaseAdapter {
     if (!isSlash && !isComponent) return;
     const name = isSlash ? String(interaction.commandName || "") : String(interaction.customId || "");
     if (!name) return;
-    const args = isSlash ? flattenInteractionArgs(interaction.options?.data as any[]) : [];
+    const collected = isSlash
+      ? collectInteractionArgs(interaction.options?.data as any[])
+      : { args: [], named: {} };
+    const args = collected.args;
     const chatId = String(interaction.channelId || "interaction");
     const user = interaction.user || {};
     if (user.bot) return;
@@ -542,7 +607,7 @@ export class DiscordAdapter extends BaseAdapter {
         text: "/" + name + (args.length ? " " + args.join(" ") : ""),
         timestamp: Date.now()
       },
-      command: { name, args },
+      command: { name, args, named: collected.named },
       reply: (content: unknown, opts?: unknown) => respond("reply", content, opts),
       send: (content: unknown, opts?: unknown) => respond("followup", content, opts),
       edit: (content: unknown, opts?: unknown) => respond("edit", content, opts),
@@ -567,7 +632,8 @@ export class DiscordAdapter extends BaseAdapter {
     const payload = (commands || []).map((c) => ({
       name: String(c.name).toLowerCase().slice(0, 32),
       description: String(c.description || c.name).slice(0, 100),
-      type: 1
+      type: 1,
+      ...(Array.isArray(c.options) && c.options.length ? { options: c.options } : {})
     }));
     const rest = this.rest || new REST({ version: "10" }).setToken(this.token);
     const appId =
@@ -591,9 +657,60 @@ export class DiscordAdapter extends BaseAdapter {
     return { count: payload.length };
   }
 
+  /** True when the bot has administrator/manage-messages permissions in the guild/channel. */
+  async isBotAdmin(chatId: string, raw?: unknown): Promise<boolean> {
+    try {
+      if (this.client) {
+        let guild: any = this.client.guilds.cache.get(String(chatId));
+        if (!guild) guild = await this.client.guilds.fetch(String(chatId)).catch(() => null);
+        if (!guild) {
+          const channel = await this.client.channels.fetch(String(chatId)).catch(() => null);
+          guild = channel && (channel as any).guild ? (channel as any).guild : null;
+        }
+        if (!guild) return false;
+        let me: any = guild.members && guild.members.me;
+        if (!me && this.client.user && guild.members && typeof guild.members.fetch === "function") {
+          me = await guild.members.fetch(this.client.user.id).catch(() => null);
+        }
+        const perms = me && me.permissions;
+        if (perms && typeof perms.has === "function") {
+          return !!(
+            typeof (perms as any).has === "function" &&
+            ((perms as any).has("Administrator") || (perms as any).has("ManageMessages"))
+          );
+        }
+        return false;
+      }
+      const payload = raw && typeof raw === "object" ? (raw as any) : null;
+      const appPerms = payload && payload.app_permissions;
+      if (appPerms !== undefined && appPerms !== null) {
+        try {
+          const bits = BigInt(String(appPerms));
+          return (bits & ((1n << 3n) | (1n << 13n))) !== 0n;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
   getCapabilities(): string[] {
-    if (this.webhookMode) return ["sendMessage", "sendContent", "webhook", "interactions", "syncCommands"];
-    return ["sendMessage", "sendContent", "slashCommands", "buttons", "embeds", "components", "syncCommands"];
+    if (this.webhookMode) {
+      return ["sendMessage", "sendContent", "webhook", "interactions", "syncCommands", "download"];
+    }
+    return [
+      "sendMessage",
+      "sendContent",
+      "slashCommands",
+      "buttons",
+      "embeds",
+      "components",
+      "syncCommands",
+      "download"
+    ];
   }
 
   get clientInstance(): Client | null {

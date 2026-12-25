@@ -30,7 +30,7 @@ describe("root / legacy / tools boundaries", () => {
       assert.notEqual(root[name], undefined, `missing ${name}`);
     }
     assert.equal(typeof root.createBot, "function");
-    assert.equal(root.SDK_VERSION, "2.0.0");
+    assert.equal(root.SDK_VERSION, "2.1.0");
     assert.equal(typeof root.default.createBot, "function");
     for (const name of [
       "Platform",
@@ -39,20 +39,40 @@ describe("root / legacy / tools boundaries", () => {
       "runtime",
       "sessions",
       "session",
-      "senders",
-      "Database",
       "Config",
-      "Function",
-      "cards",
-      "verify",
-      "menu",
-      "i18n",
-      "airich",
-      "antidelete",
-      "buttons"
+      "Function"
     ]) {
       assert.equal(root[name], undefined, `legacy export leaked into root: ${name}`);
     }
+    // Modern equivalents (utilities + lazy feature facades) are present.
+    for (const name of [
+      "defineCommand",
+      "buildNamedArgs",
+      "whatsapp",
+      "senders",
+      "telegram",
+      "discord",
+      "converter",
+      "cards",
+      "verify",
+      "airich",
+      "antidelete",
+      "buttons",
+      "menu",
+      "i18n",
+      "core",
+      "text",
+      "utils",
+      "Database",
+      "auth",
+      "loadConfig"
+    ]) {
+      assert.notEqual(root[name], undefined, `missing modern equivalent: ${name}`);
+    }
+    assert.equal(typeof root.defineCommand, "function");
+    assert.equal(typeof root.whatsapp.buttons, "function");
+    assert.equal(typeof root.cards.welcome, "function");
+    assert.equal(typeof root.telegram.Esc, "function");
   });
 
   it("legacy subpath is a superset of the v1 root surface", () => {

@@ -5,6 +5,27 @@ import type { UnifiedActions } from "./actions.js";
 export interface PreParsedCommand {
   name: string;
   args: string[];
+  /** Named option values from structured interactions (Discord slash options). */
+  named?: Record<string, unknown>;
+}
+
+export type IncomingMediaKind = "image" | "video" | "document" | "audio" | "sticker";
+
+/** Media metadata extracted from an incoming message. */
+export interface IncomingMedia {
+  kind: IncomingMediaKind;
+  mime?: string;
+  filename?: string;
+  size?: number;
+  /** Platform file id (Telegram file_id, Discord attachment id, ...). */
+  id?: string;
+  url?: string;
+}
+
+export interface DownloadedMedia {
+  buffer: Buffer;
+  mime?: string;
+  filename?: string;
 }
 
 /**
@@ -32,6 +53,10 @@ export interface IncomingMessage extends UnifiedActions {
   };
   /** Pre-parsed commands (Discord slash/component interactions) bypass the prefix parser. */
   command?: PreParsedCommand;
+  /** Incoming media metadata (when the message carries an attachment). */
+  media?: IncomingMedia;
+  /** Download the incoming media as a Buffer (null when there is none). */
+  download?: () => Promise<DownloadedMedia | null>;
   raw: unknown;
 }
 

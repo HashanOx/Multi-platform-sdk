@@ -74,6 +74,29 @@ describe("lazy dependency loading", () => {
     });
   });
 
+  it("root feature facades load platform/tool modules only on first access", () => {
+    const before = probe(`require("./dist/cjs/index.js"); console.log(JSON.stringify(loaded()));`);
+    assert.equal(before["sdk/legacy"], false);
+    assert.equal(before["sdk/tools"], false);
+    assert.equal(before.grammy, false);
+
+    const telegram = probe(`
+      const root = require("./dist/cjs/index.js");
+      void root.telegram.Esc;
+      console.log(JSON.stringify(loaded()));
+    `);
+    assert.equal(telegram.grammy, true);
+    assert.equal(telegram["sdk/legacy"], false);
+
+    const tools = probe(`
+      const root = require("./dist/cjs/index.js");
+      void root.cards.welcome;
+      console.log(JSON.stringify(loaded()));
+    `);
+    assert.equal(tools["sdk/tools"], true);
+    assert.equal(tools["sdk/legacy"], false);
+  });
+
   it("lazily-loaded senders, cards and converter still work", async () => {
     // Senders and the shared WhatsApp converter live in the legacy compatibility
     // layer; cards are an optional tool.
@@ -100,6 +123,13 @@ describe("lazy dependency loading", () => {
     assert.equal(png[1], 0x50); // PNG magic
     const resized = await legacy.common.converter.resize(png, 80, 80);
     assert.ok(Buffer.isBuffer(resized) && resized.length > 100);
+
+    // Same modules through the modern root lazy facades.
+    const root = require("../dist/cjs/index.js");
+    assert.equal(typeof root.senders.copyNForward, "function");
+    assert.equal(typeof root.cards.welcome, "function");
+    const png2 = await root.cards.welcome("Ada", "Devs", 3);
+    assert.ok(Buffer.isBuffer(png2) && png2.length > 500);
   });
 });
 

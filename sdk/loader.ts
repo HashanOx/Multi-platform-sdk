@@ -93,3 +93,14 @@ export function freshRequire(file: string): any {
 export function chainRequire(): RequireFn {
   return reqChain as unknown as RequireFn;
 }
+
+/** Require a module relative to the SDK's compiled `sdk/` directory (lazy feature facades). */
+export function localRequire(rel: string): any {
+  const target = path.resolve(moduleDir(), rel);
+  try {
+    return need(target);
+  } catch (e: any) {
+    if (!/Cannot find module/.test(String(e?.message || e))) throw e;
+    return reqChain(target);
+  }
+}

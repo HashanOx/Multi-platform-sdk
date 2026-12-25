@@ -9,6 +9,7 @@ import type {
 } from "./types.js";
 import { Cooldown } from "../common/cooldown.js";
 import { getPermission } from "../common/permission.js";
+import { missingRequiredOptions } from "./define.js";
 
 export interface ParsedCommand {
   command: string;
@@ -33,6 +34,7 @@ export class CommandRegistry extends EventEmitter {
   private owners: string[] = [];
   private admins: string[] = [];
   private premium: string[] = [];
+  private isRegistered?: (ctx: CommandContext) => boolean | Promise<boolean>;
   private cooldowns: Cooldown;
   private middleware: CommandMiddleware[] = [];
 
@@ -42,6 +44,7 @@ export class CommandRegistry extends EventEmitter {
     this.owners = opts.owners || [];
     this.admins = opts.admins || [];
     this.premium = opts.premium || [];
+    this.isRegistered = opts.isRegistered;
     this.cooldowns = new Cooldown(5000);
   }
 
@@ -273,6 +276,31 @@ export class CommandRegistry extends EventEmitter {
     if (!perm.ok) {
       this.emit("permission_denied", { command: cmd.name, sessionId: ctx.sessionId, reason: perm.reason });
       return { matched: true, error: new Error(perm.reason || "permission denied") };
+    }
+
+    const denied = (reason: string) => {
+      this.emit("permission_denied", { command: cmd.name, sessionId: ctx.sessionId, reason });
+      return { matched: true, error: new Error(reason) };
+    };
+    if (cmd.groupOnly && (!ctx.chat || ctx.chat.type === "private")) return denied("group_only");
+    if (cmd.privateOnly && (!ctx.chat || ctx.chat.type !== "private")) return denied("private_only");
+    if (cmd.botAdminOnly && ctx.botAdmin !== true) return denied("bot_admin_required");
+    if (cmd.registeredOnly) {
+      let ok = typeof ctx.registered === "boolean" ? ctx.registered : false;
+      if (!ok && typeof ctx.registered !== "boolean" && this.isRegistered) {
+        try {
+          ok = !!(await this.isRegistered(ctx));
+        } catch {
+          ok = false;
+        }
+      }
+      if (!ok) return denied("not_registered");
+    }
+
+    const missing = missingRequiredOptions(cmd.options, ctx.named);
+    if (missing.length) {
+      this.emit("missing_options", { command: cmd.name, sessionId: ctx.sessionId, missing });
+      return { matched: true, error: new Error("missing_required: " + missing.join(", ")) };
     }
 
     const cd = this.checkCooldown(ctx, cmd);

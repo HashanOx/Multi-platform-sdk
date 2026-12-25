@@ -3,11 +3,42 @@ import { Connection } from "../../lib/connection.js";
 import { createAuthState } from "../../lib/auth.js";
 import type { SessionPlatform, SessionOptions } from "../session-types.js";
 import { BaseAdapter } from "./base.js";
-import type { IncomingMessageFields } from "../message.js";
+import type { IncomingMessageFields, IncomingMedia, IncomingMediaKind, DownloadedMedia } from "../message.js";
 import { textOf } from "../message.js";
 import { scheduleTyping } from "../actions.js";
 import { resolveEncryptionKey } from "../crypto.js";
 import { isUnifiedContent, normalizeContent, buildWhatsAppContent } from "../content.js";
+import * as WA from "../whatsapp.js";
+
+const WA_MEDIA_KINDS: Record<string, IncomingMediaKind> = {
+  image: "image",
+  video: "video",
+  ptv: "video",
+  audio: "audio",
+  document: "document",
+  sticker: "sticker"
+};
+
+/** Extract normalized media metadata from a serialized WhatsApp message. */
+export function extractWhatsAppMedia(m: any): IncomingMedia | undefined {
+  const rawType = String(m?.mtype || "").replace(/Message$/i, "");
+  const kind = WA_MEDIA_KINDS[rawType];
+  if (!kind) return undefined;
+  const msg = m?.msg && typeof m.msg === "object" ? m.msg : {};
+  let size: number | undefined;
+  if (typeof msg.fileLength === "number") size = msg.fileLength;
+  else if (msg.fileLength && typeof msg.fileLength === "object") {
+    const n = Number(msg.fileLength.low ?? msg.fileLength);
+    if (Number.isFinite(n)) size = n;
+  }
+  return {
+    kind,
+    ...(msg.mimetype ? { mime: String(msg.mimetype) } : {}),
+    ...(msg.fileName ? { filename: String(msg.fileName) } : {}),
+    ...(size !== undefined ? { size } : {}),
+    ...(m?.key?.id ? { id: String(m.key.id) } : {})
+  };
+}
 
 function timestampOf(v: any): number {
   if (!v) return Date.now();
@@ -126,6 +157,27 @@ export class WhatsAppAdapter extends BaseAdapter {
     const text = typeof m.text === "string" ? m.text : "";
     const rawKey = m.key;
     const adapter = this;
+    const media = extractWhatsAppMedia(m);
+    const download = async (): Promise<DownloadedMedia | null> => {
+      if (!media) return null;
+      const meta = {
+        ...(media.mime ? { mime: media.mime } : {}),
+        ...(media.filename ? { filename: media.filename } : {})
+      };
+      try {
+        if (typeof m.download === "function") {
+          const out = await m.download();
+          if (Buffer.isBuffer(out)) return { buffer: out, ...meta };
+        }
+      } catch {}
+      if (!adapter._conn) return null;
+      try {
+        const buffer = await adapter._conn.downloadMediaMessage(m, media.kind);
+        return { buffer, ...meta };
+      } catch {
+        return null;
+      }
+    };
 
     return {
       chat: { id: chatId, type: chatType },
@@ -212,6 +264,8 @@ export class WhatsAppAdapter extends BaseAdapter {
           return undefined;
         }
       },
+      ...(media ? { media } : {}),
+      download,
       raw: m
     };
   }
@@ -280,8 +334,234 @@ export class WhatsAppAdapter extends BaseAdapter {
       "read",
       "forward",
       "qr",
-      "pairing"
+      "pairing",
+      "sendContent",
+      "download",
+      "groups",
+      "calls",
+      "polls"
     ];
+  }
+
+  private requireConn(): Connection {
+    if (!this._conn) throw new Error("WhatsApp not connected");
+    return this._conn;
+  }
+
+  private requireSock(): any {
+    const sock = this._conn?.conn;
+    if (!sock) throw new Error("WhatsApp not connected");
+    return sock;
+  }
+
+  /** True when the bot account is an admin in the given WhatsApp group. */
+  async isBotAdmin(chatId: string): Promise<boolean> {
+    const sock = this.sock;
+    if (!sock || !/@g\.us$/.test(String(chatId))) return false;
+    try {
+      const meta = await sock.groupMetadata(chatId);
+      const bare = (v: unknown) =>
+        String(v || "")
+          .split("@")[0]
+          .split(":")[0];
+      const me = bare(sock.user && sock.user.id);
+      if (!me) return false;
+      const participants: any[] = Array.isArray(meta && meta.participants) ? meta.participants : [];
+      const entry = participants.find((p) => bare(p && (p.id || p.jid || p.phoneNumber)) === me);
+      const flag = String((entry && entry.admin) || "").toLowerCase();
+      return flag === "admin" || flag === "superadmin";
+    } catch {
+      return false;
+    }
+  }
+
+  private get sock(): any {
+    return this._conn ? this._conn.conn : null;
+  }
+
+  // --- Groups ---------------------------------------------------------------
+  async groupMetadata(chatId: string): Promise<any> {
+    return this.requireSock().groupMetadata(chatId);
+  }
+
+  async groupAdmin(chatId: string, action: WA.GroupAdminAction, users: string | string[]): Promise<unknown> {
+    return this.requireConn().groupAdmin(chatId, action, users);
+  }
+
+  async promote(chatId: string, users: string | string[]): Promise<unknown> {
+    return this.groupAdmin(chatId, "promote", users);
+  }
+
+  async demote(chatId: string, users: string | string[]): Promise<unknown> {
+    return this.groupAdmin(chatId, "demote", users);
+  }
+
+  async addParticipants(chatId: string, users: string | string[]): Promise<unknown> {
+    return this.groupAdmin(chatId, "add", users);
+  }
+
+  async removeParticipants(chatId: string, users: string | string[]): Promise<unknown> {
+    return this.groupAdmin(chatId, "remove", users);
+  }
+
+  async groupApprove(chatId: string, users: string | string[], approve = true): Promise<unknown> {
+    return this.requireConn().groupApprove(chatId, users, approve);
+  }
+
+  async groupRequestParticipants(chatId: string): Promise<unknown[]> {
+    const sock = this.requireSock();
+    if (typeof sock.groupRequestParticipantsList === "function") {
+      return (await sock.groupRequestParticipantsList(chatId)) || [];
+    }
+    return [];
+  }
+
+  async leaveGroup(chatId: string): Promise<unknown> {
+    const sock = this.requireSock();
+    if (typeof sock.groupLeave === "function") return sock.groupLeave(chatId);
+    return this.requireConn().groupAdmin(chatId, "remove", [
+      String((sock.user && sock.user.id) || "").split(":")[0]
+    ]);
+  }
+
+  async groupInviteCode(chatId: string): Promise<unknown> {
+    return this.requireSock().groupInviteCode(chatId);
+  }
+
+  async setGroupSubject(chatId: string, subject: string): Promise<unknown> {
+    return this.requireSock().groupUpdateSubject(chatId, String(subject));
+  }
+
+  async setGroupDescription(chatId: string, description: string): Promise<unknown> {
+    return this.requireSock().groupUpdateDescription(chatId, String(description));
+  }
+
+  async setGroupAnnounce(chatId: string, announce = true): Promise<unknown> {
+    return this.requireSock().groupSettingUpdate(chatId, announce ? "announcement" : "not_announcement");
+  }
+
+  async setGroupRestrict(chatId: string, restrict = true): Promise<unknown> {
+    return this.requireSock().groupSettingUpdate(chatId, restrict ? "locked" : "unlocked");
+  }
+
+  // --- Calls & polls --------------------------------------------------------
+  async rejectCall(callId: string, callFrom: string): Promise<unknown> {
+    return this.requireConn().rejectCall(callId, callFrom);
+  }
+
+  watchCalls(fn: (call: any) => void): unknown {
+    return this.requireConn().watchCalls(fn);
+  }
+
+  watchPoll(fn: (key: any, tally: unknown, updates: unknown[]) => void): void {
+    this.requireConn().watchPoll(fn);
+  }
+
+  getCachedMessage(key: unknown): unknown {
+    return this._conn ? this._conn.getCachedMessage(key) : undefined;
+  }
+
+  // --- Advanced rich sends (delegating to the shared WhatsApp toolbox) -----
+  async sendButtons(
+    chatId: string,
+    text: unknown,
+    buttons: WA.ButtonInput[],
+    opts: {
+      footer?: string | null;
+      quoted?: unknown;
+      media?: WA.ButtonMedia | null;
+      flow?: { messageParamsJson?: string };
+    } = {}
+  ): Promise<unknown> {
+    const r = await this.requireConn().sendButtons(
+      chatId,
+      text,
+      buttons,
+      opts.footer ?? null,
+      opts.quoted,
+      opts.media || undefined,
+      opts.flow
+    );
+    this.rememberSent(chatId, r);
+    return r;
+  }
+
+  async sendIAMessage(
+    chatId: string,
+    buttons: WA.ButtonInput[],
+    opts: {
+      content?: unknown;
+      footer?: string;
+      header?: string;
+      media?: unknown;
+      gif?: boolean;
+      quoted?: unknown;
+    } = {}
+  ): Promise<unknown> {
+    const { quoted, ...rest } = opts;
+    const r = await this.requireConn().sendIAMessage(chatId, buttons, quoted, rest);
+    this.rememberSent(chatId, r);
+    return r;
+  }
+
+  async sendCarousel(chatId: string, cards: WA.CarouselCard[], opts?: WA.CarouselOptions): Promise<unknown> {
+    const r = await this.requireConn().carousel(chatId, cards, opts);
+    this.rememberSent(chatId, r);
+    return r;
+  }
+
+  async sendAd(chatId: string, text: unknown, ad: WA.AdReplyOptions, quoted?: unknown): Promise<unknown> {
+    const r = await this.requireConn().sendAd(chatId, text, ad, quoted);
+    this.rememberSent(chatId, r);
+    return r;
+  }
+
+  async sendHtml(chatId: string, opts: WA.HtmlOptions = {}): Promise<unknown> {
+    const r = await this.requireConn().sendHtml(chatId, opts);
+    this.rememberSent(chatId, r);
+    return r;
+  }
+
+  async sendRichResponse(chatId: string, blocks: WA.RichBlock[], opts?: WA.RichOptions): Promise<unknown> {
+    const r = await this.requireConn().sendRichResponse(chatId, blocks, opts);
+    this.rememberSent(chatId, r);
+    return r;
+  }
+
+  async sendMetaMessage(chatId: string, blocks: WA.MetaBlock[], opts?: WA.MetaOptions): Promise<unknown> {
+    const r = await this.requireConn().sendMetaMsg(chatId, blocks, opts);
+    this.rememberSent(chatId, r);
+    return r;
+  }
+
+  async sendAlbum(chatId: string, items: unknown[], quoted?: unknown): Promise<unknown[]> {
+    return this.requireConn().sendAlbumMessage(chatId, items, quoted);
+  }
+
+  async sendProgress(chatId: string, text: unknown, steps: string[], quoted?: unknown): Promise<unknown> {
+    const r = await this.requireConn().sendProgress(chatId, text, steps, quoted);
+    this.rememberSent(chatId, r);
+    return r;
+  }
+
+  async sendContact(chatId: string, name: string, number: string, quoted?: unknown): Promise<unknown> {
+    const r = await this.requireConn().sendContact(chatId, name, number, quoted);
+    this.rememberSent(chatId, r);
+    return r;
+  }
+
+  async sendPtv(chatId: string, src: unknown, quoted?: unknown, caption?: string): Promise<unknown> {
+    const r = await this.requireConn().sendPtv(chatId, src, quoted, caption);
+    this.rememberSent(chatId, r);
+    return r;
+  }
+
+  async deleteMessage(chatId: string, keyOrId: unknown): Promise<unknown> {
+    return this.requireConn().deleteMessage(chatId, keyOrId);
+  }
+
+  async newsletterQuery(type: string, jid: string): Promise<unknown> {
+    return this.requireConn().newsletterQuery(type, jid);
   }
 
   get conn(): Connection | null {

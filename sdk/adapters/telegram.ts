@@ -1,7 +1,7 @@
 import { Bot, InputFile } from "grammy";
 import type { SessionPlatform, SessionOptions } from "../session-types.js";
 import { BaseAdapter } from "./base.js";
-import type { IncomingMessageFields } from "../message.js";
+import type { IncomingMessageFields, IncomingMedia, IncomingMediaKind, DownloadedMedia } from "../message.js";
 import { chatTypeOf, textOf } from "../message.js";
 import { scheduleTyping } from "../actions.js";
 import { headerOf } from "../webhook.js";
@@ -21,6 +21,42 @@ export interface TelegramWebhookOptions {
   dropPendingUpdates?: boolean;
 }
 
+const TG_MEDIA_FIELDS: Array<[string, IncomingMediaKind]> = [
+  ["video", "video"],
+  ["animation", "video"],
+  ["video_note", "video"],
+  ["audio", "audio"],
+  ["voice", "audio"],
+  ["document", "document"],
+  ["sticker", "sticker"]
+];
+
+/** Extract normalized media metadata from a Telegram update context. */
+export function extractTelegramMedia(ctx: any): IncomingMedia | undefined {
+  const m = ctx && (ctx.message || ctx.channelPost || ctx.channel_post || ctx.msg);
+  if (!m || typeof m !== "object") return undefined;
+  if (Array.isArray(m.photo) && m.photo.length) {
+    const p = m.photo[m.photo.length - 1] || {};
+    return {
+      kind: "image",
+      ...(p.file_id ? { id: String(p.file_id) } : {}),
+      ...(typeof p.file_size === "number" ? { size: p.file_size } : {})
+    };
+  }
+  for (const [field, kind] of TG_MEDIA_FIELDS) {
+    const obj = m[field];
+    if (!obj || typeof obj !== "object") continue;
+    return {
+      kind,
+      ...(obj.file_id ? { id: String(obj.file_id) } : {}),
+      ...(obj.mime_type ? { mime: String(obj.mime_type) } : {}),
+      ...(obj.file_name ? { filename: String(obj.file_name) } : {}),
+      ...(typeof obj.file_size === "number" ? { size: obj.file_size } : {})
+    };
+  }
+  return undefined;
+}
+
 export class TelegramAdapter extends BaseAdapter {
   readonly platform: SessionPlatform = "telegram";
   readonly sessionId: string;
@@ -34,6 +70,7 @@ export class TelegramAdapter extends BaseAdapter {
   private readonly webhook: TelegramWebhookOptions;
   private readonly botInfo?: Record<string, unknown>;
   private readonly lastSent = new Map<string, number>();
+  private meId: string | null = null;
 
   constructor(sessionId: string, accountId: string, opts: Partial<SessionOptions> = {}) {
     super();
@@ -190,6 +227,18 @@ export class TelegramAdapter extends BaseAdapter {
         } catch {
           return undefined;
         }
+      },
+      ...(extractTelegramMedia(ctx) ? { media: extractTelegramMedia(ctx) } : {}),
+      download: async (): Promise<DownloadedMedia | null> => {
+        const media = extractTelegramMedia(ctx);
+        if (!media || !media.id) return null;
+        const buffer = await adapter.downloadFile(String(media.id));
+        if (!buffer) return null;
+        return {
+          buffer,
+          ...(media.mime ? { mime: media.mime } : {}),
+          ...(media.filename ? { filename: media.filename } : {})
+        };
       },
       raw: ctx
     };
@@ -386,11 +435,133 @@ export class TelegramAdapter extends BaseAdapter {
       "sendContent",
       "setMyCommands",
       "syncCommands",
+      "download",
+      "polls",
+      "callbacks",
       this.webhookMode ? "webhook" : "polling"
     ];
   }
 
   get botInstance(): Bot | null {
     return this.bot;
+  }
+
+  /** grammY Api instance for advanced/raw Telegram API calls. */
+  get api(): any {
+    return this.bot ? (this.bot.api as any) : null;
+  }
+
+  private async requireApi(): Promise<any> {
+    if (!this.bot) await this.initialize();
+    if (!this.bot) throw new Error("Telegram not connected");
+    return this.bot.api as any;
+  }
+
+  /** True when the bot is an administrator/creator in the chat. */
+  async isBotAdmin(chatId: string): Promise<boolean> {
+    try {
+      const api = await this.requireApi();
+      if (!this.meId) {
+        const me = await api.getMe();
+        if (me && me.id !== undefined) this.meId = String(me.id);
+      }
+      if (!this.meId) return false;
+      const member = await api.getChatMember(String(chatId), this.meId);
+      const status = String((member && member.status) || "").toLowerCase();
+      return status === "administrator" || status === "creator";
+    } catch {
+      return false;
+    }
+  }
+
+  /** Download a Telegram file by `file_id` into a Buffer. */
+  async downloadFile(fileId: string): Promise<Buffer | null> {
+    try {
+      const api = await this.requireApi();
+      if (typeof api.getFile !== "function") return null;
+      const file = await api.getFile(String(fileId));
+      const filePath = file && file.file_path;
+      if (!filePath) return null;
+      const res = await fetch(`https://api.telegram.org/file/bot${this.token}/${filePath}`);
+      if (!res || !res.ok) return null;
+      return Buffer.from(await res.arrayBuffer());
+    } catch {
+      return null;
+    }
+  }
+
+  /** Send a non-anonymous poll (v1 `sendVote` equivalent). */
+  async sendVote(
+    chatId: string | number,
+    question: string,
+    options: string[],
+    extra: Record<string, unknown> = {}
+  ): Promise<unknown> {
+    const api = await this.requireApi();
+    const opts = (options || [])
+      .map((s) => String(s).slice(0, 100))
+      .filter(Boolean)
+      .slice(0, 10);
+    if (!question || opts.length < 2) throw new Error("Poll needs a question and at least 2 options.");
+    const r = await api.sendPoll(String(chatId), String(question).slice(0, 300), opts, {
+      is_anonymous: false,
+      ...extra
+    });
+    this.rememberSent(String(chatId), r);
+    return r;
+  }
+
+  /** Answer a callback query (v1 `answerTap`). */
+  async answerCallback(callbackQueryId: string, text?: string): Promise<unknown> {
+    const api = await this.requireApi();
+    return api.answerCallbackQuery(
+      String(callbackQueryId),
+      text !== undefined ? { text: String(text).slice(0, 200) } : undefined
+    );
+  }
+
+  /** Remove the bot's reaction from a message (v1 `deleteMessageReaction`). */
+  async deleteReaction(chatId: string | number, messageId: number | string): Promise<unknown> {
+    const api = await this.requireApi();
+    return api.setMessageReaction(String(chatId), Number(messageId), []);
+  }
+
+  async setBio(bio: string, languageCode?: string): Promise<unknown> {
+    const api = await this.requireApi();
+    const text = String(bio || "").slice(0, 512);
+    return languageCode
+      ? api.setMyDescription(text, { language_code: languageCode })
+      : api.setMyDescription(text);
+  }
+
+  async setName(name: string, languageCode?: string): Promise<unknown> {
+    const api = await this.requireApi();
+    const text = String(name || "").slice(0, 64);
+    return languageCode ? api.setMyName(text, { language_code: languageCode }) : api.setMyName(text);
+  }
+
+  async setShortDescription(desc: string, languageCode?: string): Promise<unknown> {
+    const api = await this.requireApi();
+    const text = String(desc || "").slice(0, 120);
+    return languageCode
+      ? api.setMyShortDescription(text, { language_code: languageCode })
+      : api.setMyShortDescription(text);
+  }
+
+  /** Send a live photo when the connected Telegram API supports it. */
+  async sendLivePhoto(
+    chatId: string | number,
+    source: MediaSource,
+    photo?: MediaSource,
+    extra: Record<string, unknown> = {}
+  ): Promise<unknown> {
+    const api = await this.requireApi();
+    const raw = api.raw || api;
+    const fn = api.sendLivePhoto || raw.sendLivePhoto;
+    if (typeof fn !== "function") throw new Error("Telegram API does not support sendLivePhoto");
+    const src = this.toTelegramMedia(source);
+    const photoInput = photo !== undefined ? this.toTelegramMedia(photo) : src;
+    const { photo: _ignored, ...rest } = extra || {};
+    return fn.call(raw, String(chatId), src, photoInput, rest);
   }
 }

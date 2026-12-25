@@ -67,6 +67,8 @@ export interface PlatformAdapter {
   destroy(): Promise<void>;
   sendMessage(chatId: string, content: unknown, opts?: unknown): Promise<unknown>;
   getCapabilities(): string[];
+  /** Optional admin check used by `botAdminOnly` command gates. */
+  isBotAdmin?(chatId: string, raw?: unknown): Promise<boolean>;
   /** Present on adapters that can receive HTTP webhooks (Telegram, Discord). */
   handleWebhook?(req: WebhookRequest): Promise<WebhookResponse>;
   on(event: string, listener: (data: unknown) => void): void;

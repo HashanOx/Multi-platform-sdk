@@ -5,6 +5,54 @@ All notable changes to `@hashan/sdk` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-25
+
+### Added
+
+- **Modern parity for v1 features** in `@hashan/sdk`:
+  - Commands: `defineCommand()` (maps v1 `define`/`defineBot` fields), option
+    schemas with `ctx.named` + coercion/choices/required checks, gates
+    (`groupOnly`, `privateOnly`, `botAdminOnly`, `registeredOnly` with
+    `commands.isRegistered`), Discord slash option sync (`options`), auto sync
+    on start (`syncCommandsOnStart`), and `CommandLoader` compatibility with v1
+    plugin files (`{ name, command, run }`, `define()`, `defineBot()` shapes).
+  - Lifecycle: `bot.installShutdownHandlers()` and
+    `bot.watchMemory({ limitMb, onLimit })` (emits `memory:limit`).
+  - Incoming media: `IncomingMessage`/`CommandContext` gain `media` metadata and
+    `download()` (`extract*Media` helpers exported from adapters).
+  - WhatsApp adapter: group admin/metadata (`promote`, `demote`,
+    `addParticipants`, `removeParticipants`, `groupApprove`, `leaveGroup`,
+    `groupInviteCode`, subject/description/announce/restrict), calls/polls/cache
+    (`rejectCall`, `watchCalls`, `watchPoll`, `getCachedMessage`), `isBotAdmin`,
+    and rich sends (`sendButtons`, `sendIAMessage`, `sendCarousel`, `sendAd`,
+    `sendHtml`, `sendRichResponse`, `sendMetaMessage`, `sendAlbum`,
+    `sendProgress`, `sendContact`, `sendPtv`, `deleteMessage`,
+    `newsletterQuery`).
+  - Telegram adapter: `sendVote`, `answerCallback`, `deleteReaction`, `setBio`,
+    `setName`, `setShortDescription`, `sendLivePhoto`, `downloadFile`,
+    `isBotAdmin`, `api` getter.
+  - Discord adapter/content: `embed` in unified content (native embeds on
+    Discord, text fallback elsewhere), `isBotAdmin`, media metadata/download.
+  - Root utilities/facades: `core`, `text`, `utils`, `menu`, `i18n`, `anti`,
+    `queue`, `permission`, `Spam`, `Cooldown`, `Database`, `auth`, `loadConfig`;
+    lazy facades for `whatsapp`, `senders`, `telegram`, `discord`, `converter`,
+    `proxy`, `exif`, `voip`, `cards`, `verify`, `airich`, `antidelete`,
+    `buttons`, `voice`, `discordVoice`, `tools` (loaded only on first access;
+    root import stays free of heavy deps/legacy/tools).
+  - MemoryAdapter/TestBot: `media`/`download` simulation, `setBotAdmin`.
+- Tests: `test/parity.test.mjs` and `test/utility.test.mjs` (261 tests total).
+- Docs: README Modern Parity section, updated `docs/legacy.md`,
+  `CONTRIBUTING.md` and project structure notes.
+
+### Changed
+
+- Pure/helper modules moved from `legacy/`/`tools/` into `sdk/` (`core`, `text`,
+  `exif`, `spam`, `telegram`, `discord`, `senders`, `voip`, `menu`, `i18n`,
+  `common/anti`, `common/queue`); `legacy/*`/`tools/*` paths are re-export shims
+  so existing imports and subpath exports keep working.
+- Coverage gate: lines ≥ 70%, functions ≥ 70%, branches ≥ 65% for
+  `dist/cjs/sdk` (heavy platform helper modules excluded; current ~75/67/74).
+
 ## [2.0.0] - 2026-12-25
 
 ### Added

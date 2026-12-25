@@ -1,4 +1,14 @@
 export { CommandRegistry, createCommandRegistry } from "./registry.js";
+export {
+  defineCommand,
+  commandFromExport,
+  buildNamedArgs,
+  missingRequiredOptions,
+  normalizeOption,
+  normalizeOptionType,
+  discordOptionType
+} from "./define.js";
+export type { DefineCommandInput, ExportCommandResult } from "./define.js";
 export type { ParsedCommand, HelpOptions } from "./registry.js";
 export { CommandLoader, createCommandLoader } from "./loader.js";
 export type {
@@ -8,7 +18,8 @@ export type {
   CommandMiddleware,
   CommandRegistryOptions,
   CommandMatch,
-  CommandPlatform
+  CommandPlatform,
+  CommandOption
 } from "./types.js";
 export { toSyncCommands, toTelegramCommands, toDiscordCommands, isSyncableCommand } from "./sync.js";
 export type { SyncCommand, SyncCommandsOptions, DiscordSyncOptions, SyncResult } from "./sync.js";

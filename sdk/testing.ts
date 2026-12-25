@@ -37,6 +37,10 @@ export interface TestIncomingInput {
   message?: Partial<IncomingMessage["message"]>;
   /** Pre-parsed command (simulates a Discord slash command). */
   command?: PreParsedCommand;
+  /** Incoming media metadata for the simulated message. */
+  media?: IncomingMessage["media"];
+  /** Custom download implementation for the simulated media. */
+  download?: IncomingMessage["download"];
   raw?: unknown;
 }
 
@@ -56,6 +60,8 @@ export class MemoryAdapter extends BaseAdapter {
   readonly sessionId: string;
   readonly accountId: string;
   readonly outbox: OutboxRecord[];
+  /** Value returned by `isBotAdmin()` (used to test `botAdminOnly` gates). */
+  botAdmin = false;
 
   private seq = 0;
   private readonly lastSentId = new Map<string, string>();
@@ -198,6 +204,10 @@ export class MemoryAdapter extends BaseAdapter {
     ];
   }
 
+  async isBotAdmin(_chatId: string): Promise<boolean> {
+    return !!this.botAdmin;
+  }
+
   /** Build a normalized incoming message without emitting it. */
   buildIncoming(partial: TestIncomingInput = {}): IncomingMessage {
     const adapter = this;
@@ -224,8 +234,16 @@ export class MemoryAdapter extends BaseAdapter {
       sender,
       message,
       ...(partial.command
-        ? { command: { name: String(partial.command.name), args: (partial.command.args || []).map(String) } }
+        ? {
+            command: {
+              name: String(partial.command.name),
+              args: (partial.command.args || []).map(String),
+              ...(partial.command.named ? { named: partial.command.named } : {})
+            }
+          }
         : {}),
+      ...(partial.media ? { media: partial.media } : {}),
+      download: partial.download ?? (async () => null),
       reply: async (content: unknown) => adapter.recordSend("reply", chatId, content),
       send: async (content: unknown) => adapter.recordSend("send", chatId, content),
       edit: async (content: unknown, opts?: unknown) => {
@@ -338,6 +356,13 @@ export class TestBot {
       await handle.add({ id: this.accountId });
       await this.bot.start(`${platform}:${this.accountId}`);
     }
+    return this;
+  }
+
+  /** Toggle the `isBotAdmin` result for a platform's memory adapter. */
+  setBotAdmin(platform: SessionPlatform, value = true): this {
+    const adapter = this.adapters[platform];
+    if (adapter) adapter.botAdmin = value;
     return this;
   }
 

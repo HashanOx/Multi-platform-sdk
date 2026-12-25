@@ -28,8 +28,14 @@ export {
   CommandRegistry,
   createCommandRegistry,
   CommandLoader,
-  createCommandLoader
+  createCommandLoader,
+  defineCommand,
+  buildNamedArgs,
+  normalizeOption,
+  normalizeOptionType,
+  discordOptionType
 } from "./commands/index.js";
+export type { DefineCommandInput } from "./commands/index.js";
 export { toSyncCommands, toTelegramCommands, toDiscordCommands, isSyncableCommand } from "./commands/sync.js";
 export type { SyncCommand, SyncCommandsOptions, DiscordSyncOptions, SyncResult } from "./commands/sync.js";
 export type {
@@ -39,11 +45,19 @@ export type {
   CommandMiddleware,
   CommandRegistryOptions,
   CommandMatch,
-  CommandPlatform
+  CommandPlatform,
+  CommandOption
 } from "./commands/types.js";
 
 export { textOf, chatTypeOf } from "./message.js";
-export type { IncomingMessage, IncomingMessageFields, PreParsedCommand } from "./message.js";
+export type {
+  IncomingMessage,
+  IncomingMessageFields,
+  PreParsedCommand,
+  IncomingMedia,
+  IncomingMediaKind,
+  DownloadedMedia
+} from "./message.js";
 export { scheduleTyping } from "./actions.js";
 export type { UnifiedActions } from "./actions.js";
 
@@ -133,3 +147,65 @@ export * as wizard from "./wizard.js";
 export type { WizardState } from "./wizard.js";
 export * as scheduler from "./scheduler.js";
 export type { SchedulerRestoreResult, CreateSchedulerOptions } from "./scheduler.js";
+
+// ---------------------------------------------------------------------------
+// Modern equivalents for v1 utilities (flat + namespace exports)
+// ---------------------------------------------------------------------------
+export * from "./core.js";
+export * as core from "./core.js";
+export * from "./text.js";
+export * as text from "./text.js";
+export * as menu from "./menu.js";
+export * as i18n from "./i18n.js";
+export { Spam } from "./spam.js";
+export * as spam from "./spam.js";
+export * as anti from "./common/anti.js";
+export { AntiDelete, isLink, isVirtex, extractLinks } from "./common/anti.js";
+export * as queue from "./common/queue.js";
+export { Queue } from "./common/queue.js";
+export { Cooldown, SpamDetection } from "./common/cooldown.js";
+export * as permission from "./common/permission.js";
+export { Notifier, getPermission, isOwner, isPremium, isAdmin, isBotAdmin } from "./common/permission.js";
+export { loadConfig } from "./config.js";
+export { Database } from "../lib/database.js";
+export * as auth from "../lib/auth.js";
+
+// Lazy facades (load optional/platform modules only when accessed).
+export {
+  whatsapp,
+  senders,
+  telegram,
+  discord,
+  converter,
+  proxy,
+  exif,
+  voip,
+  cards,
+  verify,
+  airich,
+  antidelete,
+  buttons,
+  voice,
+  discordVoice,
+  dcvoice,
+  tools
+} from "./features.js";
+export type {
+  WhatsappNamespace,
+  SendersNamespace,
+  TelegramNamespace,
+  DiscordNamespace,
+  ConverterNamespace,
+  ProxyNamespace,
+  ExifNamespace,
+  VoipNamespace,
+  CardsNamespace,
+  VerifyNamespace,
+  AirichNamespace,
+  AntideleteNamespace,
+  ButtonsNamespace,
+  VoiceNamespace,
+  DiscordVoiceNamespace
+} from "./features.js";
+export * from "./utils.js";
+export * as utils from "./utils.js";
