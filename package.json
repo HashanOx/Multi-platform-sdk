@@ -28,7 +28,7 @@
   "author": "Hashan",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/HashanOx/sdk.git"
+    "url": "git+https://github.com/HashanOx/Multi-platform-sdk.git"
   },
   "main": "dist/cjs/index.js",
   "module": "dist/esm/index.js",
@@ -170,9 +170,9 @@
   "bin": {
     "create-hashan-bot": "bin/create-hashan-bot.js"
   },
-  "homepage": "https://github.com/HashanOx/sdk#readme",
+  "homepage": "https://github.com/HashanOx/Multi-platform-sdk#readme",
   "bugs": {
-    "url": "https://github.com/HashanOx/sdk/issues"
+    "url": "https://github.com/HashanOx/Multi-platform-sdk/issues"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

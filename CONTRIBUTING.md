@@ -11,8 +11,8 @@ that CI enforces, and the conventions we follow.
 ## Setup
 
 ```bash
-git clone https://github.com/HashanOx/sdk.git
-cd sdk
+git clone https://github.com/HashanOx/Multi-platform-sdk.git
+cd Multi-platform-sdk
 npm ci
 npm run build     # compiles dist/cjs + dist/esm + .d.ts
 npm test          # build + node --test

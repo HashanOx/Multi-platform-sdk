@@ -52,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so existing imports and subpath exports keep working.
 - Coverage gate: lines ≥ 70%, functions ≥ 70%, branches ≥ 65% for
   `dist/cjs/sdk` (heavy platform helper modules excluded; current ~75/67/74).
+- Repository metadata, README badges, clone instructions, security advisory
+  link, CLI template docs and npm provenance metadata now point at
+  `HashanOx/Multi-platform-sdk`.
 
 ## [2.0.0] - 2026-12-25
 
@@ -71,8 +74,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with npm provenance, Dependabot, coverage gate for `dist/cjs/sdk`, package
   integrity tests, `CONTRIBUTING.md`, `SECURITY.md` and this `CHANGELOG.md`.
 - `package.json`: `publishConfig.access = "public"`, `verify`/`lint`/`format`/
-  `test:coverage`/`prepublishOnly` scripts, homepage and bugs links to
-  `HashanOx/sdk`.
+  `test:coverage`/`prepublishOnly` scripts, homepage and bugs links (now
+  `HashanOx/Multi-platform-sdk`).
 
 ### Changed
 
@@ -114,7 +117,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   path 346 ms → ~24 ms. Baileys, sharp, grammY/discord.js adapters now load
   lazily; scrypt-derived session keys are cached; auth writes are coalesced;
   per-message logger/options allocations removed.
-- Repository metadata and generated-project docs link to `HashanOx/sdk`; fork
+- Repository metadata and generated-project docs link to `HashanOx/Multi-platform-sdk`; fork
   attribution in README simplified to "Forked from kutashiakanocanzy".
 
 ### Fixed

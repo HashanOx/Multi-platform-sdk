@@ -47,7 +47,7 @@ describe("package integrity", () => {
     assert.notEqual(fs.statSync(binRel).mode & 0o111, 0, "bin file should be executable");
   });
 
-  it("publish metadata is complete and points at HashanOx/sdk", () => {
+  it("publish metadata is complete and points at HashanOx/Multi-platform-sdk", () => {
     assert.deepEqual([...pkg.files].sort(), ["bin", "dist", "templates"]);
     assert.equal(pkg.publishConfig.access, "public");
     assert.equal(pkg.license, "MIT");
@@ -56,8 +56,8 @@ describe("package integrity", () => {
     for (const sub of ["./legacy", "./tools"]) {
       assert.ok(pkg.exports[sub], `missing exports["${sub}"]`);
     }
-    assert.match(pkg.repository.url, /HashanOx\/sdk/);
-    assert.match(pkg.homepage, /HashanOx\/sdk/);
+    assert.match(pkg.repository.url, /HashanOx\/Multi-platform-sdk/);
+    assert.match(pkg.homepage, /HashanOx\/Multi-platform-sdk/);
     for (const dir of ["bin", "templates", "dist/cjs", "dist/esm"]) {
       assert.ok(fs.existsSync(dir), `missing ${dir}`);
     }

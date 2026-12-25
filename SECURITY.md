@@ -14,7 +14,7 @@ pull requests.
 
 - Preferred: open a private **GitHub Security Advisory** on the repository
   (`Security → Report a vulnerability`, or
-  <https://github.com/HashanOx/sdk/security/advisories/new>).
+  <https://github.com/HashanOx/Multi-platform-sdk/security/advisories/new>).
 - Include a description, reproduction steps / proof of concept, affected
   versions and any suggested fix.
 - You can expect an initial acknowledgement within a few days. Please allow

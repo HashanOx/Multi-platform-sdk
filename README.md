@@ -1,12 +1,12 @@
 <div align="center">
 
-# @HashanOx/sdk
+# @hashan/sdk
 
 **One SDK for WhatsApp, Telegram and Discord bots — in TypeScript.**
 
 Forked from *kutashiakanocanzy*
 
-[![CI](https://github.com/HashanOx/sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/HashanOx/sdk/actions/workflows/ci.yml)
+[![CI](https://github.com/HashanOx/Multi-platform-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/HashanOx/Multi-platform-sdk/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/@hashan/sdk.svg)](https://www.npmjs.com/package/@hashan/sdk)
 [![node](https://img.shields.io/node/v/@hashan/sdk.svg)](https://www.npmjs.com/package/@hashan/sdk)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
