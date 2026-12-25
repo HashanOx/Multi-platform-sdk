@@ -88,6 +88,7 @@ export class WizardRunner {
     if (!session) return false;
     const result = session.wizard.next(text);
     if (result.done === true) {
+      try { if (session.timer) clearTimeout(session.timer); } catch {}
       this.sessions.delete(id);
       await this.opts.onDone?.(id, (result as { data: Record<string, unknown> }).data);
       return true;

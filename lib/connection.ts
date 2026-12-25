@@ -132,14 +132,14 @@ export class Connection extends EventEmitter {
       const src = fs.readFileSync(full, "utf8");
       const err = syntaxError(src, full);
       if (err) {
-        this.emit("error", { message: "Plugin syntax error " + path.basename(full) + ": " + err.message });
+        this.emitError({ message: "Plugin syntax error " + path.basename(full) + ": " + err.message });
         return;
       }
       const loaded = freshRequire(full) as ConnectionPlugin;
       const pl = ((loaded as any).whatsapp || (loaded as any).wa || loaded) as ConnectionPlugin;
       if (pl && (pl.run || pl.command || (pl as any).names || pl.name)) this.plugins.set(full, pl);
     } catch (e: any) {
-      this.emit("error", { message: "Plugin load failed " + path.basename(full) + ": " + ((e && e.message) || e) });
+      this.emitError({ message: "Plugin load failed " + path.basename(full) + ": " + ((e && e.message) || e) });
     }
   }
 
@@ -174,8 +174,20 @@ export class Connection extends EventEmitter {
     return { command: parts[0].toLowerCase(), args: parts.slice(1) };
   }
 
+  private emitError(data: unknown): void {
+    if (this.listenerCount("error") > 0) {
+      try { this.emitError(data); } catch {}
+      return;
+    }
+    try {
+      const msg = (data as any)?.message || data;
+      console.error("[SDK] " + String(msg));
+    } catch {}
+  }
+
   async connect(): Promise<unknown> {
     if (this.connecting) return this.connecting;
+    if (this.sock && !this.closed) return this.sock;
     this.closed = false;
     this.connecting = this.link().finally(() => {
       this.connecting = null;
@@ -185,6 +197,13 @@ export class Connection extends EventEmitter {
 
   private async link(): Promise<unknown> {
     const B = await baileys();
+    try {
+      if (this.sock) {
+        if (this.sock.ev && typeof this.sock.ev.removeAllListeners === "function") this.sock.ev.removeAllListeners();
+        if (this.sock.ws && typeof this.sock.ws.close === "function") this.sock.ws.close();
+      }
+    } catch {}
+    this.sock = null;
     const pino = need("pino");
     const sessionDir = this.opts.session_dir;
     let state: any;
@@ -193,6 +212,10 @@ export class Connection extends EventEmitter {
       const auth = await B.useMultiFileAuthState(sessionDir);
       state = auth.state;
       saveCreds = auth.saveCreds;
+    } else if (sessionDir && (sessionDir as any).state && (sessionDir as any).state.creds) {
+      // AuthHandle returned by auth.createAuthState(): use its state + saveCreds.
+      state = (sessionDir as any).state;
+      saveCreds = (sessionDir as any).saveCreds || (async () => {});
     } else if (sessionDir && (sessionDir as any).creds) {
       state = sessionDir;
       saveCreds = (sessionDir as any).saveCreds || (async () => {});
@@ -308,7 +331,7 @@ export class Connection extends EventEmitter {
       if (type !== "notify") return;
       for (const raw of messages || [])
         this.handleMessage(raw).catch((e: any) => {
-          this.emit("error", { message: "handleMessage: " + ((e && e.message) || e) });
+          this.emitError({ message: "handleMessage: " + ((e && e.message) || e) });
         });
     });
     sock.ev.on("messages.update", (updates: unknown) => {
@@ -327,7 +350,9 @@ export class Connection extends EventEmitter {
     });
     this.loadPlugins();
     this.emit("prepare", { display: "prepare", message: "Session ready, plugins loaded." });
-    this.maybePairing(sock, state);
+    this.maybePairing(sock, state).catch((e: any) => {
+      this.emitError({ message: "Pairing failed: " + ((e && e.message) || e) });
+    });
     return sock;
   }
 
@@ -336,7 +361,7 @@ export class Connection extends EventEmitter {
     if (!p.state || (state.creds && state.creds.registered)) return;
     const number = String(p.number || "").replace(/\D/g, "");
     if (!number) {
-      this.emit("error", { message: "pairing.state is true but pairing.number is empty." });
+      this.emitError({ message: "pairing.state is true but pairing.number is empty." });
       return;
     }
     const waitOpen = () =>
@@ -364,7 +389,7 @@ export class Connection extends EventEmitter {
         this.emit("prepare", { display: "pairing", message: "Pairing code: " + ((code && code.match(/.{1,4}/g) || [code]).join("-")) });
         return;
       } catch (e: any) {
-        if (i === 5) this.emit("error", { message: "Pairing failed: " + ((e && e.message) || e) });
+        if (i === 5) this.emitError({ message: "Pairing failed: " + ((e && e.message) || e) });
         else await new Promise((r) => setTimeout(r, 3000));
       }
     }
@@ -393,7 +418,7 @@ export class Connection extends EventEmitter {
     if (connection === "close") {
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code === (B.DisconnectReason && B.DisconnectReason.loggedOut)) {
-        this.emit("error", { message: "Logged out. Delete session_dir and scan again." });
+        this.emitError({ message: "Logged out. Delete session_dir and scan again." });
         return;
       }
       if (this.closed) return;
@@ -403,7 +428,7 @@ export class Connection extends EventEmitter {
       if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
       this.reconnectTimer = setTimeout(() => {
         this.connect().catch((e: any) => {
-          this.emit("error", { message: "Reconnect failed: " + ((e && e.message) || e) });
+          this.emitError({ message: "Reconnect failed: " + ((e && e.message) || e) });
         });
       }, delay);
     }
@@ -487,7 +512,7 @@ export class Connection extends EventEmitter {
       try {
         await pl.run?.(m, { conn: this, args: parsed.args, command: parsed.command });
       } catch (e: any) {
-        this.emit("error", { message: "Plugin " + parsed.command + ": " + ((e && e.message) || e) });
+        this.emitError({ message: "Plugin " + parsed.command + ": " + ((e && e.message) || e) });
       }
     }
   }
@@ -503,7 +528,7 @@ export class Connection extends EventEmitter {
       try {
         await pl.run?.(m, { conn: this, args: [], command: tapId });
       } catch (e: any) {
-        this.emit("error", { message: "Plugin " + tapId + ": " + ((e && e.message) || e) });
+        this.emitError({ message: "Plugin " + tapId + ": " + ((e && e.message) || e) });
       }
     }
     return ran;
@@ -742,10 +767,13 @@ export class Connection extends EventEmitter {
       }
     } catch {  }
     try {
+      if (this.opts.presence && this.sock) await this.sock.sendPresenceUpdate("unavailable");
+    } catch {  }
+    try {
       if (this.sock && this.sock.ws) this.sock.ws.close();
     } catch {  }
     try {
-      if (this.opts.presence && this.sock) await this.sock.sendPresenceUpdate("unavailable");
+      if (this.sock && this.sock.ev && typeof this.sock.ev.removeAllListeners === "function") this.sock.ev.removeAllListeners();
     } catch {  }
     this.sock = null;
   }

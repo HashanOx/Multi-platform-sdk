@@ -21,6 +21,7 @@ Forked from *kutashiakanocanzy/sdk*
 - [Requirements](#requirements)
 - [Install](#install)
 - [Quick Start](#quick-start)
+- [Examples](#examples)
 - [Concepts](#concepts)
 - [WhatsApp](#whatsapp)
 - [Telegram](#telegram)
@@ -49,9 +50,9 @@ Forked from *kutashiakanocanzy/sdk*
 ## Install
 
 ```bash
-npm install @kutashiakanocanzy/sdk
+npm install @hashan/sdk
 # pin a version:
-npm install @kutashiakanocanzy/sdk@1.0.0
+npm install @hashan/sdk@1.0.0
 # optional peer deps — install only what you use:
 npm install better-sqlite3   # sqlite://
 # npm install ioredis        # redis://
@@ -63,13 +64,13 @@ Build output is `dist/cjs` (require) + `dist/esm` (import) + `.d.ts`, built via 
 
 ```javascript
 // CommonJS — every helper imports straight from the root, no deep paths
-const { Platform, Database, Function, DiscordVoice, callFor, define, defineBot, menu, verify } = require('@kutashiakanocanzy/sdk')
+const { Platform, Database, Function, DiscordVoice, callFor, define, defineBot, menu, verify } = require('@hashan/sdk')
 ```
 
 ```typescript
 // ESM + types (equivalent, pick one)
-import { Platform, Database, Function, DiscordVoice, callFor, define, defineBot, menu, verify } from '@kutashiakanocanzy/sdk'
-import type { PlatformOptions, ButtonInput, HtmlOptions } from '@kutashiakanocanzy/sdk'
+import { Platform, Database, Function, DiscordVoice, callFor, define, defineBot, menu, verify } from '@hashan/sdk'
+import type { PlatformOptions, ButtonInput, HtmlOptions } from '@hashan/sdk'
 ```
 
 ## Quick Start
@@ -77,8 +78,8 @@ import type { PlatformOptions, ButtonInput, HtmlOptions } from '@kutashiakanocan
 ### WhatsApp bot
 
 ```javascript
-const { Platform } = require('@kutashiakanocanzy/sdk')
-// ESM setara: import { Platform } from '@kutashiakanocanzy/sdk'
+const { Platform } = require('@hashan/sdk')
+// ESM setara: import { Platform } from '@hashan/sdk'
 
 const wa = new Platform({
   platform: 'whatsapp',
@@ -100,7 +101,7 @@ First login: scan the QR in terminal. Restart = auto connect. Delete `session_di
 Pairing code instead of QR:
 
 ```javascript
-const { Platform } = require('@kutashiakanocanzy/sdk')
+const { Platform } = require('@hashan/sdk')
 
 const wa = new Platform({
   platform: 'whatsapp',
@@ -115,7 +116,7 @@ wa.start()
 ### Telegram bot
 
 ```javascript
-const { Platform } = require('@kutashiakanocanzy/sdk')
+const { Platform } = require('@hashan/sdk')
 
 const api = new Platform({
   platform: 'telegram',
@@ -129,7 +130,7 @@ await api.startTelegram()
 ### Discord bot
 
 ```javascript
-const { Platform } = require('@kutashiakanocanzy/sdk')
+const { Platform } = require('@hashan/sdk')
 
 const api = new Platform({
   platform: 'discord',
@@ -143,7 +144,7 @@ await api.startDiscord()
 ### All platforms at once
 
 ```javascript
-const { runtime } = require('@kutashiakanocanzy/sdk')
+const { runtime } = require('@hashan/sdk')
 
 const bot = runtime.createRuntime({
   platforms: 'whatsapp,telegram,discord',
@@ -160,20 +161,36 @@ await bot.start()
 The SDK now provides a unified multi-session manager via `createBot`. Each platform account is identified by `platform:accountId` (e.g. `whatsapp:main`, `telegram:support`), so the same account ID can be used on different platforms.
 
 ```javascript
-const { createBot } = require('@kutashiakanocanzy/sdk')
+const { createBot } = require('@hashan/sdk')
 
 const bot = createBot({
-  sessions: { directory: "./sessions" },
+  sessions: { directory: "./sessions" }, // `dir` also works
   commands: { dir: "./commands", prefix: "!" },
   owners: ["owner123"]
 })
 
-bot.whatsapp.add({ id: "main", auth: "./sessions/whatsapp/main" })
-bot.telegram.add({ id: "support", token: process.env.TELEGRAM_TOKEN })
-bot.discord.add({ id: "community", token: process.env.DISCORD_TOKEN })
+await bot.whatsapp.add({ id: "main" }) // `accountId` also works
+await bot.telegram.add({ id: "support", token: process.env.TELEGRAM_TOKEN })
+await bot.discord.add({ id: "community", token: process.env.DISCORD_TOKEN })
 
-await bot.start("whatsapp:main")
+bot.commands.load()          // loads ./commands/*.js (category files)
+await bot.start("telegram:support")
+
+// Handle every incoming message and every matched command
+bot.on("message", (msg) => console.log(`[${msg.platform}] ${msg.sender.name}: ${msg.message.text}`))
+bot.on("command", ({ command, ctx, result }) => {
+  if (result.error) console.error(command, result.error.message)
+})
+
+// On restart, bring back every persisted session
+// const { recovered, failed } = await bot.recover()
 ```
+
+> `bot.whatsapp.add` / `bot.telegram.add` / `bot.discord.add` are shorthand for the
+> top-level `bot.whatsappAdd(...)` / `bot.telegramAdd(...)` / `bot.discordAdd(...)`.
+> Each platform handle also has `start`, `stop`, `destroy`, `restart`, `get`,
+> `status` and `list`; when you have a single session on a platform you can omit
+> its id (`await bot.telegram.start()`).
 
 ### Session lifecycle states
 
@@ -183,12 +200,12 @@ await bot.start("whatsapp:main")
 
 | Method | Description |
 |---|---|
-| `bot.whatsapp.add(opts)` | Add a WhatsApp session |
-| `bot.telegram.add(opts)` | Add a Telegram session |
-| `bot.discord.add(opts)` | Add a Discord session |
-| `bot.start(sessionId)` | Initialize + connect a session |
+| `bot.whatsapp.add(opts)` | Add a WhatsApp session (`id`/`accountId`, `session_dir`/`auth`) |
+| `bot.telegram.add(opts)` | Add a Telegram session (`id`, `token`) |
+| `bot.discord.add(opts)` | Add a Discord session (`id`, `token`) |
+| `bot.start(sessionId?)` | Initialize + connect a session, or all stopped sessions when omitted |
 | `bot.stop(sessionId)` | Disconnect a session |
-| `bot.destroy(sessionId)` | Stop + remove a session |
+| `bot.destroy(sessionId)` | Stop + remove a session (also deletes its persisted session directory — use `bot.stop()` to keep credentials) |
 | `bot.restart(sessionId)` | Stop + start a session |
 | `bot.stopAll()` | Disconnect all sessions |
 | `bot.destroyAll()` | Stop + remove all sessions |
@@ -196,20 +213,51 @@ await bot.start("whatsapp:main")
 | `bot.getStatus(sessionId)` | Get session status |
 | `bot.getSession(sessionId)` | Get the platform adapter |
 | `bot.listSessions()` | List all session info |
-| `bot.recover()` | Recover persisted sessions on startup |
+| `bot.recover()` | Recover persisted sessions on startup (uses each session's `session.json` metadata + stored auth) |
+| `bot.dispatch(msg)` | Run a normalized incoming message through the command registry |
+| `bot.on("message", fn)` | Every incoming message, already normalized (see below) |
+| `bot.on("command", fn)` | A registered command was matched (`{ command, resolved, ctx, result }`) |
+| `bot.on("command:executed" / "command:error", fn)` | Command finished successfully / with an error |
+| `bot.on("unknown", fn)` | A prefixed message named an unknown command |
+
+### Incoming messages
+
+Every adapter normalizes platform payloads into the same `IncomingMessage`
+shape and emits a `message` event. `AkanoBot` then parses the text with the
+session's prefix (default `bot.commands.getPrefix()`, overridable per session
+via the session's `prefix` option) and executes the matching command.
+
+| Field | Description |
+|---|---|
+| `msg.platform` | `"whatsapp" \| "telegram" \| "discord"` |
+| `msg.sessionId` / `msg.accountId` | `"platform:accountId"` / account id |
+| `msg.chat` | `{ id, type: "private" \| "group" \| "channel", name? }` |
+| `msg.sender` | `{ id, name, username? }` |
+| `msg.message` | `{ id, text, timestamp }` |
+| `msg.reply(content)` / `msg.send(content)` | Reply to the message / send to the chat |
+| `msg.react(emoji)` / `msg.delete(id?)` | React / delete the message |
+| `msg.raw` | The original platform object |
+
+You can also call `await bot.dispatch(normalizedMessage)` yourself (for example
+from a webhook). `bot.commands.parse(text)` uses the same parser the bot uses.
 
 ### Session options
 
 | Option | Type | Description |
 |---|---|---|
 | `platform` | `"whatsapp" \| "telegram" \| "discord"` | Platform (default: `"whatsapp"`) |
-| `accountId` | string | Unique account identifier |
+| `accountId` | string | Unique account identifier (alias: `id`) |
 | `token` | string | Bot token (Telegram, Discord) |
-| `session_dir` | string | Auth/session directory |
+| `session_dir` | string | Auth/session directory (alias: `auth`) |
 | `pairing` | object | WhatsApp pairing `{ state, number, code }` |
 | `prefix` | string | Command prefix (default: `"."`) |
 | `online` | boolean | Mark online on connect |
 | `presence` | boolean \| object | Presence/activity status |
+
+Session metadata (`platform`, `accountId`, `token`, `prefix`, `pairing`, ...) is
+saved to `<sessions dir>/<platform>/<accountId>/session.json` (mode 0600) when
+a session is added, so `bot.recover()` can bring Telegram and Discord sessions
+back after a restart. On WhatsApp, `creds.json` is used as well.
 
 ## Category-Based Commands
 
@@ -237,9 +285,18 @@ module.exports = {
 Load categories:
 
 ```javascript
-const result = bot.commands.load() // loads ./commands by default
+const result = bot.commands.load()            // loads ./commands by default
+const same = bot.commands.load("./commands")  // or a specific directory
+const fresh = bot.commands.reload()           // reload files from disk
 // { categories: 7, commands: 15 }
+
+console.log(bot.commands.help())          // formatted command list
+console.log(bot.commands.parse("!ping"))  // { command: "ping", args: [], prefix: "!", raw: "!ping" }
 ```
+
+Every loaded category file is **idempotent** — calling `load()` twice does not
+throw duplicate-command errors, and `reload()` replaces the commands of the
+categories it re-reads. With `watch: true`, edited files are reloaded live.
 
 ### Command context
 
@@ -263,9 +320,26 @@ const result = bot.commands.load() // loads ./commands by default
 - **Aliases**: Multiple names per command
 - **Permissions**: `ownerOnly`, `permissions: ["admin"]`
 - **Platform restrictions**: `platform: "whatsapp"` or `platform: ["whatsapp", "telegram"]`
-- **Cooldowns**: Per-user, per-command cooldown in seconds
-- **Middleware**: `bot.commands.use(middleware)` for cross-cutting concerns
-- **Dynamic loading**: Hot-reload category files with `watch: true`
+- **Cooldowns**: Per-user, per-command `cooldown` in **seconds**
+- **Middleware**: `bot.commands.use(middleware)` for global middleware, or `middleware: [fn]` on a command definition
+- **Dynamic loading**: Hot-reload category files with `watch: true`; `load()` is idempotent and `reload()` replaces loaded categories
+
+## Examples
+
+Runnable starters live in [`examples/`](./examples):
+
+| File | Shows |
+|---|---|
+| `examples/telegram-bot.js` | Telegram bot with the command registry |
+| `examples/discord-bot.js` | Discord bot with the command registry |
+| `examples/whatsapp-bot.js` | WhatsApp bot using plugins + QR/pairing |
+| `examples/multi-platform-bot.js` | WhatsApp + Telegram + Discord sharing one command registry |
+| `examples/commands/general.js` | A category file loaded by `bot.commands.load()` |
+| `examples/plugins/ping.js` | A legacy per-file WhatsApp plugin |
+
+```bash
+TELEGRAM_TOKEN=123456:ABCDEF node examples/telegram-bot.js
+```
 
 ## Concepts
 
@@ -276,7 +350,7 @@ const result = bot.commands.load() // loads ./commands by default
 Every submodule also hangs off `Platform` as a static helper (`Platform.whatsapp`, `Platform.telegram`, `Platform.discord`, `Platform.menu`, and so on), so you never import deep paths in normal code.
 
 ```javascript
-const { Platform } = require('@kutashiakanocanzy/sdk')
+const { Platform } = require('@hashan/sdk')
 
 const wa = Platform.whatsapp // static helper, same object used inside Connection
 console.log(typeof wa.reply, typeof wa.buttons, typeof wa.carousel)
@@ -344,7 +418,7 @@ WhatsApp-only (`ConnectionOptions` extra):
 | `reconnectBaseMs` | number | `1000` | reconnect backoff base, exponential + jitter |
 
 ```javascript
-const { Platform } = require('@kutashiakanocanzy/sdk')
+const { Platform } = require('@hashan/sdk')
 
 const wa = new Platform({
   platform: 'whatsapp',
@@ -600,7 +674,7 @@ Join request goes to the group, captcha goes to DM, correct answer approves the 
 | `verify.STATUS` | pending / approved / expired states |
 
 ```javascript
-const { verify } = require('@kutashiakanocanzy/sdk')
+const { verify } = require('@hashan/sdk')
 
 const gate = verify.createVerifier({
   config: { captchaLength: 6, expiresIn: 300000, maxAttempts: 3 },
@@ -632,7 +706,7 @@ Baileys only detects and rejects calls. Real voice or video needs an external en
 Env: `VOIP_ENGINE`, `VOIP_FFPROBE`, `VOIP_LOG` (default `warn`), `VOIP_TMPDIR`.
 
 ```javascript
-const { callFor } = require('@kutashiakanocanzy/sdk')
+const { callFor } = require('@hashan/sdk')
 
 wa.watchCalls(sock, c => wa.rejectCall(sock, c.id, c.from))
 
@@ -665,7 +739,7 @@ Beyond the basics above, the SDK ships the full set of WhatsApp rich senders. Al
 | `downloadAndSaveMediaMessage(sock, msg, filename)` | download media straight to disk |
 
 ```javascript
-const { sndAlb, sendContact, sendProgress } = require('@kutashiakanocanzy/sdk')
+const { sndAlb, sendContact, sendProgress } = require('@hashan/sdk')
 
 await sndAlb(sock, chat, [{ image: 'https://x/a.jpg' }, { video: 'https://x/b.mp4' }], { text: 'Catalog' })
 await sendContact(sock, chat, [{ name: 'Bo', number: '62812xxxxxxx' }])
@@ -699,7 +773,7 @@ Needs `grammy`. Proxy-aware (`HTTPS_PROXY` supported).
 | `classifyError(err)` | error kind string |
 
 ```javascript
-const { Platform } = require('@kutashiakanocanzy/sdk')
+const { Platform } = require('@hashan/sdk')
 const tg = Platform.telegram
 
 const msg = tg.readMsg(ctx)
@@ -714,7 +788,7 @@ await tg.sendReact(ctx, '👍') // emoji reaction, functional in code samples
 Native rich blocks — headings, tables, quotes, code, spoilers — plus live streaming with a thinking indicator and a Stop button. No HTML escaping needed.
 
 ```javascript
-const { sendRichMessage, sendRichMessageDraft } = require('@kutashiakanocanzy/sdk')
+const { sendRichMessage, sendRichMessageDraft } = require('@hashan/sdk')
 
 const blocks = [
   { type: 'heading', text: 'Results', size: 2 },
@@ -761,7 +835,7 @@ Needs `discord.js` (minimum intent `Guilds`).
 | `clear(messages)` | bulk delete |
 
 ```javascript
-const { Platform } = require('@kutashiakanocanzy/sdk')
+const { Platform } = require('@hashan/sdk')
 const dc = Platform.discord
 
 const card = dc.card().setColor('#5865F2').setTitle('Hi')
@@ -785,7 +859,7 @@ await m.reply('Hello!')
 Events: `connected`, `playing`, `idle`, `stopped`, `error`, `ended`.
 
 ```javascript
-const { DiscordVoice } = require('@kutashiakanocanzy/sdk')
+const { DiscordVoice } = require('@hashan/sdk')
 
 const vc = new DiscordVoice()
 vc.join({ channelId, guildId, adapterCreator: interaction.guild.voiceAdapterCreator })
@@ -860,7 +934,7 @@ Aliases also work: `wa` for `whatsapp`, `tg` for `telegram`, `dc` for `discord`.
 `DefineContext`: `{ platform, text, args, named, user, reply, raw }`.
 
 ```javascript
-const { define } = require('@kutashiakanocanzy/sdk')
+const { define } = require('@hashan/sdk')
 
 const plugin = define({
   name: ['profile', 'me'],
@@ -886,7 +960,7 @@ Cooldown is per `name:user`. When hit, the bot replies with the cooldown message
 | `example` / `use` / `wait` / `hidden` | usage text, wait flag, hide from menu |
 
 ```javascript
-const { defineBot } = require('@kutashiakanocanzy/sdk')
+const { defineBot } = require('@hashan/sdk')
 
 module.exports = defineBot({
   name: ['ban'],
@@ -917,7 +991,7 @@ Database + autosave + RAM guard in one call.
 | `onMemoryLimit(rss)` | RAM guard callback |
 
 ```javascript
-const { runtime } = require('@kutashiakanocanzy/sdk')
+const { runtime } = require('@hashan/sdk')
 
 const bot = runtime.createRuntime({
   platforms: 'whatsapp,telegram,discord',
@@ -953,7 +1027,7 @@ One API over JSON, SQLite, MongoDB, Redis, MySQL, and Postgres. Pick by URL sche
 | `postgres://...` / `postgresql://...` | Postgres | `pg` |
 
 ```javascript
-const { Database } = require('@kutashiakanocanzy/sdk')
+const { Database } = require('@hashan/sdk')
 
 const { database } = Database.create(null, 'sdk')
 await database.save({ users: {} })
@@ -968,7 +1042,7 @@ const data = await database.fetch()
 | `auth.authUrl(protocol, target)` | build a DB URL from parts |
 
 ```javascript
-const { auth } = require('@kutashiakanocanzy/sdk')
+const { auth } = require('@hashan/sdk')
 
 const handle = await auth.createAuthState('mongodb://localhost:27017', 'wa-session')
 ```
@@ -984,7 +1058,7 @@ const handle = await auth.createAuthState('mongodb://localhost:27017', 'wa-sessi
 | `clear(id)` | reset one user |
 
 ```javascript
-const { session } = require('@kutashiakanocanzy/sdk')
+const { session } = require('@hashan/sdk')
 
 const store = session.createSession({ defaults: { xp: 0 }, save: async (id, d) => db.save(id, d) })
 await store.set(userId, { xp: 5 })
@@ -1004,7 +1078,7 @@ await store.set(userId, { xp: 5 })
 Status values: `stopped`, `starting`, `online`, `offline`, `loggedOut`.
 
 ```javascript
-const { sessions } = require('@kutashiakanocanzy/sdk')
+const { sessions } = require('@hashan/sdk')
 
 const mgr = sessions.createSessions({ dir: './sessions' })
 await mgr.create('bot1', { platform: 'whatsapp', pairing: { state: true, number: '62812xxxxxxx' } })
@@ -1032,7 +1106,7 @@ await mgr.create('bot1', { platform: 'whatsapp', pairing: { state: true, number:
 | `TG_TEXT_MAX` / `TG_CAPTION_MAX` / `TG_PHOTO_MAX` | Telegram limits |
 
 ```javascript
-const { Function, menu } = require('@kutashiakanocanzy/sdk')
+const { Function, menu } = require('@hashan/sdk')
 
 Function.B('Hi', 'telegram')
 
@@ -1064,7 +1138,7 @@ Built-in English and Indonesian strings: `cooldown`, `error`, `banned`, `expired
 | `stop(name)` / `list()` / `stopAll()` | manage jobs |
 
 ```javascript
-const { i18n, scheduler } = require('@kutashiakanocanzy/sdk')
+const { i18n, scheduler } = require('@hashan/sdk')
 
 i18n.t('id', 'cooldown', { s: 5 })
 i18n.addStrings('id', { hello: 'Halo {name}' })
@@ -1076,7 +1150,7 @@ scheduler.schedule('backup', '0 */2 * * *', () => saveDb(), { timezone: 'Asia/Ja
 PNG cards rendered with sharp: `welcome`, `goodbye`, `rankCard`, `profileCard`, `levelUpCard`, `certificate`.
 
 ```javascript
-const { cards } = require('@kutashiakanocanzy/sdk')
+const { cards } = require('@hashan/sdk')
 
 await conn.sendMessage(chat, { image: await cards.welcome('Bo', 'Grup', 42), caption: 'Welcome!' })
 await conn.sendMessage(chat, { image: await cards.rankCard({ name: 'Bo', level: 5, rank: 3, xp: 150, maxXp: 200 }) })
@@ -1101,7 +1175,7 @@ await conn.sendMessage(chat, { image: await cards.rankCard({ name: 'Bo', level: 
 | `tokenizeAIRichCode(code, lang)` | code highlighter tokens |
 
 ```javascript
-const { airich } = require('@kutashiakanocanzy/sdk')
+const { airich } = require('@hashan/sdk')
 
 const b = new airich.AIRichBuilder()
 b.setTitle('Demo').addText('Hello').addCode('javascript', 'const a = 1;')
@@ -1113,7 +1187,7 @@ await sock.sendMessage(chat, b.build({ forwarded: false }))
 Multi-step question flow with timeout and per-user state.
 
 ```javascript
-const { wizard } = require('@kutashiakanocanzy/sdk')
+const { wizard } = require('@hashan/sdk')
 
 const quiz = new wizard.Wizard([{ prompt: 'Name?', key: 'name' }])
 new wizard.WizardRunner(() => quiz, {
@@ -1133,7 +1207,7 @@ new wizard.WizardRunner(() => quiz, {
 | `AntiDeleteStore` | storage class |
 
 ```javascript
-const { antidelete } = require('@kutashiakanocanzy/sdk')
+const { antidelete } = require('@hashan/sdk')
 
 antidelete.watchAntiDelete(conn, d => conn.sendMessage(d.chat, { text: 'Deleted: ' + d.text }))
 ```
@@ -1147,7 +1221,7 @@ antidelete.watchAntiDelete(conn, d => conn.sendMessage(d.chat, { text: 'Deleted:
 | `viewSource(url)` | fetch page source |
 
 ```javascript
-const { Scraper } = require('@kutashiakanocanzy/sdk')
+const { Scraper } = require('@hashan/sdk')
 
 await Scraper.shorten('https://example.com/very/long/url')
 await Scraper.upload(buffer, 'pic.jpg')
@@ -1166,7 +1240,7 @@ Honors `HTTPS_PROXY` and `NO_PROXY` env. Used by Telegram and fetches.
 | `parseNoProxy(list)` / `normalizeProxyUrl(url)` | parsing helpers |
 
 ```javascript
-const { Platform } = require('@kutashiakanocanzy/sdk')
+const { Platform } = require('@hashan/sdk')
 const proxy = Platform.common.proxy
 
 proxy.getProxyUrl({ proxy: 'http://user:pass@host:8080' })
@@ -1186,7 +1260,7 @@ proxy.shouldProxy('https://api.telegram.org')
 | `need(name)` / `freshRequire(path)` | optional deps and fresh loader |
 
 ```javascript
-const { Platform } = require('@kutashiakanocanzy/sdk')
+const { Platform } = require('@hashan/sdk')
 const permission = Platform.common.permission
 
 if (!permission.isOwner(sender)) return m.reply('Owner only')
@@ -1207,7 +1281,7 @@ if (!permission.isOwner(sender)) return m.reply('Owner only')
 Needs `ffmpeg` and `ffprobe` in PATH.
 
 ```javascript
-const { Converter, Exif } = require('@kutashiakanocanzy/sdk')
+const { Converter, Exif } = require('@hashan/sdk')
 
 await Converter.toPTT('in.mp3', 'out.ogg')
 await Exif.writeExifImg('in.webp', { packname: 'akano', author: 'bot' })
@@ -1226,7 +1300,7 @@ await Exif.writeExifImg('in.webp', { packname: 'akano', author: 'bot' })
 | `prefix` | WA prefix, default `.` | `BOT_PREFIX` |
 
 ```javascript
-const { loadConfig } = require('@kutashiakanocanzy/sdk')
+const { loadConfig } = require('@hashan/sdk')
 
 const cfg = loadConfig()
 console.log(cfg.prefix)
@@ -1240,6 +1314,9 @@ Other env vars used by the SDK: `HTTPS_PROXY`, `NO_PROXY`, `VOIP_ENGINE`, `VOIP_
 index.ts          package entry (re-exports lib)
 lib/              WhatsApp core: connection, serialize, database, auth, scraper, converter, exif, spam, function
 lib/voip/         external-engine voice wrapper (callFor, VoiceCall)
+sdk/adapters/     whatsapp, telegram, discord adapters (unified sessions + messages)
+sdk/              session-manager, session-types, bot (createBot), message (normalized messages)
+sdk/commands/     CommandRegistry, CommandLoader, command types
 sdk/              adapters: whatsapp, telegram, discord, discordVoice, voice
 sdk/common/       anti, converter, cooldown, permission, proxy, queue
 sdk/              define, platform-class, loader, runtime, menu, verify
@@ -1266,18 +1343,22 @@ test/             node:test suites run after build
 | Rich HTML must stay forwarded | forwarded envelope is required for render, cannot disable |
 | Poll votes look empty | votes arrive via `messages.update`, use `watchPoll` |
 | Tapped button id is null | only `quick_reply` and `single_select` return ids |
+| Discord bot receives no messages | enable **Message Content** (and Server Members) privileged intents in the Developer Portal |
+| Telegram `409 Conflict` / polling error | another process is polling the same token |
+| Commands not firing | check `bot.commands.getPrefix()`, the session's `prefix`, and that `bot.commands.load()` ran |
+| Session recover does nothing for Telegram/Discord | the token is saved in `<session dir>/session.json` — add sessions via `bot.*.add()` so it is written |
 
 ## TypeScript
 
 Sources are TypeScript (`strict: false`, typed public APIs). The package ships both module systems plus declarations.
 
 ```javascript
-const { Platform } = require('@kutashiakanocanzy/sdk')
+const { Platform } = require('@hashan/sdk')
 ```
 
 ```typescript
-import { Platform, DiscordVoice, callFor } from '@kutashiakanocanzy/sdk'
-import type { PlatformOptions, ButtonInput, HtmlOptions } from '@kutashiakanocanzy/sdk'
+import { Platform, DiscordVoice, callFor } from '@hashan/sdk'
+import type { PlatformOptions, ButtonInput, HtmlOptions } from '@hashan/sdk'
 ```
 
 ```bash
@@ -1288,10 +1369,10 @@ npm test # build then node --test test/*.test.mjs
 
 ```javascript
 // Semua helper bisa diimpor langsung dari root (flat, tanpa deep path):
-const { Cooldown, Queue, resize, texted, reply, media, smsg, AIRichBuilder } = require('@kutashiakanocanzy/sdk')
+const { Cooldown, Queue, resize, texted, reply, media, smsg, AIRichBuilder } = require('@hashan/sdk')
 ```
 
-Deep imports tetap didukung untuk development: `@kutashiakanocanzy/sdk/lib/voip`, `@kutashiakanocanzy/sdk/sdk/*`, `@kutashiakanocanzy/sdk/lib/*`.
+Deep imports tetap didukung untuk development: `@hashan/sdk/lib/voip`, `@hashan/sdk/sdk/*`, `@hashan/sdk/lib/*`.
 
 ## Limitations
 

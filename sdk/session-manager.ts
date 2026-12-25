@@ -19,8 +19,12 @@ import { DiscordAdapter } from "./adapters/discord.js";
 interface SessionEntry {
   adapter: PlatformAdapter;
   info: SessionInfo;
+  opts: SessionOptions;
   startedAt?: number;
 }
+
+const PLATFORMS: SessionPlatform[] = ["whatsapp", "telegram", "discord"];
+const META_FILE = "session.json";
 
 export class SessionManager extends EventEmitter {
   readonly dir: string;
@@ -51,25 +55,61 @@ export class SessionManager extends EventEmitter {
 
   private createAdapter(sessionId: string, platform: SessionPlatform, accountId: string, opts: SessionOptions): PlatformAdapter {
     const Adapter = this.adapterFor(platform);
+    try {
+      fs.mkdirSync(this.sessionPath(platform, accountId), { recursive: true });
+    } catch {}
+    const sessionDir = typeof opts.session_dir === "string" && opts.session_dir
+      ? opts.session_dir
+      : this.sessionPath(platform, accountId);
+    try { fs.mkdirSync(sessionDir, { recursive: true }); } catch {}
     return new Adapter(sessionId, accountId, {
       ...opts,
-      session_dir: this.sessionPath(platform, accountId)
+      session_dir: sessionDir
     } as SessionOptions);
   }
 
+  private saveMeta(platform: SessionPlatform, accountId: string, opts: SessionOptions): void {
+    try {
+      const dir = this.sessionPath(platform, accountId);
+      fs.mkdirSync(dir, { recursive: true });
+      const meta: Record<string, unknown> = { platform, accountId };
+      for (const key of ["token", "prefix", "pairing", "online", "presence", "session_dir"]) {
+        if (opts[key] !== undefined) meta[key] = opts[key];
+      }
+      const file = path.join(dir, META_FILE);
+      fs.writeFileSync(file, JSON.stringify(meta, null, 2), { mode: 0o600 });
+      try { fs.chmodSync(file, 0o600); } catch {}
+    } catch {}
+  }
+
+  private readMeta(platform: SessionPlatform, accountId: string): SessionOptions | null {
+    try {
+      const file = path.join(this.sessionPath(platform, accountId), META_FILE);
+      const meta = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+      if (!meta || typeof meta !== "object") return null;
+      return { ...(meta as object), platform, accountId } as SessionOptions;
+    } catch {
+      return null;
+    }
+  }
+
   private async withLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
-    let p = this.lock.get(sessionId);
-    if (p) await p;
-    let result!: T;
-    const current = (async () => {
-      try { result = await fn(); } finally {
-        const cur = this.lock.get(sessionId);
-        if (cur === current) this.lock.delete(sessionId);
+    // Serialize per-session operations. The lock stores an always-resolving
+    // promise so a failed operation never poisons the next waiter, and each
+    // waiter chains onto the latest tail so they cannot overlap.
+    const prev = this.lock.get(sessionId);
+    let current!: Promise<void>;
+    const run = (async () => {
+      if (prev) { try { await prev; } catch {} }
+      try {
+        return await fn();
+      } finally {
+        if (this.lock.get(sessionId) === current) this.lock.delete(sessionId);
       }
     })();
+    current = run.then(() => {}, () => {});
     this.lock.set(sessionId, current);
-    await current;
-    return result;
+    return run;
   }
 
   private emitSession(sessionId: string, evt: string, data: unknown): void {
@@ -85,6 +125,32 @@ export class SessionManager extends EventEmitter {
     entry.info = { ...entry.info, ...patch, updatedAt: Date.now() };
   }
 
+  private wireAdapter(sessionId: string, adapter: PlatformAdapter): void {
+    adapter.on("status", (info: SessionInfo) => {
+      const status = info && (info as any).status;
+      if (typeof status === "string") {
+        this.updateInfo(sessionId, { status: status as SessionStatus, error: (info as any).error });
+      }
+      this.emitSession(sessionId, "status", info);
+    });
+    adapter.on("error", (data: any) => {
+      const entry = this.sessions.get(sessionId);
+      const online = entry && (entry.info.status === "online" || entry.info.status === "reconnecting");
+      if (entry && !online) {
+        this.updateInfo(sessionId, { status: "failed", error: String((data && data.error) || (data && data.message) || data) });
+      } else if (entry && data && (data.error || data.message)) {
+        this.updateInfo(sessionId, { error: String(data.error || data.message) });
+      }
+      this.emitSession(sessionId, "error", data);
+    });
+    adapter.on("ready", (data: unknown) => this.emitSession(sessionId, "ready", data));
+    adapter.on("connect", (data: unknown) => this.emitSession(sessionId, "connect", data));
+    adapter.on("reconnecting", (data: unknown) => this.emitSession(sessionId, "reconnecting", data));
+    adapter.on("disconnected", (data: unknown) => this.emitSession(sessionId, "disconnected", data));
+    adapter.on("message", (data: unknown) => this.emitSession(sessionId, "message", data));
+    adapter.on("message_update", (data: unknown) => this.emitSession(sessionId, "message_update", data));
+  }
+
   listSessions(): SessionInfo[] {
     return [...this.sessions.values()].map((e) => ({ ...e.info }));
   }
@@ -93,12 +159,20 @@ export class SessionManager extends EventEmitter {
     return this.sessions.get(sessionId)?.adapter || null;
   }
 
+  getSessionOptions(sessionId: string): SessionOptions | null {
+    const entry = this.sessions.get(sessionId);
+    return entry ? { ...entry.opts } : null;
+  }
+
   getStatus(sessionId: string): SessionStatus | null {
     return this.sessions.get(sessionId)?.info.status || null;
   }
 
   async add(opts: SessionOptions): Promise<PlatformAdapter> {
     const platform = (opts.platform || "whatsapp") as SessionPlatform;
+    if (!PLATFORMS.includes(platform)) {
+      throw new Error(`Unknown platform: ${platform}`);
+    }
     const accountId = String(opts.accountId || "");
     if (!validateAccountId(accountId)) {
       throw new Error(`Invalid account ID: ${accountId}`);
@@ -110,11 +184,9 @@ export class SessionManager extends EventEmitter {
         throw new Error(`Session already exists: ${sessionId}`);
       }
 
-      try {
-        fs.mkdirSync(this.sessionPath(platform, accountId), { recursive: true });
-      } catch {}
-
-      const entryAdapter = this.createAdapter(sessionId, platform, accountId, opts);
+      const normalised: SessionOptions = { ...opts, platform, accountId };
+      this.saveMeta(platform, accountId, normalised);
+      const entryAdapter = this.createAdapter(sessionId, platform, accountId, normalised);
       const info: SessionInfo = {
         sessionId,
         platform,
@@ -122,44 +194,30 @@ export class SessionManager extends EventEmitter {
         status: "stopped",
         updatedAt: Date.now()
       };
-      this.sessions.set(sessionId, { adapter: entryAdapter, info });
-
-      entryAdapter.on("status", (info: SessionInfo) => {
-        this.updateInfo(sessionId, info);
-        this.emitSession(sessionId, "status", info);
-      });
-      entryAdapter.on("error", (data: any) => {
-        this.emitSession(sessionId, "error", data);
-        if (data && data.error) this.updateInfo(sessionId, { status: "failed", error: String(data.error) });
-      });
-      entryAdapter.on("ready", (data: unknown) => {
-        this.emitSession(sessionId, "ready", data);
-      });
-      entryAdapter.on("connect", (data: unknown) => {
-        this.emitSession(sessionId, "connect", data);
-      });
-      entryAdapter.on("reconnecting", (data: unknown) => {
-        this.emitSession(sessionId, "reconnecting", data);
-      });
-      entryAdapter.on("disconnected", (data: unknown) => {
-        this.emitSession(sessionId, "disconnected", data);
-      });
-
+      this.sessions.set(sessionId, { adapter: entryAdapter, info, opts: normalised });
+      this.wireAdapter(sessionId, entryAdapter);
       return entryAdapter;
     });
   }
 
   async start(sessionId: string): Promise<void> {
-    const entry = this.sessions.get(sessionId);
-    if (!entry) throw new Error(`Session not found: ${sessionId}`);
+    if (!this.sessions.has(sessionId)) throw new Error(`Session not found: ${sessionId}`);
     return this.withLock(sessionId, async () => {
+      const entry = this.sessions.get(sessionId);
+      if (!entry) throw new Error(`Session not found: ${sessionId}`);
       const { adapter, info } = entry;
       if (info.status === "online" || info.status === "connecting" || info.status === "starting") return;
       try {
-        this.updateInfo(sessionId, { status: "starting" });
+        this.updateInfo(sessionId, { status: "starting", error: undefined });
         await adapter.initialize();
         await adapter.connect();
-        this.updateInfo(sessionId, { status: "online", error: undefined });
+        const actual = adapter.status;
+        if (actual === "online" || actual === "awaiting_auth" || actual === "connecting") {
+          this.updateInfo(sessionId, { status: actual, error: undefined });
+        } else {
+          this.updateInfo(sessionId, { status: "online", error: undefined });
+        }
+        entry.startedAt = Date.now();
         this.emitSession(sessionId, "started", {});
       } catch (e: any) {
         this.updateInfo(sessionId, { status: "failed", error: String((e as Error)?.message || e) });
@@ -170,9 +228,10 @@ export class SessionManager extends EventEmitter {
   }
 
   async stop(sessionId: string): Promise<boolean> {
-    const entry = this.sessions.get(sessionId);
-    if (!entry) return false;
+    if (!this.sessions.has(sessionId)) return false;
     return this.withLock(sessionId, async () => {
+      const entry = this.sessions.get(sessionId);
+      if (!entry) return false;
       try {
         this.updateInfo(sessionId, { status: "stopping" });
         await entry.adapter.disconnect();
@@ -187,22 +246,27 @@ export class SessionManager extends EventEmitter {
   }
 
   async destroy(sessionId: string): Promise<boolean> {
-    const entry = this.sessions.get(sessionId);
-    if (!entry) return false;
+    if (!this.sessions.has(sessionId)) return false;
     return this.withLock(sessionId, async () => {
+      const entry = this.sessions.get(sessionId);
+      if (!entry) return false;
       try {
-        if (entry.adapter.status !== "stopped") await entry.adapter.destroy();
+        await entry.adapter.destroy();
       } catch {}
       this.sessions.delete(sessionId);
       this.lock.delete(sessionId);
+      // Remove persisted session data so it is not resurrected by recover().
+      try {
+        const parsed = parseSessionId(sessionId);
+        if (parsed) fs.rmSync(this.sessionPath(parsed.platform, parsed.accountId), { recursive: true, force: true });
+      } catch {}
       this.emitSession(sessionId, "destroyed", {});
       return true;
     });
   }
 
   async restart(sessionId: string): Promise<void> {
-    const entry = this.sessions.get(sessionId);
-    if (!entry) throw new Error(`Session not found: ${sessionId}`);
+    if (!this.sessions.has(sessionId)) throw new Error(`Session not found: ${sessionId}`);
     await this.stop(sessionId);
     await this.start(sessionId);
   }
@@ -232,7 +296,7 @@ export class SessionManager extends EventEmitter {
 
     for (const platformName of dirs) {
       const platform = platformName as SessionPlatform;
-      if (platform !== "whatsapp" && platform !== "telegram" && platform !== "discord") continue;
+      if (!PLATFORMS.includes(platform)) continue;
       const platformDir = path.join(this.dir, platformName);
       let accounts: string[] = [];
       try {
@@ -248,30 +312,38 @@ export class SessionManager extends EventEmitter {
         const sessionId = qualifySessionId(platform, accountId);
         if (this.sessions.has(sessionId)) continue;
 
-        try {
-          const credsFile = path.join(platformDir, accountId, "creds.json");
+        const meta = this.readMeta(platform, accountId);
+        // WhatsApp can recover from creds.json alone; bots need their saved token.
+        if (!meta) {
+          if (platform !== "whatsapp") continue;
           let hasCreds = false;
-          try { hasCreds = fs.existsSync(credsFile); } catch {}
+          try { hasCreds = fs.existsSync(path.join(platformDir, accountId, "creds.json")); } catch {}
           if (!hasCreds) continue;
+        }
 
-          const adapter = this.createAdapter(sessionId, platform, accountId, { platform, accountId });
-          this.sessions.set(sessionId, { adapter, info: { sessionId, platform, accountId, status: "stopped", updatedAt: Date.now() } });
-
-          adapter.on("status", (info: SessionInfo) => {
-            this.updateInfo(sessionId, info);
-            this.emitSession(sessionId, "status", info);
-          });
-          adapter.on("error", (data: any) => {
-            this.emitSession(sessionId, "error", data);
-          });
+        const sessionOpts: SessionOptions = meta || { platform, accountId };
+        try {
+          const adapter = this.createAdapter(sessionId, platform, accountId, sessionOpts);
+          const info: SessionInfo = { sessionId, platform, accountId, status: "stopped", updatedAt: Date.now() };
+          this.sessions.set(sessionId, { adapter, info, opts: sessionOpts });
+          this.wireAdapter(sessionId, adapter);
 
           try {
+            this.updateInfo(sessionId, { status: "starting" });
             await adapter.initialize();
             await adapter.connect();
+            const actual = adapter.status;
+            this.updateInfo(sessionId, {
+              status: actual === "online" || actual === "awaiting_auth" || actual === "connecting" ? actual : "online",
+              error: undefined
+            });
             recovered.push(sessionId);
+            this.emitSession(sessionId, "started", { recovered: true });
           } catch (e: any) {
-            failed.push({ sessionId, error: String((e as Error)?.message || e) });
-            this.emitSession(sessionId, "failed", { error: failed[failed.length - 1].error });
+            const error = String((e as Error)?.message || e);
+            failed.push({ sessionId, error });
+            this.updateInfo(sessionId, { status: "failed", error });
+            this.emitSession(sessionId, "failed", { error });
           }
         } catch (e: any) {
           failed.push({ sessionId, error: String((e as Error)?.message || e) });

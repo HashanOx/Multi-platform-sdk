@@ -46,10 +46,27 @@ export function isReadableStream(obj: unknown): boolean {
 export function saveStreamToFile(stream: Readable, filePath: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const ws = fs.createWriteStream(filePath);
-    stream.pipe(ws);
-    ws.on("finish", () => resolve());
-    ws.on("error", reject);
-    stream.on("error", reject);
+    let settled = false;
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      try { stream.unpipe(ws); } catch {}
+      try { ws.destroy(); } catch {}
+      fs.promises.unlink(filePath).catch(() => {});
+      reject(err);
+    };
+    ws.on("finish", () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    });
+    ws.on("error", fail);
+    stream.on("error", fail);
+    try {
+      stream.pipe(ws);
+    } catch (e) {
+      fail(e);
+    }
   });
 }
 
@@ -69,12 +86,13 @@ const DANGEROUS_FFMPEG_FLAGS = new Set([
 ]);
 
 function validateFfmpegArgs(args: string[]): void {
+  // Arguments are passed to spawn() as an array (no shell), so filter syntax
+  // such as "split[a][b];[a]palettegen" is safe. Only reject NUL bytes and
+  // URL arguments (SSRF guard).
   for (const arg of args) {
-    if (DANGEROUS_FFMPEG_FLAGS.has(arg)) continue;
-    if (arg.startsWith("-") && arg.includes("://")) throw new Error("ffmpeg: URL argument blocked.");
-    if (arg.includes(";") || arg.includes("|") || arg.includes("&") || arg.includes("`") || arg.includes("$(")) {
-      throw new Error("ffmpeg: shell metacharacter blocked in argument.");
-    }
+    const a = String(arg);
+    if (a.includes("\0")) throw new Error("ffmpeg: null byte blocked in argument.");
+    if (a.startsWith("-") && a.includes("://")) throw new Error("ffmpeg: URL argument blocked.");
   }
 }
 
@@ -161,30 +179,22 @@ export async function ffmpeg(
     outCreated = true;
     await fs.promises.unlink(tmp).catch(() => {});
     tmpCreated = false;
-    const dataStream = fs.createReadStream(out);
-    const result: FfmpegResult = {
-      data: dataStream,
+    // Read the output once and delete it straight away: callers get a Buffer,
+    // nothing is left in the temp dir, and no file descriptor leaks.
+    const buf = await fs.promises.readFile(out);
+    await fs.promises.unlink(out).catch(() => {});
+    outCreated = false;
+    return {
+      data: buf,
       filename: out,
+      buffer: buf,
       async toBuffer() {
-        const bufs: Buffer[] = [];
-        const rs = fs.createReadStream(out);
-        for await (const chunk of rs) bufs.push(chunk as Buffer);
-        return Buffer.concat(bufs);
+        return buf;
       },
       async clear() {
-        try {
-          dataStream.destroy();
-        } catch {}
         await fs.promises.unlink(out).catch(() => {});
       }
     };
-    try {
-      const buf = await fs.promises.readFile(out);
-      result.data = buf;
-      result.stream = dataStream;
-      result.toBuffer = async () => buf;
-    } catch {}
-    return result;
   } catch (e) {
     if (tmpCreated) await fs.promises.unlink(tmp).catch(() => {});
     if (outCreated) await fs.promises.unlink(out).catch(() => {});

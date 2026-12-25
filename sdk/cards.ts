@@ -119,20 +119,32 @@ function welcomeSvg(kind: "WELCOME" | "GOODBYE", pushname: string, groupName: st
     + `</svg>`;
 }
 
-export async function welcome(pushname = "User", groupName = "GROUP", totalMember = 0, opts: WelcomeOptions = {}): Promise<Buffer> {
+async function avatarLayer(url: string | undefined, W: number, H: number): Promise<{ input: Buffer; top: number; left: number } | null> {
+  const avatar = await fetchAvatar(url, 120);
+  if (!avatar) return null;
+  const x = 92;
+  const y = H / 2 - 60;
+  const svg = `<svg width="${W}" height="${H}"><image href="data:image/png;base64,${avatar.toString("base64")}" x="${x}" y="${y}" width="120" height="120"/></svg>`;
+  return { input: Buffer.from(svg), top: 0, left: 0 };
+}
+
+async function renderWelcome(kind: "WELCOME" | "GOODBYE", pushname: string, groupName: string, totalMember: number, opts: WelcomeOptions): Promise<Buffer> {
   const W = 1000;
   const H = 440;
   const t = theme(opts.theme !== "light");
-  const svg = welcomeSvg("WELCOME", pushname, groupName, totalMember, t, W, H);
-  return baseImage(W, H, t.bg).composite([{ input: Buffer.from(svg), top: 0, left: 0 }]).png().toBuffer();
+  const svg = welcomeSvg(kind, pushname, groupName, totalMember, t, W, H);
+  const layers: { input: Buffer; top: number; left: number }[] = [{ input: Buffer.from(svg), top: 0, left: 0 }];
+  const av = await avatarLayer(opts.avatarUrl, W, H);
+  if (av) layers.push(av);
+  return baseImage(W, H, t.bg).composite(layers).png().toBuffer();
+}
+
+export async function welcome(pushname = "User", groupName = "GROUP", totalMember = 0, opts: WelcomeOptions = {}): Promise<Buffer> {
+  return renderWelcome("WELCOME", pushname, groupName, totalMember, opts);
 }
 
 export async function goodbye(pushname = "User", groupName = "GROUP", totalMember = 0, opts: WelcomeOptions = {}): Promise<Buffer> {
-  const W = 1000;
-  const H = 440;
-  const t = theme(opts.theme !== "light");
-  const svg = welcomeSvg("GOODBYE", pushname, groupName, totalMember, t, W, H);
-  return baseImage(W, H, t.bg).composite([{ input: Buffer.from(svg), top: 0, left: 0 }]).png().toBuffer();
+  return renderWelcome("GOODBYE", pushname, groupName, totalMember, opts);
 }
 
 export interface RankCard {

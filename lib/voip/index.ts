@@ -27,7 +27,9 @@ const dynamicImport = Function("url", "return import(url)") as (url: string) => 
 function loadEngine(file: string | undefined): Promise<any> {
   if (!file) throw new Error("VOIP engine is not configured (set opts.engineFile / VOIP_ENGINE)");
   if (!cache.has(file)) {
-    cache.set(file, dynamicImport(pathToFileURL(file).href).then((m) => m.default || m.Voip || m));
+    const p = dynamicImport(pathToFileURL(file).href).then((m) => m.default || m.Voip || m);
+    cache.set(file, p);
+    p.catch(() => { if (cache.get(file) === p) cache.delete(file); });
   }
   return cache.get(file) as Promise<any>;
 }
@@ -37,6 +39,7 @@ export class VoiceCall {
   private opts: VoiceCallOptions;
   private engineInstance: any = null;
   private activeCall: any = null;
+  private callPending = false;
 
   constructor(conn: unknown, opts: VoiceCallOptions = {}) {
     this.conn = conn;
@@ -56,26 +59,31 @@ export class VoiceCall {
   }
 
   async call(number: string | number, media?: unknown, resolution?: string | { width: number; height: number; frameRate?: number }, options: Record<string, unknown> = {}): Promise<any> {
-    if (this.activeCall) throw new Error("A call is already in progress, end it first.");
-    const engine = await this.getEngine();
+    if (this.activeCall || this.callPending) throw new Error("A call is already in progress, end it first.");
     const target = String(number === undefined || number === null ? "" : number).replace(/\D/g, "");
     if (!target) throw new Error("Invalid phone number.");
-    const res =
-      typeof resolution === "string" && RESOLUTIONS.includes(resolution.toLowerCase()) ? resolution.toLowerCase() : resolution;
-    const call = await engine.call(target, media === undefined ? "silence" : media, res, options || {});
-    this.activeCall = call;
-    call.once("ended", () => {
-      if (this.activeCall === call) this.activeCall = null;
-    });
-    call.once("error", () => {
-      if (this.activeCall === call) this.activeCall = null;
-    });
-    return call;
+    this.callPending = true;
+    try {
+      const engine = await this.getEngine();
+      const res =
+        typeof resolution === "string" && RESOLUTIONS.includes(resolution.toLowerCase()) ? resolution.toLowerCase() : resolution;
+      const call = await engine.call(target, media === undefined ? "silence" : media, res, options || {});
+      this.activeCall = call;
+      const clear = () => { if (this.activeCall === call) this.activeCall = null; };
+      if (call && typeof call.once === "function") {
+        call.once("ended", clear);
+        call.once("error", clear);
+      }
+      return call;
+    } finally {
+      this.callPending = false;
+    }
   }
 
   async end(force?: boolean): Promise<void> {
-    const engine = await this.getEngine();
+    if (!this.engineInstance && !this.activeCall) return;
     try {
+      const engine = await this.getEngine();
       await engine.end(force === true);
     } finally {
       this.activeCall = null;

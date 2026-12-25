@@ -130,6 +130,7 @@ export class Buttons {
 
   async sendWhatsApp(sock: any, chat: string, quoted?: any): Promise<unknown> {
     const media = this.media ? { ...(this.media.image ? { image: this.media.image } : { video: this.media.video }), title: this.media.title || this.titleText } : null;
+    const body = this.titleText && !media ? `*${this.titleText}*\n${this.bodyText}` : this.bodyText;
     const flow = this.overflowLimit
       ? {
           messageParamsJson: JSON.stringify({
@@ -142,12 +143,12 @@ export class Buttons {
           })
         }
       : undefined;
-    return sendWhatsAppButtons(sock, chat, this.bodyText, this.toInputs() as never[], this.footerText || undefined, quoted, media, flow);
+    return sendWhatsAppButtons(sock, chat, body, this.toInputs() as never[], this.footerText || undefined, quoted, media, flow);
   }
 
   async sendTelegram(ctx: any): Promise<unknown> {
     const payload = this.build("telegram") as { text: string; reply_markup: unknown };
-    return ctx.reply(payload.text, { reply_markup: payload.reply_markup });
+    return ctx.reply(payload.text, { reply_markup: payload.reply_markup, parse_mode: "Markdown" });
   }
 
   async sendDiscord(target: any): Promise<unknown> {

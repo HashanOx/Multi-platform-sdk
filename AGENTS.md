@@ -1,7 +1,7 @@
 # Project notes
 
 ## Test environment
-`npm run test` runs `npm run build` (tsc) first. `node_modules` is not installed in this sandbox and `tsc` is not available globally, so `npm run test`/`npm run build` cannot complete here (`tsc: not found`). Project rule: do not run `npm install`. Verify fixes by reading the edited files and running standalone Node checks instead.
+`node_modules` is installed in this environment (Node 22). `npm run build` compiles CJS + ESM into `dist/`, `npm run typecheck` runs `tsc --noEmit`, and `npm run test:only` runs `node --test "test/*.test.mjs"` against the built output. `npm test` runs build + tests together.
 
 ## Stack
 TypeScript SDK; build: `npm run build`; tests: `node --test "test/*.test.mjs"` after a successful build.
@@ -38,4 +38,31 @@ TypeScript SDK; build: `npm run build`; tests: `node --test "test/*.test.mjs"` a
 
 ## Tests
 `node --test "test/*.test.mjs"` — requires `dist/cjs/` to be built first.
-Cannot run `npm run build` or `npm run test` in this sandbox (no `tsc`, no `node_modules`).
+
+## Later additions
+- `sdk/message.ts` — normalized `IncomingMessage`, `textOf`, `chatTypeOf`
+- Adapters now emit normalized `message` events; Telegram uses `bot.init()` + background polling; Discord listens for `clientReady` + `messageCreate`
+- `sdk/session-manager.ts` — forwards messages, persists `session.json` metadata per session, recover works for Telegram/Discord, destroy removes session dir
+- `sdk/commands/registry.ts` — `parse`, `getHelp`, `unregisterCategory`, per-command middleware, cooldowns in seconds
+- `sdk/commands/loader.ts` — absolute dir, idempotent `load`, `reload`, `setDir`, ESM-safe chokidar
+- `sdk/bot.ts` — message → command dispatch, `bot.whatsapp/telegram/discord` handles, `sessions.directory` + `commands.prefix` aliases
+- `sdk/loader.ts` — `freshRequire` clears cache under ESM so reloads pick up edits
+- `examples/` — runnable per-platform and multi-platform examples
+- `test/dispatch.test.mjs` — dispatch, parse, reload, nested bot API tests
+
+## Audit fixes (bug pass)
+- `sdk/adapters/*` — normalized `message` events on all platforms; Discord listens to `clientReady`; Telegram uses `init()` + background polling; safe error emits; adapters reset clients on disconnect so restart works; `awaiting_auth` on QR/pairing.
+- `sdk/session-manager.ts` — correct mutex (no poisoned lock), fresh entry lookup in lock, `session.json` metadata persistence, recover for TG/DC, destroy removes session directory, respects custom `session_dir`.
+- `sdk/commands/registry.ts` / `loader.ts` — `parse`, `getHelp`, `unregisterCategory`, per-command middleware, cooldowns in seconds, deny unknown permissions, per-file unload so shared categories survive reload, `setDir` unloads old dir, idempotent `load()`, ESM-safe chokidar.
+- `sdk/common/converter.ts` — allow ffmpeg filter args (sticker was broken by shell-metachar guard); read + unlink output (no FD/temp leaks); stream save errors clean up.
+- `lib/function.ts` — `fetchUrl` composes timeout/caller signals, blocks private IPv6/IPv4 ranges and redirects to them.
+- `lib/auth.ts` — BufferJSON-safe persistence, deep revive on key get, delete on null, getter for state.creds after clear.
+- `lib/serialize.ts` — unwrap ephemeral/viewOnce/edit wrappers, text is always a string, media replies use sendMessage with quote.
+- `lib/spam.ts` / `sdk/common/cooldown.ts` — ban escalation persists across expired bans, sticky HOLD/PERM/BANNED states, map pruning, `??` defaults so 0 works.
+- `lib/database.ts` — custom JSON/sqlite paths, snapshot delete semantics for all backends, unique atomic temp files, corrupt JSON surfaces an error, per-name MySQL/PG tables, promise-cached pools.
+- `lib/connection.ts` — auth handle `{state,saveCreds}` support, safe error emits, single socket lifecycle, presence before ws close, forwarded `reconnecting` in Platform.
+- `sdk/platform-class.ts` — await all platform starts, Discord error listener + `destroy()` on stop, token shorthand per field, no duplicate event delivery, default Discord intents include message intents, `opts.extra` support.
+- `sdk/runtime.ts` — stop also stops Telegram/Discord and closes the database.
+- `sdk/define.ts` — WhatsApp ctx uses parsed args; `defineBot` exposes `.telegram`/`.discord`/`.whatsapp` handlers.
+- Telegram helpers, WhatsApp tallyPoll, rich code highlight, airich `is_trusted`, Discord poll object, `sndAlb` media shorthand, card avatars, session deep-clone defaults, `loadConfig` root export + upward config search, scheduler destroy, wizard timer cleanup.
+- `test/regressions.test.mjs` — regression coverage for the above.

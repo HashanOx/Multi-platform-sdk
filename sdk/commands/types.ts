@@ -26,7 +26,9 @@ export interface CommandDefinition {
   platform?: CommandPlatform | CommandPlatform[];
   ownerOnly?: boolean;
   permissions?: string[];
+  /** Per-user cooldown in seconds. */
   cooldown?: number;
+  hidden?: boolean;
   middleware?: CommandMiddleware[];
   execute: (ctx: CommandContext) => Promise<unknown> | unknown;
 }
@@ -42,6 +44,8 @@ export type CommandMiddleware = (ctx: CommandContext, next: () => Promise<unknow
 export interface CommandRegistryOptions {
   prefix?: string;
   owners?: string[];
+  admins?: string[];
+  premium?: string[];
   cooldowns?: Map<string, number>;
 }
 

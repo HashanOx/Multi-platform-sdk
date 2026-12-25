@@ -75,13 +75,13 @@ export function validateAccountId(accountId: string): boolean {
 export const VALID_TRANSITIONS: Record<SessionStatus, SessionStatus[]> = {
   stopped: ["starting", "connecting", "stopping", "failed"],
   starting: ["connecting", "awaiting_auth", "online", "stopping", "failed", "stopped"],
-  connecting: ["online", "awaiting_auth", "reconnecting", "stopping", "failed", "stopped"],
-  awaiting_auth: ["online", "failed", "stopping", "stopped", "logged_out"],
-  online: ["reconnecting", "offline", "stopping", "failed"],
-  reconnecting: ["online", "offline", "stopping", "failed", "stopped"],
-  offline: ["connecting", "online", "stopping", "failed", "stopped"],
-  logged_out: ["starting", "stopping", "stopped", "failed"],
-  failed: ["starting", "stopping", "stopped"],
+  connecting: ["online", "awaiting_auth", "reconnecting", "stopping", "failed", "stopped", "logged_out"],
+  awaiting_auth: ["online", "failed", "stopping", "stopped", "logged_out", "connecting"],
+  online: ["reconnecting", "offline", "stopping", "failed", "logged_out"],
+  reconnecting: ["online", "offline", "stopping", "failed", "stopped", "logged_out"],
+  offline: ["starting", "connecting", "online", "stopping", "failed", "stopped", "logged_out"],
+  logged_out: ["starting", "connecting", "stopping", "stopped", "failed"],
+  failed: ["starting", "connecting", "stopping", "stopped"],
   stopping: ["stopped", "failed"]
 };
 

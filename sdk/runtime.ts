@@ -93,7 +93,10 @@ export function createRuntime(opts: RuntimeOptions = {}): Runtime {
       for (const t of this.timers) clearInterval(t);
       this.timers = [];
       if (this.data) await system.database.save(this.data).catch(() => {});
-      if (this.whatsapp) await this.whatsapp.close().catch(() => {});
+      if (this.whatsapp) { await this.whatsapp.close().catch(() => {}); this.whatsapp = null; }
+      if (this.telegram) { await this.telegram.stop().catch(() => {}); this.telegram = null; }
+      if (this.discord) { await this.discord.stop().catch(() => {}); this.discord = null; }
+      await Database.close(system);
     }
   };
   return rt;

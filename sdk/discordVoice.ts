@@ -15,6 +15,14 @@ export interface VoiceJoinOptions {
 
 export class DiscordVoice extends EventEmitter {
   private conn: any = null;
+
+  private fail(err: unknown): void {
+    if (this.listenerCount("error") > 0) {
+      try { this.emit("error", err); } catch {}
+      return;
+    }
+    try { console.error("[SDK]", err); } catch {}
+  }
   private player: any = null;
   private silenced = false;
   private guildId: string | null = null;
@@ -33,7 +41,7 @@ export class DiscordVoice extends EventEmitter {
       selfDeaf: opts.selfDeaf !== false,
       selfMute: !!opts.selfMute
     });
-    this.conn.on("error", (err: unknown) => this.emit("error", err));
+    this.conn.on("error", (err: unknown) => this.fail(err));
     try {
       const c = this.conn;
       if (c && VoiceConnectionStatus && entersState) {
@@ -47,13 +55,19 @@ export class DiscordVoice extends EventEmitter {
             try {
               c.destroy();
             } catch {  }
+            if (this.conn === c) {
+              this.conn = null;
+              try { this.player?.stop?.(); } catch {}
+              this.player = null;
+            }
+            this.emit("disconnected");
           }
         });
       }
     } catch {  }
     this.player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Play } });
     this.player.on(AudioPlayerStatus.Idle, () => this.emit("idle"));
-    this.player.on("error", (err: unknown) => this.emit("error", err));
+    this.player.on("error", (err: unknown) => this.fail(err));
     this.conn.subscribe(this.player);
     this.silenced = false;
     try {
@@ -62,7 +76,7 @@ export class DiscordVoice extends EventEmitter {
         entersState(c, VoiceConnectionStatus.Ready, 10000).then(() => {
           this.emit("connected");
         }).catch((err: unknown) => {
-          this.emit("error", err);
+          this.fail(err);
         });
       } else {
         this.emit("connected");
@@ -87,7 +101,7 @@ export class DiscordVoice extends EventEmitter {
         entersState(p, AudioPlayerStatus.Playing, 10000).then(() => {
           this.emit("playing");
         }).catch((err: unknown) => {
-          this.emit("error", err);
+          this.fail(err);
         });
       } else {
         this.emit("playing");

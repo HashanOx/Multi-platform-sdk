@@ -98,7 +98,10 @@ function armGlobalShutdown(): void {
   const stop = () => {
     for (const b of globalShutdownBots) {
       try {
-        if (b && typeof b.stop === "function") b.stop();
+        if (!b) continue;
+        if (typeof b.stop === "function") b.stop();
+        else if (typeof b.close === "function") b.close();
+        else if (typeof b.destroy === "function") b.destroy();
       } catch {}
     }
   };
@@ -142,18 +145,38 @@ export class Platform {
       },
       opts
     ) as Platform["opts"];
-    if (this.opts.token && !this.opts.telegram_token && !this.opts.discord_token) {
-      this.opts.telegram_token = this.opts.token;
-      this.opts.discord_token = this.opts.token;
+    if (this.opts.token) {
+      if (!this.opts.telegram_token) this.opts.telegram_token = this.opts.token;
+      if (!this.opts.discord_token) this.opts.discord_token = this.opts.token;
     }
-    this.extra = extra || {};
+    const optExtra = (opts as Record<string, unknown>).extra;
+    this.extra = Object.assign({}, optExtra && typeof optExtra === "object" ? optExtra : {}, extra || {});
     this.events = {};
+  }
+
+  private translatedEvents(): string[] {
+    const platform = String(this.opts.platform || "all").toLowerCase();
+    if (platform === "telegram" || platform === "tg") return ["ready", "error", "message"];
+    if (platform === "discord" || platform === "dc") return ["ready", "error", "message"];
+    if (platform === "whatsapp" || platform === "wa") return ["prepare", "ready", "connect", "error", "call", "reconnecting"];
+    return ["prepare", "ready", "connect", "error", "call", "reconnecting", "message"];
+  }
+
+  private attachStoredToClient(): void {
+    if (!this.client || typeof this.client.on !== "function") return;
+    const translated = new Set(this.translatedEvents());
+    for (const evt of Object.keys(this.events)) {
+      if (translated.has(evt)) continue; // Platform.emit already dispatches these
+      for (const fn of this.events[evt]) {
+        try { this.client.on(evt, fn); } catch {}
+      }
+    }
   }
 
   on(evt: string, fn: (data: any) => void): this {
     if (!this.events[evt]) this.events[evt] = [];
     this.events[evt].push(fn);
-    if (this.client && typeof this.client.on === "function") {
+    if (this.client && typeof this.client.on === "function" && !new Set(this.translatedEvents()).has(evt)) {
       try {
         this.client.on(evt, fn);
       } catch {  }
@@ -189,16 +212,17 @@ export class Platform {
   }
 
   async stop(): Promise<void> {
-    for (const b of this.shutdownBots) {
-      try {
-        if (b && typeof b.stop === "function") await b.stop().catch(() => {});
-      } catch {}
-    }
-    if (this.client && typeof this.client.stop === "function") {
-      try { await this.client.stop().catch(() => {}); } catch {}
-    }
-    if (this.client && typeof this.client.close === "function") {
-      try { await this.client.close().catch(() => {}); } catch {}
+    const targets = new Set<any>([...this.shutdownBots, this.client]);
+    for (const b of targets) {
+      if (!b) continue;
+      for (const method of ["stop", "close", "destroy"]) {
+        if (typeof b[method] !== "function") continue;
+        try {
+          const res = b[method]();
+          if (res && typeof res.then === "function") await res.catch(() => {});
+        } catch {}
+        break;
+      }
     }
     this.client = null;
     this.events = {};
@@ -220,49 +244,42 @@ export class Platform {
     if (platform === "discord") return this.startDiscord();
     if (platform === "whatsapp") return this.startWhatsapp();
     const out: PlatformStartResult = { whatsapp: null, telegram: null, discord: null, wa: null, tg: null, dc: null };
-    try {
-      const waP = this.startWhatsapp() as unknown as Promise<unknown> | null;
-      if (waP && typeof (waP as Promise<unknown>).catch === "function") {
-        (waP as Promise<unknown>).then((inst) => {
+    const tasks: Promise<void>[] = [];
+    tasks.push(
+      this.startWhatsapp()
+        .then((inst) => {
           out.whatsapp = inst;
           out.wa = inst;
-        }).catch((e) => {
-          this.emit("error", { message: "[whatsapp] " + ((e && e.message) || e).slice(0, 80) });
-        });
-      }
-    } catch (e: any) {
-      this.emit("error", { message: "[whatsapp] " + ((e && e.message) || e).slice(0, 80) });
-    }
+        })
+        .catch((e: any) => {
+          this.emit("error", { message: "[whatsapp] " + String((e && e.message) || e).slice(0, 80) });
+        })
+    );
     if (this.opts.telegram_token) {
-      try {
-        const tgP = this.startTelegram();
-        tgP
+      tasks.push(
+        this.startTelegram()
           .then((inst) => {
             out.telegram = inst;
             out.tg = inst;
           })
-          .catch((e) => {
-            this.emit("error", e);
-          });
-      } catch (e) {
-        this.emit("error", e);
-      }
+          .catch((e) => this.emit("error", e))
+      );
     } else {
       this.emit("ready", { message: "[telegram] skipped (no telegram_token)" });
-      out.telegram = null;
-      out.tg = null;
     }
     if (this.opts.discord_token) {
-      out.discord = await this.startDiscord().catch((e) => {
-        this.emit("error", e);
-        return null;
-      });
-      out.dc = out.discord;
+      tasks.push(
+        this.startDiscord()
+          .then((inst) => {
+            out.discord = inst;
+            out.dc = inst;
+          })
+          .catch((e) => this.emit("error", e))
+      );
     } else {
       this.emit("ready", { message: "[discord] skipped (no discord_token)" });
-      out.discord = null;
-      out.dc = null;
     }
+    await Promise.all(tasks);
     return out;
   }
 
@@ -281,17 +298,26 @@ export class Platform {
     );
     this.client = inst;
     inst.on("prepare", (x: unknown) => this.emit("ready", x));
-    inst.on("connect", (x: unknown) => this.emit("connect", x));
+    inst.on("connect", (x: unknown) => {
+      this.emit("connect", x);
+      if (x && (x as any).display === "connect") this.emit("ready", x);
+    });
+    inst.on("reconnecting", (x: unknown) => this.emit("reconnecting", x));
     inst.on("error", (x: unknown) => this.emit("error", x));
     inst.on("call", (x: unknown) => this.emit("call", x));
-    inst.connect().catch(() => {});
+    this.attachStoredToClient();
+    this.registerShutdown(inst);
+    inst.connect().catch((e: any) => {
+      this.emit("error", { message: "[whatsapp] " + String((e && e.message) || e).slice(0, 120) });
+    });
     return inst;
   }
 
   async rejectCall(callId: string, callFrom: string): Promise<unknown> {
-    const client = this.client as { rejectCall?: (id: string, from: string) => Promise<unknown>; sock?: { rejectCall?: (id: string, from: string) => Promise<unknown> } } | null;
+    const client = this.client as { rejectCall?: (id: string, from: string) => Promise<unknown>; sock?: { rejectCall?: (id: string, from: string) => Promise<unknown> } | null } | null;
     if (client && typeof client.rejectCall === "function") return client.rejectCall(callId, callFrom);
     if (client && client.sock && typeof client.sock.rejectCall === "function") return client.sock.rejectCall(callId, callFrom);
+    if (client && !client.sock) throw new Error("WhatsApp socket is not connected yet.");
     throw new Error("No WhatsApp client started.");
   }
 
@@ -304,8 +330,11 @@ export class Platform {
   }
 
   watchPoll(fn: (key: any, tally: unknown, updates: unknown[]) => void): void {
-    const client = this.client as { watchPoll?: (fn: (key: any, tally: unknown, updates: unknown[]) => void) => void } | null;
-    if (client && typeof client.watchPoll === "function") return client.watchPoll(fn);
+    const client = this.client as { watchPoll?: (fn: (key: any, tally: unknown, updates: unknown[]) => void) => void; sock?: unknown } | null;
+    if (client && typeof client.watchPoll === "function") {
+      if (!client.sock) throw new Error("WhatsApp socket is not connected yet.");
+      return client.watchPoll(fn);
+    }
     throw new Error("No WhatsApp client started.");
   }
 
@@ -327,6 +356,7 @@ export class Platform {
     }
     const bot = new Bot(token, botOpts);
     this.client = bot;
+    this.attachStoredToClient();
     try {
       const { autoRetry } = need("@grammyjs/auto-retry");
       if (autoRetry && bot.api && bot.api.config) bot.api.config.use(autoRetry());
@@ -376,8 +406,18 @@ export class Platform {
     const token = this.opts.discord_token;
     if (!token) throw new Error("set discord_token in config");
     const { Client, GatewayIntentBits, REST, Routes } = need("discord.js");
-    const client = new Client(Object.assign({ intents: [GatewayIntentBits.Guilds] }, this.extra.clientOptions || {}));
+    const defaultIntents = [
+      GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildMessages,
+      GatewayIntentBits.MessageContent,
+      GatewayIntentBits.DirectMessages,
+      GatewayIntentBits.GuildMessageReactions
+    ];
+    const client = new Client(Object.assign({ intents: defaultIntents }, this.extra.clientOptions || {}));
     this.client = client;
+    client.on("error", (e: unknown) => this.emit("error", e));
+    this.attachStoredToClient();
+    this.registerShutdown(client);
     const routes: { name: string; description: string; options?: unknown[] }[] = [];
     for (const pl of this.plugins) {
       const handler = (pl.discord || pl.dc) as PlatformPlugin | undefined;

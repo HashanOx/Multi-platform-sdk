@@ -1,7 +1,7 @@
 {
   "name": "@hashan/sdk",
   "version": "1.0.0",
-  "description": "Multi-platform bot SDK in TypeScript: WhatsApp (Baileys), Telegram (grammy), Discord (discord.js) — sessions, plugins, rich messages",
+  "description": "Multi-platform bot SDK in TypeScript: WhatsApp (Baileys), Telegram (grammy), Discord (discord.js) \u2014 sessions, plugins, rich messages",
   "keywords": [
     "sdk",
     "baileys",
@@ -48,9 +48,15 @@
       "types": "./dist/cjs/sdk/*.d.ts",
       "import": "./dist/esm/sdk/*.js",
       "require": "./dist/cjs/sdk/*.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@cacheable/node-cache": "^1.7.2",
     "@discordjs/opus": "^0.10.0",
@@ -115,7 +121,8 @@
     "build": "npm run build:cjs && npm run build:esm && node -e \"require('fs').writeFileSync('dist/esm/package.json', JSON.stringify({ type: 'module' }))\"",
     "build:cjs": "tsc -p tsconfig.cjs.json",
     "build:esm": "tsc -p tsconfig.esm.json",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "test:only": "node --test \"test/*.test.mjs\""
   },
   "type": "commonjs"
 }

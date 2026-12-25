@@ -20,10 +20,17 @@ export function createSession(opts: SessionOptions = {}): {
   const memory = new Map<string, Record<string, unknown>>();
   const blanks = opts.defaults || {};
 
+  const clone = (value: unknown): Record<string, unknown> => {
+    try {
+      if (typeof structuredClone === "function") return structuredClone(value) as Record<string, unknown>;
+    } catch {}
+    return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+  };
+
   async function read(id: string): Promise<Record<string, unknown>> {
     const key = String(id);
     if (!memory.has(key)) {
-      let data: Record<string, unknown> = typeof blanks === "function" ? blanks(key) : { ...(blanks as Record<string, unknown>) };
+      let data: Record<string, unknown> = typeof blanks === "function" ? blanks(key) : clone(blanks);
       try {
         const stored = await opts.load?.(key);
         if (stored && typeof stored === "object") data = Object.assign({}, data, stored);

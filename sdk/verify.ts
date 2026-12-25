@@ -100,7 +100,14 @@ export function createVerifier(opts: VerifierOptions = {}): Verifier {
   const state: Record<string, VerificationRecord> = opts.state || {};
   const chats = opts.chats || {};
   const getChat = typeof chats === "function" ? chats : (jid: string) => (chats as Record<string, Record<string, unknown>>)[jid] || {};
-  const save = typeof opts.save === "function" ? opts.save : async () => {};
+  const rawSave = typeof opts.save === "function" ? opts.save : async () => {};
+  const save = (): Promise<unknown> => {
+    try {
+      return Promise.resolve(rawSave());
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  };
   const logError = typeof opts.logError === "function" ? opts.logError : () => {};
   const fetchGroupMetadata = typeof opts.fetchGroupMetadata === "function" ? opts.fetchGroupMetadata : null;
   let sweeperStarted = false;

@@ -25,7 +25,7 @@ export function extractInlineEntities(text: string, opts: EntityOptions = {}): {
   const { hyperlink = true, citation = true, latex = true } = opts;
   const toEntity = (type: string, ie: any): InlineEntity | null => {
     if (type === "hyperlink") {
-      return { key: ie.key, metadata: { display_name: ie.text, is_trusted: ie.url, url: ie.url, __typename: "GenAIInlineLinkItem" } };
+      return { key: ie.key, metadata: { display_name: ie.text, is_trusted: !!ie.is_trusted, url: ie.url, __typename: "GenAIInlineLinkItem" } };
     }
     if (type === "citation") {
       return {

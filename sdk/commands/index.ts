@@ -1,4 +1,5 @@
 export { CommandRegistry, createCommandRegistry } from "./registry.js";
+export type { ParsedCommand, HelpOptions } from "./registry.js";
 export { CommandLoader, createCommandLoader } from "./loader.js";
 export type {
   CommandContext,

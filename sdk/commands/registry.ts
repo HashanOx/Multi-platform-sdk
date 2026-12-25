@@ -11,12 +11,29 @@ import type {
 import { Cooldown } from "../common/cooldown.js";
 import { getPermission } from "../common/permission.js";
 
+export interface ParsedCommand {
+  command: string;
+  args: string[];
+  prefix: string;
+  raw: string;
+}
+
+export interface HelpOptions {
+  prefix?: string;
+  category?: string;
+  platform?: CommandPlatform;
+  includeHidden?: boolean;
+}
+
 export class CommandRegistry extends EventEmitter {
   private commands = new Map<string, CommandDefinition>();
+  private commandCategories = new Map<string, string>();
   private categories = new Map<string, CommandCategory>();
   private aliases = new Map<string, string>();
   private prefix: string;
   private owners: string[] = [];
+  private admins: string[] = [];
+  private premium: string[] = [];
   private cooldowns: Cooldown;
   private middleware: CommandMiddleware[] = [];
 
@@ -24,6 +41,8 @@ export class CommandRegistry extends EventEmitter {
     super();
     this.prefix = opts.prefix || ".";
     this.owners = opts.owners || [];
+    this.admins = opts.admins || [];
+    this.premium = opts.premium || [];
     this.cooldowns = new Cooldown(5000);
   }
 
@@ -31,28 +50,65 @@ export class CommandRegistry extends EventEmitter {
     this.prefix = prefix;
   }
 
+  getPrefix(): string {
+    return this.prefix;
+  }
+
   setOwners(owners: string[]): void {
     this.owners = owners;
+  }
+
+  getOwners(): string[] {
+    return this.owners;
   }
 
   use(middleware: CommandMiddleware): void {
     this.middleware.push(middleware);
   }
 
+  /**
+   * Parse a message into a command + args.
+   * Returns null when the text does not start with the prefix.
+   */
+  parse(text: unknown, prefix?: string): ParsedCommand | null {
+    const raw = String(text == null ? "" : text);
+    const pfx = prefix === undefined ? this.prefix : prefix;
+    if (!pfx) return null;
+    const trimmed = raw.trimStart();
+    if (!trimmed.startsWith(pfx)) return null;
+    const body = trimmed.slice(pfx.length).trim();
+    if (!body) return null;
+    const parts = body.split(/\s+/);
+    return {
+      command: parts[0].toLowerCase(),
+      args: parts.slice(1),
+      prefix: pfx,
+      raw
+    };
+  }
+
   register(command: CommandDefinition, category: string): void {
-    if (!command.name) throw new Error("Command must have a name");
+    if (!command || !command.name) throw new Error("Command must have a name");
     const key = String(command.name).toLowerCase();
     if (this.commands.has(key)) {
       throw new Error(`Command already registered: ${command.name}`);
     }
-    this.commands.set(key, command);
+    if (this.aliases.has(key)) {
+      throw new Error(`Command already registered: ${command.name}`);
+    }
     for (const alias of (command.aliases || [])) {
       const ak = String(alias).toLowerCase();
-      if (this.aliases.has(ak)) {
+      if (ak === key) continue;
+      if (this.aliases.has(ak) || this.commands.has(ak)) {
         throw new Error(`Alias already registered: ${alias}`);
       }
-      this.aliases.set(ak, key);
     }
+    for (const alias of (command.aliases || [])) {
+      const ak = String(alias).toLowerCase();
+      if (ak !== key) this.aliases.set(ak, key);
+    }
+    this.commands.set(key, command);
+    this.commandCategories.set(key, category);
     let cat = this.categories.get(category);
     if (!cat) {
       cat = { category, commands: [] };
@@ -63,7 +119,11 @@ export class CommandRegistry extends EventEmitter {
   }
 
   registerCategory(cat: CommandCategory): void {
+    if (!cat || !cat.category || !Array.isArray(cat.commands)) return;
+    const existing = this.categories.get(cat.category);
+    if (existing) existing.description = cat.description || existing.description;
     for (const cmd of cat.commands) {
+      if (this.has(cmd.name)) continue;
       this.register(cmd, cat.category);
     }
     this.emit("category", cat);
@@ -74,15 +134,32 @@ export class CommandRegistry extends EventEmitter {
     const cmd = this.commands.get(key);
     if (!cmd) return false;
     for (const alias of (cmd.aliases || [])) {
-      this.aliases.delete(String(alias).toLowerCase());
+      const ak = String(alias).toLowerCase();
+      if (this.aliases.get(ak) === key) this.aliases.delete(ak);
     }
     this.commands.delete(key);
-    const cat = this.categories.get(cmd.category || "uncategorized");
+    const categoryName = this.commandCategories.get(key) || cmd.category || "uncategorized";
+    this.commandCategories.delete(key);
+    const cat = this.categories.get(categoryName);
     if (cat) {
       cat.commands = cat.commands.filter((c) => String(c.name).toLowerCase() !== key);
+      if (cat.commands.length === 0) this.categories.delete(categoryName);
     }
-    this.emit("unregister", { command: cmd.name, category: cmd.category });
+    this.emit("unregister", { command: cmd.name, category: categoryName });
     return true;
+  }
+
+  /** Remove every command belonging to a category. Returns number removed. */
+  unregisterCategory(category: string): number {
+    const cat = this.categories.get(category);
+    if (!cat) return 0;
+    const names = cat.commands.map((c) => c.name);
+    let removed = 0;
+    for (const n of names) {
+      if (this.unregister(n)) removed += 1;
+    }
+    this.categories.delete(category);
+    return removed;
   }
 
   get(name: string): CommandDefinition | null {
@@ -106,17 +183,54 @@ export class CommandRegistry extends EventEmitter {
     return this.commands.has(String(name).toLowerCase());
   }
 
+  /** Find the registered command for a parsed command name (following aliases). */
+  resolveCommand(name: string): CommandDefinition | null {
+    const key = String(name).toLowerCase();
+    const resolved = this.resolveAlias(key) || key;
+    return this.get(resolved);
+  }
+
+  /** Build a human-readable command list. */
+  getHelp(opts: HelpOptions = {}): string {
+    const prefix = opts.prefix === undefined ? this.prefix : opts.prefix;
+    const lines: string[] = [];
+    const cats = [...this.categories.values()].filter((c) => !opts.category || c.category === opts.category);
+    for (const cat of cats) {
+      const cmds = cat.commands.filter((c) => {
+        if (!opts.includeHidden && (c as any).hidden) return false;
+        if (opts.platform && c.platform) {
+          const list = Array.isArray(c.platform) ? c.platform : [c.platform];
+          if (!list.includes("all") && !list.includes(opts.platform)) return false;
+        }
+        return true;
+      });
+      if (!cmds.length) continue;
+      if (lines.length) lines.push("");
+      lines.push(`**${cat.category}**${cat.description ? " — " + cat.description : ""}`);
+      for (const cmd of cmds) {
+        const usage = cmd.usage || cmd.name;
+        const aliases = cmd.aliases && cmd.aliases.length ? ` (aliases: ${cmd.aliases.join(", ")})` : "";
+        lines.push(`  ${prefix}${usage}${cmd.description ? " — " + cmd.description : ""}${aliases}`);
+      }
+    }
+    return lines.join("\n");
+  }
+
   private checkPermissions(ctx: CommandContext, cmd: CommandDefinition): { ok: boolean; reason?: string } {
-    if (cmd.ownerOnly && !this.owners.includes(ctx.sender.id)) {
+    const level = getPermission(ctx.sender.id, {
+      owners: this.owners,
+      admins: this.admins,
+      premium: this.premium
+    });
+    if (cmd.ownerOnly && level !== "owner") {
       return { ok: false, reason: "owner_only" };
     }
     if (cmd.permissions && cmd.permissions.length) {
-      const level = getPermission(ctx.sender.id, { owners: this.owners });
       const hasPerm = cmd.permissions.some((p) => {
         if (p === "owner") return level === "owner";
         if (p === "admin") return level === "owner" || level === "admin";
         if (p === "premium") return level === "owner" || level === "premium" || level === "admin";
-        return true;
+        return false;
       });
       if (!hasPerm) return { ok: false, reason: "insufficient_permissions" };
     }
@@ -124,12 +238,12 @@ export class CommandRegistry extends EventEmitter {
   }
 
   private checkCooldown(ctx: CommandContext, cmd: CommandDefinition): { ok: boolean; remaining?: number } {
-    const ms = cmd.cooldown || 0;
-    if (!ms || !ctx.sender.id) return { ok: true };
-    const key = `${ctx.sender.id}:${cmd.name}`;
-    const remaining = this.cooldowns.get(ctx.sender.id, cmd.name);
-    if (remaining > 0) return { ok: false, remaining: Math.ceil(remaining / 1000) };
-    this.cooldowns.set(ctx.sender.id, cmd.name, ms);
+    // Cooldowns are expressed in seconds (matches define() and the README).
+    const seconds = Number(cmd.cooldown) || 0;
+    if (seconds <= 0 || !ctx.sender.id) return { ok: true };
+    const remainingMs = this.cooldowns.get(ctx.sender.id, cmd.name);
+    if (remainingMs > 0) return { ok: false, remaining: Math.ceil(remainingMs / 1000) };
+    this.cooldowns.set(ctx.sender.id, cmd.name, seconds * 1000);
     return { ok: true };
   }
 
@@ -166,10 +280,11 @@ export class CommandRegistry extends EventEmitter {
       return { matched: true, error: new Error(`Cooldown active, wait ${cd.remaining}s`) };
     }
 
+    const chain = [...this.middleware, ...(cmd.middleware || [])];
     let index = 0;
     const runMiddleware = async (): Promise<unknown> => {
-      if (index < this.middleware.length) {
-        const mw = this.middleware[index++];
+      if (index < chain.length) {
+        const mw = chain[index++];
         return mw(ctx, runMiddleware);
       }
       return cmd.execute(ctx);
@@ -183,14 +298,6 @@ export class CommandRegistry extends EventEmitter {
       this.emit("command_error", { command: cmd.name, sessionId: ctx.sessionId, error: e });
       return { matched: true, error: e instanceof Error ? e : new Error(String(e)) };
     }
-  }
-
-  getPrefix(): string {
-    return this.prefix;
-  }
-
-  getOwners(): string[] {
-    return this.owners;
   }
 }
 

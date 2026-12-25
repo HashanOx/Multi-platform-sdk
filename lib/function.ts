@@ -24,18 +24,26 @@ export function makeId(len?: number): string {
 
 const MAX_FETCH_SIZE = 50 * 1024 * 1024; // 50 MB
 
-const PRIVATE_IP_RANGES: RegExp[] = [
-  /^127\./, /^10\./, /^172\.(1[6-9]|2[0-9]|3[01])\./, /^192\.168\./,
-  /^169\.254\./, /^::1$/, /^fc00:/, /^fd00:/, /^fe80:/
-];
+function isBlockedHost(hostname: string): boolean {
+  let host = String(hostname || "").toLowerCase();
+  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+  const bare = host.replace(/\.$/, "");
+  if (!bare) return true;
+  if (bare === "localhost" || bare.endsWith(".localhost") || bare.endsWith(".local") || bare.endsWith(".internal")) return true;
+  if (/^127\./.test(bare) || /^10\./.test(bare) || /^192\.168\./.test(bare) || /^169\.254\./.test(bare) || /^0\./.test(bare)) return true;
+  if (/^172\.(1[6-9]|2[0-9]|3[01])\./.test(bare)) return true;
+  if (/^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\./.test(bare)) return true;
+  if (bare === "::" || bare === "::1" || bare === "::ffff:0.0.0.0") return true;
+  if (/^f[cd][0-9a-f]{0,2}:/.test(bare) || /^fe[89ab][0-9a-f]:/.test(bare)) return true;
+  if (/^::ffff:/.test(bare)) return true; // IPv4-mapped IPv6
+  return false;
+}
 
 function isBlockedUrl(url: string): boolean {
   try {
     const u = new URL(url);
     if (u.protocol !== "http:" && u.protocol !== "https:") return true;
-    const host = u.hostname;
-    for (const re of PRIVATE_IP_RANGES) if (re.test(host)) return true;
-    return false;
+    return isBlockedHost(u.hostname);
   } catch {
     return true;
   }
@@ -44,10 +52,16 @@ function isBlockedUrl(url: string): boolean {
 export async function fetchUrl(url: string, opts: RequestInit = {}): Promise<Response> {
   if (isBlockedUrl(url)) throw new Error("Fetch blocked: URL must be http/https and not point to a private/internal address.");
   const controller = new AbortController();
+  const { timeout: _timeout, ...fetchOpts } = opts as RequestInit & { timeout?: number };
   const timeoutMs = Number((opts as any).timeout) || 30000;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, Object.assign({ headers: { "User-Agent": "Mozilla/5.0" }, signal: controller.signal }, opts || {}));
+    const callerSignal = fetchOpts.signal;
+    const signal = callerSignal && typeof (AbortSignal as any).any === "function"
+      ? (AbortSignal as any).any([controller.signal, callerSignal])
+      : controller.signal;
+    const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, ...fetchOpts, signal });
+    if (res.url && isBlockedUrl(res.url)) throw new Error("Fetch blocked: redirected to a private/internal address.");
     if (!res.ok) throw new Error("Fetch failed: HTTP " + res.status);
     const contentLength = res.headers.get("content-length");
     if (contentLength && Number(contentLength) > MAX_FETCH_SIZE) throw new Error("Fetch blocked: response exceeds 50 MB size limit.");

@@ -69,12 +69,21 @@ export async function smsg(sock: any, m: any, ctx: any = {}): Promise<any> {
     }
   }
   if (m.message) {
-    const mtype: string[] = Object.keys(m.message);
+    // Unwrap container messages (ephemeral, view-once, edited, ...) so the
+    // inner content is what gets parsed for text, media, mentions and quotes.
+    let content: any = m.message;
+    for (let depth = 0; depth < 5; depth++) {
+      const wrapper = ["ephemeralMessage", "viewOnceMessage", "viewOnceMessageV2", "viewOnceMessageV2Extension", "documentWithCaptionMessage", "editedMessage"]
+        .find((w) => content && content[w] && content[w].message);
+      if (!wrapper) break;
+      content = content[wrapper].message;
+    }
+    const mtype: string[] = Object.keys(content || {});
     m.mtype =
       !["senderKeyDistributionMessage", "messageContextInfo"].includes(mtype[0]) && mtype[0] ||
       (mtype.length >= 3 && mtype[1] !== "messageContextInfo" && mtype[1]) ||
       mtype[mtype.length - 1];
-    m.msg = m.message[m.mtype];
+    m.msg = content[m.mtype];
     if (isStatusJid(m.chat) && ["protocolMessage", "senderKeyDistributionMessage"].includes(m.mtype)) {
       m.chat = (m.key.remoteJid !== "status@broadcast" && m.key.remoteJid) || m.sender;
     }
@@ -86,13 +95,14 @@ export async function smsg(sock: any, m: any, ctx: any = {}): Promise<any> {
       } catch {  }
       if (!m.msg.key.fromMe && sameJid(m.msg.key.remoteJid, decode(sock.user.id))) m.msg.key.remoteJid = m.sender;
     }
-    m.text = (m.msg && (m.msg.text || m.msg.caption || m.msg.contentText)) || m.msg || "";
-    if (typeof m.text !== "string") {
-      if (["protocolMessage", "messageContextInfo", "stickerMessage", "audioMessage", "senderKeyDistributionMessage"].includes(m.mtype)) {
-        m.text = "";
-      } else {
-        m.text = m.text.selectedDisplayText || (m.text.hydratedTemplate && m.text.hydratedTemplate.hydratedContentText) || m.text;
-      }
+    const rawText = m.msg && typeof m.msg === "object" ? (m.msg.text || m.msg.caption || m.msg.contentText) : m.msg;
+    m.text = typeof rawText === "string" ? rawText : "";
+    if (!m.text && m.msg && typeof m.msg === "object") {
+      // Interactive templates and similar carry their display text elsewhere.
+      m.text =
+        (typeof m.msg.selectedDisplayText === "string" && m.msg.selectedDisplayText) ||
+        (m.msg.hydratedTemplate && typeof m.msg.hydratedTemplate.hydratedContentText === "string" && m.msg.hydratedTemplate.hydratedContentText) ||
+        "";
     }
     try {
       const tapId = tap(m.message);
@@ -160,12 +170,20 @@ export async function smsg(sock: any, m: any, ctx: any = {}): Promise<any> {
   m.forward = (jid: string, force?: boolean, options?: unknown) => sock.copyNForward(jid || m.chat, m, force === true, options || {});
   m.reply = async (text: unknown, options?: any) => {
     try {
-      if (options && typeof options === "object" && (options.image || options.video || options.audio || options.document || options.sticker)) {
-        return sock.sendFile(m.chat, options, null, text, m);
+      const isMedia = options && typeof options === "object" &&
+        (options.image || options.video || options.audio || options.document || options.sticker);
+      if (isMedia) {
+        const content: Record<string, unknown> = { ...options };
+        if (text != null) content.caption = typeof text === "string" ? text : String(text);
+        return await sock.sendMessage(m.chat, content, { quoted: m });
       }
-      return sock.reply(m.chat, text == null ? options : text, m);
+      return await sock.reply(m.chat, text == null ? options : text, m);
     } catch {
-      return sock.reply(m.chat, text, m);
+      try {
+        return await sock.reply(m.chat, text == null ? options : text, m);
+      } catch {
+        return undefined;
+      }
     }
   };
   m.react = async (emoji: string) => sock.sendMessage(m.chat, { react: { text: emoji, key: m.key } });

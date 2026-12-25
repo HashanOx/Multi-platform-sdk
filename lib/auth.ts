@@ -34,39 +34,45 @@ export async function createAuthState(databaseUrl?: string | null, name = "auth"
   }
   const { initAuthCreds, BufferJSON } = B;
   const { database } = Database.create(databaseUrl || null, name);
-  let stored: any = {};
+  const toSafe = (value: unknown) => JSON.parse(JSON.stringify(value, BufferJSON.replacer));
+  const revive = (value: unknown) => JSON.parse(JSON.stringify(value), BufferJSON.reviver);
+
+  let raw: any = {};
   try {
-    const raw = (await database.fetch().catch(() => ({}))) || {};
-    stored = JSON.parse(JSON.stringify(raw), BufferJSON.reviver);
+    raw = (await database.fetch().catch(() => ({}))) || {};
   } catch {
-    stored = {};
+    raw = {};
   }
-  let creds: unknown = stored.creds;
-  let keys: Record<string, Record<string, unknown>> = stored.keys || {};
+  let creds: unknown = raw && raw.creds ? revive(raw.creds) : null;
+  // Keys are kept as JSON-safe markers in memory and revived on read.
+  let keys: Record<string, Record<string, unknown>> =
+    raw && raw.keys && typeof raw.keys === "object" ? raw.keys : {};
   if (!creds || typeof creds !== "object") {
     creds = initAuthCreds();
     keys = {};
-    await database.save({ creds, keys });
+    await database.save({ creds: toSafe(creds), keys: toSafe(keys) });
   }
 
   async function persist(): Promise<void> {
-    await database.save({ creds, keys });
+    await database.save({ creds: toSafe(creds), keys: toSafe(keys) });
   }
 
   return {
     state: {
-      creds,
+      get creds() {
+        return creds;
+      },
       keys: {
         get: async (type: string, ids: string[]) => {
           const out: Record<string, unknown> = {};
           const store = keys[type] || {};
           for (const id of ids) {
-            const raw = store[id];
-            if (raw === undefined) continue;
+            const rawValue = store[id];
+            if (rawValue === undefined) continue;
             try {
-              out[id] = BufferJSON.reviver(id, raw);
+              out[id] = revive(rawValue);
             } catch {
-              out[id] = raw;
+              out[id] = rawValue;
             }
           }
           return out;
@@ -76,10 +82,14 @@ export async function createAuthState(databaseUrl?: string | null, name = "auth"
             keys[type] = keys[type] || {};
             for (const id of Object.keys(data[type] || {})) {
               const value = data[type][id];
+              if (value === undefined || value === null) {
+                delete keys[type][id];
+                continue;
+              }
               try {
-                keys[type][id] = value === undefined ? value : JSON.parse(JSON.stringify(value, BufferJSON.replacer));
+                keys[type][id] = toSafe(value);
               } catch {
-                keys[type][id] = value;
+                keys[type][id] = value as Record<string, unknown>;
               }
             }
           }

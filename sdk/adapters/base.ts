@@ -6,6 +6,7 @@ import type {
   PlatformAdapter
 } from "../session-types.js";
 import { isValidTransition } from "../session-types.js";
+import type { IncomingMessage, IncomingMessageFields } from "../message.js";
 
 export abstract class BaseAdapter extends EventEmitter implements PlatformAdapter {
   abstract readonly platform: SessionPlatform;
@@ -33,14 +34,13 @@ export abstract class BaseAdapter extends EventEmitter implements PlatformAdapte
   protected setStatus(next: SessionStatus, error?: string): void {
     const from = this._status;
     if (!isValidTransition(from, next)) {
-      // Allow forced transitions from failed/stopped to anything reasonable
-      if (!(from === "failed" && next === "starting") && !(from === "stopped" && next === "starting")) {
-        throw new Error(`Invalid session transition ${from} -> ${next} for ${this.sessionId}`);
-      }
+      // Late/duplicate platform events (e.g. a reconnect arriving while stopping)
+      // must never crash the bot, so ignore the impossible transition.
+      return;
     }
     this._status = next;
     this._error = error;
-    if (error) this.emit("error", { sessionId: this.sessionId, error });
+    if (error) this.safeEmit("error", { sessionId: this.sessionId, error });
     this.emit("status", this.info);
   }
 
@@ -51,7 +51,26 @@ export abstract class BaseAdapter extends EventEmitter implements PlatformAdapte
   abstract sendMessage(chatId: string, content: unknown): Promise<unknown>;
   abstract getCapabilities(): string[];
 
+  /** EventEmitter throws on an unhandled "error" event; avoid crashing the process. */
+  protected safeEmit(evt: string, data: unknown): void {
+    if (evt === "error" && this.listenerCount("error") === 0) return;
+    try {
+      this.emit(evt, data);
+    } catch {}
+  }
+
   protected emitEvent(evt: string, data: unknown): void {
-    this.emit(evt, { sessionId: this.sessionId, platform: this.platform, ...(data as object) });
+    this.safeEmit(evt, { sessionId: this.sessionId, platform: this.platform, ...(data as object) });
+  }
+
+  /** Emit a normalized incoming message event (same shape on every platform). */
+  protected emitMessage(msg: IncomingMessageFields): void {
+    const full: IncomingMessage & { sessionId: string; platform: SessionPlatform } = {
+      ...msg,
+      sessionId: this.sessionId,
+      platform: this.platform,
+      accountId: this.accountId
+    };
+    this.safeEmit("message", full);
   }
 }

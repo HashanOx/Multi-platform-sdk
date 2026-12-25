@@ -73,6 +73,10 @@ export const auth = authModule;
 export { SessionManager, createSessionManager } from "../sdk/session-manager.js";
 export { AkanoBot, createBot } from "../sdk/bot.js";
 export { CommandRegistry, createCommandRegistry, CommandLoader, createCommandLoader } from "../sdk/commands/index.js";
+export { textOf, chatTypeOf } from "../sdk/message.js";
+export * as message from "../sdk/message.js";
+export { loadConfig } from "../sdk/config.js";
+export * as senders from "../sdk/senders.js";
 export const Config = loadConfig();
 export type * from "../sdk/index.js";
 export type { ConnectionOptions, ConnectionPlugin } from "./connection.js";
@@ -109,5 +113,6 @@ export default {
   createCommandRegistry: sdk.createCommandRegistry,
   CommandLoader: sdk.CommandLoader,
   createCommandLoader: sdk.createCommandLoader,
+  loadConfig,
   Config: loadConfig()
 };

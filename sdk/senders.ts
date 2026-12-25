@@ -215,7 +215,31 @@ export async function sendProgress(sock: any, jid: string, text: string, quoted:
 export async function sndAlb(sock: any, jid: string, medias: any[], options: any = {}): Promise<any> {
   if (typeof jid !== "string") throw new TypeError("jid must be string, received: " + jid);
   const normalized = (medias || []).map((m: any) => {
+    if (Buffer.isBuffer(m)) {
+      return { type: "image", data: m, caption: "" };
+    }
+    if (!m || typeof m !== "object") return m;
+    // Shorthand shapes: { image: urlOrBuffer }, { video: urlOrBuffer }, { url }, { data: { url } }
+    const inlineType = m.type || (m.video !== undefined ? "video" : m.image !== undefined ? "image" : undefined);
+    const inlineValue = m.video !== undefined ? m.video : m.image !== undefined ? m.image : undefined;
+    if (inlineValue !== undefined) {
+      if (Buffer.isBuffer(inlineValue)) {
+        return { type: inlineType || "image", data: inlineValue, caption: m.caption || "" };
+      }
+      if (typeof inlineValue === "string") {
+        return { type: inlineType || "image", data: { url: inlineValue }, caption: m.caption || "" };
+      }
+      if (inlineValue && typeof inlineValue === "object") {
+        return { type: inlineType || "image", data: inlineValue, caption: m.caption || "" };
+      }
+    }
+    if (Buffer.isBuffer(m.data)) {
+      return { type: m.type || "image", data: m.data, caption: m.caption || "" };
+    }
     if (m.url && !m.data) {
+      if (Buffer.isBuffer(m.url)) {
+        return { type: m.type || "image", data: m.url, caption: m.caption || "" };
+      }
       return {
         type: m.type || (new RegExp("\\.(mp4|mov|avi)$", "i").test(m.url) ? "video" : "image"),
         data: { url: m.url },
@@ -223,14 +247,7 @@ export async function sndAlb(sock: any, jid: string, medias: any[], options: any
       };
     }
     if (m.data && m.data.url) {
-      return { type: m.type, data: m.data, caption: m.caption || "" };
-    }
-    if (Buffer.isBuffer(m.data) || Buffer.isBuffer(m.url)) {
-      return {
-        type: m.type || "image",
-        data: Buffer.isBuffer(m.data) ? m.data : m.url,
-        caption: m.caption || ""
-      };
+      return { type: m.type || (new RegExp("\\.(mp4|mov|avi)$", "i").test(m.data.url) ? "video" : "image"), data: m.data, caption: m.caption || "" };
     }
     return m;
   });
@@ -358,16 +375,15 @@ export async function sendContact(sock: any, jid: string, data: any, quoted: any
     contacts.push({ displayName: name, vcard });
   }
   if (contacts.length === 0) throw new Error("No valid contacts");
+  const { text: _text, caption: _caption, ...extraOptions } = options || {};
   return sock.sendMessage(jid, {
-    ...options,
+    ...extraOptions,
     contacts: {
-      ...options,
       displayName: (contacts.length >= 2 ? contacts.length + " contacts" : contacts[0].displayName) || null,
       contacts
     }
   }, {
     quoted,
-    ...options,
     ...ephemeral
   });
 }

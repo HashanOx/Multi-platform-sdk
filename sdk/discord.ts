@@ -177,33 +177,24 @@ export async function followUp(target: any, content: unknown): Promise<unknown> 
   return target.followUp(content);
 }
 
-export function poll(question: any, answers: any, opts?: any): any {
-  let b: any = null;
-  try {
-    b = engine();
-  } catch {
-    b = null;
-  }
-  let Builder: any = null;
-  try {
-    Builder = b ? b.PollBuilder : null;
-  } catch {
-    Builder = null;
-  }
-  if (!Builder) throw new Error("PollBuilder is not available in this discord.js version.");
-  const p = new Builder();
-  if (typeof question === "string") p.setQuestion({ text: question });
-  else if (question) p.setQuestion(question);
-  const list = (Array.isArray(answers) ? answers : [answers]).map((a: any) => typeof a === "string" ? { text: a } : a);
-  if (p.addAnswers) p.addAnswers(list);
-  else if (p.setAnswers) p.setAnswers(list);
-  else if (p.addAnswer) for (const a of list) p.addAnswer(a);
-  if (opts && typeof opts === "object") {
-    if (opts.duration !== undefined && p.setDuration) p.setDuration(opts.duration);
-    const multi = opts.multiselect !== undefined ? opts.multiselect : opts.multi;
-    if (multi !== undefined && p.setAllowMultiselect) p.setAllowMultiselect(!!multi);
-  }
-  return p;
+export function poll(question: any, answers: any, opts: any = {}): any {
+  // discord.js v14 takes a plain PollData object in `message.reply({ poll })`.
+  const q = typeof question === "string" ? { text: question } : { ...(question || {}), text: String((question && question.text) || "") };
+  const list = (Array.isArray(answers) ? answers : [answers])
+    .filter((a: any) => a !== undefined && a !== null)
+    .map((a: any, i: number) => (typeof a === "string" ? { text: a } : { ...a, text: String(a.text ?? "") }))
+    .map((a: any, i: number) => ({ answer_id: a.answer_id ?? i + 1, poll_media: a.poll_media || { text: a.text } }));
+  if (!q.text) throw new Error("Poll question is required.");
+  if (list.length < 1) throw new Error("Poll needs at least one answer.");
+  const multi = opts.multiselect !== undefined ? opts.multiselect : opts.multi;
+  const data: Record<string, unknown> = {
+    question: { text: q.text },
+    answers: list,
+    duration: Number(opts.duration) > 0 ? Number(opts.duration) : 24,
+    allow_multiselect: !!multi,
+    layout_type: opts.layoutType !== undefined ? opts.layoutType : 1
+  };
+  return data;
 }
 
 export interface DiscordAttachment {

@@ -47,13 +47,17 @@ function normList(list: unknown): string[] {
 
 export type PermissionLevel = "owner" | "premium" | "admin" | "user";
 
+function bareId(value: unknown): string {
+  return String(value || "").split("@")[0].split(":")[0];
+}
+
 export function getPermission(sender: unknown, opts: PermissionOptions = {}): PermissionLevel {
-  const num = String(sender || "").split("@")[0];
-  if (opts.ownerJid && (sender === opts.ownerJid || num === String(opts.ownerJid).split("@")[0])) return "owner";
-  const owners = normList(opts.owners);
+  const num = bareId(sender);
+  if (opts.ownerJid && (sender === opts.ownerJid || num === bareId(opts.ownerJid))) return "owner";
+  const owners = normList(opts.owners).map(bareId);
   if (owners.includes(num) || owners.includes(String(sender))) return "owner";
-  if (normList(opts.premium).includes(num)) return "premium";
-  if (normList(opts.admins).includes(num)) return "admin";
+  if (normList(opts.premium).map(bareId).includes(num)) return "premium";
+  if (normList(opts.admins).map(bareId).includes(num)) return "admin";
   const rec = opts.db && opts.db.users ? opts.db.users[String(sender)] : undefined;
   if (rec && rec.premium) return "premium";
   if (rec && rec.admin) return "admin";

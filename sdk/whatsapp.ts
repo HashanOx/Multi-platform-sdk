@@ -375,7 +375,11 @@ export interface ForwardInfo {
 }
 
 export function forwardInfo(msg: any): ForwardInfo {
-  const m = (msg && msg.message) || msg || {};
+  const outer = msg || {};
+  if (typeof outer.isForwarded === "boolean") {
+    return { forwarded: outer.isForwarded, score: Number(outer.forwardScore) || 0 };
+  }
+  const m = outer.message || outer;
   if (typeof m.isForwarded === "boolean") {
     return { forwarded: m.isForwarded, score: Number(m.forwardScore) || 0 };
   }
@@ -403,7 +407,12 @@ export function forwardInfo(msg: any): ForwardInfo {
 export function tallyPoll(pollCreation: unknown, pollUpdates: unknown[]): unknown {
   const B = baileys();
   if (typeof B.getAggregateVotesInPollMessage !== "function") throw new Error("Baileys cannot aggregate poll votes.");
-  return B.getAggregateVotesInPollMessage({ message: pollCreation, pollUpdates });
+  const anyMsg = pollCreation as any;
+  // Accept either a raw WAMessage ({ key, message }) or the message content itself.
+  const content = anyMsg && typeof anyMsg === "object" && anyMsg.message && typeof anyMsg.message === "object"
+    ? anyMsg.message
+    : pollCreation;
+  return B.getAggregateVotesInPollMessage({ message: content, pollUpdates });
 }
 
 export type PresenceAction = "composing" | "recording" | "paused" | "available" | "unavailable";
@@ -461,14 +470,21 @@ export async function groupApprove(sock: any, chat: string, users: string | stri
 }
 
 export function watchPoll(sock: any, getCreation: (key: any) => Promise<unknown>, fn: (key: any, tally: unknown, updates: unknown[]) => void): void {
+  const handlers: { getCreation: (key: any) => Promise<unknown>; fn: (key: any, tally: unknown, updates: unknown[]) => void }[] =
+    (sock.__sdkPollHandlers = sock.__sdkPollHandlers || []);
+  handlers.push({ getCreation, fn });
+  if (sock.__sdkPollAttached) return;
+  sock.__sdkPollAttached = true;
   sock.ev.on("messages.update", async (events: any[]) => {
     for (const { key, update } of events || []) {
       if (!update || !update.pollUpdates) continue;
-      try {
-        const creation = await getCreation(key);
-        if (!creation) continue;
-        fn(key, tallyPoll(creation, update.pollUpdates), update.pollUpdates);
-      } catch {}
+      for (const h of sock.__sdkPollHandlers || []) {
+        try {
+          const creation = await h.getCreation(key);
+          if (!creation) continue;
+          h.fn(key, tallyPoll(creation, update.pollUpdates), update.pollUpdates);
+        } catch {}
+      }
     }
   });
 }
@@ -623,9 +639,14 @@ export interface RichOptions {
   quoted?: any;
 }
 
+const RICH_HL_NAMES = ["DEFAULT", "KEYWORD", "METHOD", "STR", "NUMBER", "COMMENT"];
+
 function richCodeBlocks(code: { highlightType: number; codeContent: string }[] | string): { content: string; type: string }[] {
   if (typeof code === "string") return [{ content: code, type: "DEFAULT" }];
-  return code.map((t) => ({ content: String(t.codeContent ?? ""), type: "DEFAULT" }));
+  return code.map((t) => ({
+    content: String(t.codeContent ?? ""),
+    type: RICH_HL_NAMES[t.highlightType] || "DEFAULT"
+  }));
 }
 
 function richTableRows(table: { isHeading?: boolean; items: string[] }[] | { headers: string[]; rows: string[][] }): { is_header?: boolean; cells: string[] }[] {
@@ -870,7 +891,15 @@ export async function groupInvite(
   caption?: string
 ): Promise<unknown> {
   const B = baileys();
-  const name = groupName || (await sock.getName(groupJid).catch(() => "unknown subject"));
+  let name = groupName;
+  if (!name) {
+    try {
+      const res = typeof sock.getName === "function" ? sock.getName(groupJid) : "unknown subject";
+      name = await Promise.resolve(res).catch(() => "unknown subject");
+    } catch {
+      name = "unknown subject";
+    }
+  }
   const protoMsg = B.proto && B.proto.Message ? B.proto.Message : null;
   const build = protoMsg && typeof protoMsg.create === "function" ? protoMsg.create.bind(protoMsg) : protoMsg.fromObject.bind(protoMsg);
   const msg = build({

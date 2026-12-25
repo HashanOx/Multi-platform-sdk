@@ -70,21 +70,18 @@ export async function sendVideo(ctx: any, source: unknown, extra?: Record<string
 }
 
 export async function setBio(api: any, bio: unknown, language_code?: string): Promise<unknown> {
-  const payload: any = { description: String(bio || "").slice(0, 512) };
-  if (language_code) payload.language_code = language_code;
-  return api.setMyDescription(payload);
+  const description = String(bio || "").slice(0, 512);
+  return language_code ? api.setMyDescription(description, { language_code }) : api.setMyDescription(description);
 }
 
 export async function setName(api: any, name: unknown, language_code?: string): Promise<unknown> {
-  const payload: any = { name: String(name || "").slice(0, 64) };
-  if (language_code) payload.language_code = language_code;
-  return api.setMyName(payload);
+  const value = String(name || "").slice(0, 64);
+  return language_code ? api.setMyName(value, { language_code }) : api.setMyName(value);
 }
 
 export async function setShortDescription(api: any, desc: unknown, language_code?: string): Promise<unknown> {
-  const payload: any = { short_description: String(desc || "").slice(0, 120) };
-  if (language_code) payload.language_code = language_code;
-  return api.setMyShortDescription(payload);
+  const short = String(desc || "").slice(0, 120);
+  return language_code ? api.setMyShortDescription(short, { language_code }) : api.setMyShortDescription(short);
 }
 
 export function keyboard(rows: (string[] | { text: string; callback_data: string })[][]): { reply_markup: unknown } {
@@ -151,16 +148,20 @@ export async function deleteMessageReaction(ctx: any, message_id?: number): Prom
   try {
     const mid = message_id || (ctx && ctx.msg && ctx.msg.message_id) || (ctx && ctx.message && ctx.message.message_id);
     if (!mid) return undefined;
-    if (ctx.api && ctx.chat) return await ctx.api.deleteMessageReaction(ctx.chat.id, mid).catch(() => {});
+    if (ctx.api && ctx.chat) {
+      // Clearing a reaction is done by setting an empty reaction list.
+      return await ctx.api.setMessageReaction(ctx.chat.id, mid, []).catch(() => {});
+    }
   } catch {  }
   return undefined;
 }
 
 export async function sendLivePhoto(ctx: any, source: unknown, extra?: Record<string, unknown>): Promise<unknown> {
-  const ex = extra || {};
+  const { photo, ...other } = extra || {};
+  const photoInput = photo !== undefined ? photo : source;
   try {
-    if (ctx.replyWithLivePhoto) return await ctx.replyWithLivePhoto(source, ex);
-    if (ctx.api && ctx.chat) return await ctx.api.sendLivePhoto(ctx.chat.id, source, ex);
+    if (ctx.replyWithLivePhoto) return await ctx.replyWithLivePhoto(source, photoInput, other);
+    if (ctx.api && ctx.chat) return await ctx.api.sendLivePhoto(ctx.chat.id, source, photoInput, other);
   } catch {  }
   return undefined;
 }

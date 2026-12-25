@@ -141,9 +141,14 @@ export function define(m: DefineInput = {}): DefinedPlugin {
     filePath: fileStr,
     file: fileStr,
     run: async (msg: any, extra: any = {}) => {
-      const ctx = baseCtx("whatsapp", extra.text || msg.text || msg.body || "");
+      // Connection already parsed the command; use those args so ctx.text /
+      // ctx.args never include the prefix or command name.
+      const hasArgs = Array.isArray(extra && extra.args);
+      const text = hasArgs ? extra.args.join(" ") : (extra && extra.text) || msg.text || msg.body || "";
+      const ctx = baseCtx("whatsapp", text);
+      if (hasArgs) ctx.args = extra.args.map(String);
       ctx.user = { id: String(msg.sender || ""), name: msg.pushName || "User" };
-      ctx.named = extra.named || {};
+      ctx.named = (extra && extra.named) || {};
       ctx.reply = (t: unknown) => msg.reply(t);
       ctx.raw = msg;
       await guarded("whatsapp", ctx);
@@ -551,5 +556,45 @@ export function defineBot(m: BotDefineInput = {}, host: BotHost = {}): Record<st
     }
   };
   if ((m as any).defaultMemberPermissions !== undefined) phase["default_member_permissions"] = (m as any).defaultMemberPermissions;
+
+  // Platform adapters so Platform.startTelegram/startDiscord can load defineBot plugins.
+  const meta = {
+    name: names[0],
+    names,
+    command: names,
+    description: phase.description,
+    help: phase.help,
+    category: (m as any).category || "tools",
+    options
+  };
+  const telegramHandler = {
+    ...meta,
+    run: async (ctx: any) => {
+      const text = String(
+        (ctx && ctx.message && ctx.message.text) ||
+        (ctx && ctx.msg && ctx.msg.text) ||
+        (ctx && ctx.msg && ctx.msg.caption) ||
+        ""
+      ).trim();
+      const parts = text.split(/\s+/).filter(Boolean);
+      if (parts[0] && parts[0].startsWith("/")) parts.shift();
+      return phase.run(ctx, parts);
+    }
+  };
+  const discordHandler = {
+    ...meta,
+    options,
+    run: (interaction: any) => phase.execute(interaction)
+  };
+  const whatsappHandler = {
+    ...meta,
+    run: (m: any, cmd: any) => phase.run(m, cmd)
+  };
+  phase.telegram = telegramHandler;
+  phase.tg = telegramHandler;
+  phase.discord = discordHandler;
+  phase.dc = discordHandler;
+  phase.whatsapp = whatsappHandler;
+  phase.wa = whatsappHandler;
   return phase;
 }

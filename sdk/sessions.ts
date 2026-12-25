@@ -117,19 +117,18 @@ export class Sessions extends EventEmitter {
 
   async create(id: string, opts: CreateAccountOptions = {}): Promise<Platform> {
     const accountId = String(id);
+    const sessionPath = path.join(this.dir, accountId);
+    if (opts.clearSession) {
+      try {
+        fs.rmSync(sessionPath, { recursive: true, force: true });
+      } catch {}
+    }
     const existing = this.accounts.get(accountId);
     if (existing) {
-      const check = validateSession(path.join(this.dir, accountId));
-      if (check.valid && !opts.forceRecreate && existing.info.status === "online") return existing.api;
+      const check = validateSession(sessionPath);
+      if (check.valid && !opts.forceRecreate && !opts.clearSession && existing.info.status === "online") return existing.api;
       await this.stop(accountId).catch(() => {});
-      if (opts.clearSession) {
-        try {
-          fs.rmSync(path.join(this.dir, accountId), { recursive: true, force: true });
-        } catch {}
-      }
     }
-
-    const sessionPath = path.join(this.dir, accountId);
     const api = new Platform({
       plugins_dir: "./plugins",
       session_dir: sessionPath,
@@ -149,11 +148,16 @@ export class Sessions extends EventEmitter {
     const entry: AccountEntry = { api, info, reconnecting: false, reconnectAttempts: 0 };
     this.accounts.set(accountId, entry);
 
-    const onReady = (x: unknown) => {
-      entry.info.status = "online";
-      entry.info.updatedAt = Date.now();
-      entry.reconnectAttempts = 0;
-      entry.reconnecting = false;
+    const onReady = (x: any) => {
+      // WhatsApp emits `prepare` (QR/pairing) before the socket connects; only
+      // a real connect or a platform ready without a display phase means online.
+      const phase = x && typeof x === "object" ? x.display : undefined;
+      if (!phase || phase === "connect") {
+        entry.info.status = "online";
+        entry.info.updatedAt = Date.now();
+        entry.reconnectAttempts = 0;
+        entry.reconnecting = false;
+      }
       this.emitAccount(accountId, "ready", x);
     };
     const onConnect = (x: unknown) => {
@@ -212,11 +216,7 @@ export class Sessions extends EventEmitter {
 
     try {
       if (acc.stopWatcher) acc.stopWatcher();
-      const client = acc.api.client as { close?: () => Promise<unknown>; stop?: () => Promise<unknown> } | null;
-      if (client) {
-        if (typeof client.close === "function") await client.close().catch(() => {});
-        else if (typeof client.stop === "function") await client.stop().catch(() => {});
-      }
+      await acc.api.stop().catch(() => {});
     } catch {}
     acc.info.status = "stopped";
     acc.info.updatedAt = Date.now();

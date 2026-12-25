@@ -19,7 +19,8 @@ export function schedule(name: string, expr: string, fn: () => void | Promise<un
 export function stop(name: string): boolean {
   const job = jobs.get(name);
   if (!job) return false;
-  job.stop();
+  try { job.stop(); } catch {}
+  try { if (typeof (job as any).destroy === "function") (job as any).destroy(); } catch {}
   jobs.delete(name);
   return true;
 }

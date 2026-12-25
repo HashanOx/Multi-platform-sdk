@@ -20,9 +20,17 @@ export function encodePcm(pcmBuffer: Buffer, sampleRate?: number, channels?: num
   const enc = encoder(rate, ch);
   const frameSamples = Math.floor(rate / 50);
   const out: Buffer[] = [];
+  const frameBytes = frameSamples * ch * 2;
   try {
-    for (let i = 0; i < pcmBuffer.length; i += frameSamples * ch * 2) {
-      out.push(enc.encode(pcmBuffer.slice(i, i + frameSamples * ch * 2), frameSamples));
+    for (let i = 0; i < pcmBuffer.length; i += frameBytes) {
+      let chunk = pcmBuffer.slice(i, i + frameBytes);
+      if (chunk.length < frameBytes) {
+        // Pad the final partial frame so OpusScript never encodes stale samples.
+        const padded = Buffer.alloc(frameBytes);
+        chunk.copy(padded);
+        chunk = padded;
+      }
+      out.push(enc.encode(chunk, frameSamples));
     }
   } finally {
     try {
