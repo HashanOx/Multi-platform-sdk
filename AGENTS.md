@@ -107,3 +107,9 @@ TypeScript SDK; build: `npm run build`; tests: `node --test "test/*.test.mjs"` a
 - `sdk/bot.ts` — guard logger calls with `logger.enabled(level)` on the dispatch hot path so meta objects aren't allocated when logging is off.
 - Measured: root require 990ms/165MB → 136ms/95MB; `createBot` path 346ms/114MB → 24ms/60MB; encrypted auth 50 key updates 1537ms → 10ms; crypto cached ~13µs/op; dispatch ~9µs/msg; broadcast internal ~225k msg/s (concurrency 1) / ~410k (8).
 - Remaining ideas (not done): `sdk/telegram.ts` re-exports grammy at module load (~48ms, root import); lazy-loading `lib/connection` from the root entry; incremental DB saves in `lib/database.ts` (SQLite/MySQL/PG currently full-snapshot delete+insert); append-only checkpoint journal for very large broadcasts (`stateFile` rewrites full JSON every 150ms).
+
+## Performance verification follow-up
+- Found during verification: `sdk/common/converter.ts` still statically imported sharp — now lazy via `sharpLib()` too. Root import no longer loads baileys, sharp or discord.js (only grammy via `sdk/telegram.ts` re-exports, ~48ms).
+- Root require now ~102ms / 84MB RSS (was 990ms / 165MB). `createBot` path ~24ms.
+- Added `test/lazy-perf.test.mjs`: child-process probes assert root/bot imports don't load baileys/sharp/discord.js/grammy; exercises lazy senders (Baileys), cards + converter.resize (sharp), Config equality, crypto LRU eviction correctness, and coalesced auth persistence (plain + encrypted, concurrent + awaited). 228 tests total.
+- Verified CJS + ESM smoke scripts (real telegram webhook adapter, cards, senders) and scaffolded-project tests against the updated SDK.

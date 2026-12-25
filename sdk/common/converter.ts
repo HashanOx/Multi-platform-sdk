@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import sharp from "sharp";
+import { need } from "../loader.js";
 import { proxyFetch } from "./proxy.js";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
@@ -9,6 +9,10 @@ import webpmux from "node-webpmux";
 
 const { Image } = webpmux as any;
 import { Readable } from "node:stream";
+
+function sharpLib(): any {
+  return need("sharp");
+}
 
 const TMP_DIR = path.join(os.tmpdir(), "sdk");
 const MAX_INPUT_SIZE = 50 * 1024 * 1024;
@@ -335,7 +339,7 @@ export async function resize(input: Buffer | string, width?: number, height?: nu
     } else {
       return null;
     }
-    return await sharp(data).resize(w, h, { fit: "fill" }).jpeg().toBuffer();
+    return await sharpLib()(data).resize(w, h, { fit: "fill" }).jpeg().toBuffer();
   } catch {
     return null;
   }
