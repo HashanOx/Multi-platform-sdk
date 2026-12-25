@@ -58,4 +58,4 @@ Session credentials are stored in `sessions/`.
 
 ## Docs
 
-Full SDK documentation: see the [@hashan/sdk README](https://github.com/HashanOx/Multi-platform-sdk#readme).
+Full SDK documentation: see the [@hashan/sdk README](https://github.com/HashanOx/sdk#readme).

@@ -1,7 +1,7 @@
 {
   "name": "@hashan/sdk",
   "version": "1.2.0",
-  "description": "Multi-platform bot SDK in TypeScript: WhatsApp (Baileys), Telegram (grammy), Discord (discord.js) — sessions, plugins, webhooks, unified actions, broadcast, test harness, CLI",
+  "description": "Multi-platform bot SDK in TypeScript: WhatsApp (Baileys), Telegram (grammy), Discord (discord.js) \u2014 sessions, plugins, webhooks, unified actions, broadcast, test harness, CLI",
   "keywords": [
     "sdk",
     "baileys",
@@ -28,7 +28,7 @@
   "author": "Hashan",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/HashanOx/Multi-platform-sdk.git"
+    "url": "git+https://github.com/HashanOx/sdk.git"
   },
   "main": "dist/cjs/index.js",
   "module": "dist/esm/index.js",
@@ -134,5 +134,9 @@
   "type": "commonjs",
   "bin": {
     "create-hashan-bot": "bin/create-hashan-bot.js"
+  },
+  "homepage": "https://github.com/HashanOx/sdk#readme",
+  "bugs": {
+    "url": "https://github.com/HashanOx/sdk/issues"
   }
 }

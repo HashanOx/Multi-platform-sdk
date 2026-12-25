@@ -4,7 +4,7 @@
 
 **One SDK for WhatsApp, Telegram and Discord bots — in TypeScript.**
 
-Forked from *kutashiakanocanzy/sdk*
+Forked from *kutashiakanocanzy*
 
 *CJS + ESM + `.d.ts`. Connection, session, plugins, serialize and media convert handled — you just write commands.*
 
