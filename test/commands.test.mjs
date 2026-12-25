@@ -1,5 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createCommandRegistry } from "../dist/cjs/sdk/commands/registry.js";
 import { createCommandLoader } from "../dist/cjs/sdk/commands/loader.js";
 
@@ -221,5 +224,26 @@ describe("CommandLoader", () => {
     const reg = createCommandRegistry();
     const loader = createCommandLoader({ registry: reg });
     assert.equal(loader.getRegistry(), reg);
+  });
+
+  it("does not count duplicate command definitions from multiple files twice", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hashan-loader-"));
+    try {
+      fs.writeFileSync(
+        path.join(dir, "a.js"),
+        'module.exports = { name: "ping", description: "first", execute: async () => "a" };'
+      );
+      fs.writeFileSync(
+        path.join(dir, "b.js"),
+        'module.exports = { name: "ping", description: "second", execute: async () => "b" };'
+      );
+      const reg = createCommandRegistry();
+      const loader = createCommandLoader({ dir, registry: reg });
+      const result = loader.load();
+      assert.equal(result.commands, 1);
+      assert.equal(reg.get("ping").description, "first");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

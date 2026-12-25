@@ -345,6 +345,10 @@ describe("senders: rich text helpers", () => {
     assert.deepEqual(one.s.calls[0][3], { quoted: { key: "q" }, eph: 1 });
     assert.equal(one.s.calls[0][2].contacts.contacts[0].displayName, "Alice");
 
+    const single = await contactTest({ number: "+1 555 000 1111", name: "Solo", about: "Single" });
+    assert.equal(single.s.calls[0][2].contacts.displayName, "Solo");
+    assert.equal(single.s.calls[0][2].contacts.contacts.length, 1);
+
     const two = await contactTest([
       ["15550002222", "Bob", "Yo"],
       { phone: "15550003333", name: "Carol" },

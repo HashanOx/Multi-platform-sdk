@@ -59,6 +59,10 @@ describe("normalizeContent", () => {
     assert.equal(tg.silent, true);
     assert.equal(tg.replyTo, "5");
 
+    const rawTg = normalizeContent({ markdown: "Hello **world**!", parseMode: "none" }, "telegram");
+    assert.equal(rawTg.text, "Hello **world**!");
+    assert.equal(rawTg.parseMode, undefined);
+
     const dc = normalizeContent({ markdown: "**hi**" }, "discord");
     assert.equal(dc.text, "**hi**");
     assert.equal(dc.parseMode, undefined);
@@ -130,6 +134,13 @@ describe("Telegram content builder", () => {
     assert.deepEqual(poll.options, ["A", "B"]);
     assert.equal(poll.extra.allows_multiple_answers, true);
     assert.equal(poll.extra.is_anonymous, true);
+
+    const formattedPoll = buildTelegramContent(
+      "c1",
+      normalizeContent({ markdown: "**Poll**", poll: { question: "Q?", options: ["A", "B"] } }, "telegram")
+    );
+    assert.equal(formattedPoll.method, "sendPoll");
+    assert.equal(formattedPoll.extra.parse_mode, undefined);
   });
 });
 

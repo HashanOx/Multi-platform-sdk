@@ -61,6 +61,7 @@ export function schedule(
     );
   }
   if (!cron.validate(expr)) throw new Error("Invalid cron expression: " + expr);
+  const replacingLiveJob = jobs.has(id);
   stop(id, { persist: false });
   const job = cron.schedule(
     expr,
@@ -71,12 +72,18 @@ export function schedule(
   );
   jobs.set(id, job);
   handlers.set(id, handler);
-  if (store && opts.persist !== false) {
-    store.set(JOB_PREFIX + id, {
-      expr,
-      ...(opts.timezone ? { timezone: opts.timezone } : {}),
-      createdAt: Date.now()
-    } satisfies PersistedJob);
+  if (store) {
+    if (opts.persist !== false) {
+      store.set(JOB_PREFIX + id, {
+        expr,
+        ...(opts.timezone ? { timezone: opts.timezone } : {}),
+        createdAt: Date.now()
+      } satisfies PersistedJob);
+    } else if (replacingLiveJob) {
+      // Explicitly rescheduling an existing job without persistence must not
+      // leave the previous persisted entry behind to be restored later.
+      store.delete(JOB_PREFIX + id);
+    }
   }
   return job;
 }
@@ -126,6 +133,11 @@ export async function restore(): Promise<SchedulerRestoreResult> {
     const handler = handlers.get(id);
     if (!handler) {
       missing.push(id);
+      continue;
+    }
+    if (jobs.has(id)) {
+      // Already running in this process; keep its persisted metadata intact.
+      restored.push(id);
       continue;
     }
     schedule(id, meta.expr, handler, {

@@ -36,6 +36,17 @@ export interface WebhookServerOptions {
   host?: string;
   /** Default port for `listen()` (default `3000`). */
   port?: number;
+  /**
+   * Token protecting `GET /health` and `GET /metrics`. Send it as
+   * `Authorization: Bearer <token>` or `X-Monitoring-Token: <token>`.
+   */
+  monitoringToken?: string;
+  /**
+   * Explicitly expose full monitoring payloads without authentication.
+   * Disabled by default: without a token, `/health` returns only `{ ok: true }`
+   * and `/metrics` returns 404.
+   */
+  allowPublicMonitoring?: boolean;
   /** Optional hook called after every handled HTTP request. */
   onRequest?: (info: { method: string; path: string; status: number }) => void;
 }
@@ -54,18 +65,38 @@ export function headerOf(headers: Record<string, string | string[] | undefined>,
 
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
+export interface VerifyDiscordSignatureOptions {
+  /** Maximum allowed clock skew/age in milliseconds (default `300_000`). Set to `0` to disable. */
+  maxAgeMs?: number;
+  /** Current time in milliseconds (default `Date.now()`), useful for tests. */
+  now?: number;
+}
+
 /**
- * Verify a Discord interaction HTTP request signature (Ed25519).
+ * Verify a Discord interaction HTTP request signature (Ed25519) and reject
+ * stale or future timestamps to prevent replay attacks.
  * `publicKeyHex` is the application's public key from the Discord Developer Portal.
  */
 export function verifyDiscordSignature(
   publicKeyHex: string,
   signatureHex: string,
   timestamp: string,
-  body: string | Buffer
+  body: string | Buffer,
+  options: VerifyDiscordSignatureOptions = {}
 ): boolean {
   try {
     if (!publicKeyHex || !signatureHex || !timestamp) return false;
+    const rawTimestamp = String(timestamp).trim();
+    if (!/^\d+(?:\.\d+)?$/.test(rawTimestamp)) return false;
+    const ts = Number(rawTimestamp);
+    const tsMs = ts * 1000;
+    if (!Number.isFinite(ts) || ts <= 0 || !Number.isFinite(tsMs)) return false;
+    const maxAgeMs = options.maxAgeMs ?? 300_000;
+    if (!Number.isFinite(maxAgeMs) || maxAgeMs < 0) return false;
+    if (maxAgeMs > 0) {
+      const now = options.now ?? Date.now();
+      if (!Number.isFinite(now) || Math.abs(now - tsMs) > maxAgeMs) return false;
+    }
     const pub = Buffer.from(publicKeyHex, "hex");
     if (pub.length !== 32) return false;
     const sig = Buffer.from(signatureHex, "hex");
@@ -111,6 +142,23 @@ function jsonResponse(status: number, body: unknown, headers?: Record<string, st
   return { status, body, ...(headers ? { headers } : {}) };
 }
 
+function tokenEquals(expected: string, provided: string): boolean {
+  if (!expected || !provided) return false;
+  const a = crypto.createHash("sha256").update(expected).digest();
+  const b = crypto.createHash("sha256").update(provided).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function monitoringAuthorized(
+  headers: Record<string, string | string[] | undefined>,
+  expected: string
+): boolean {
+  const authorization = headerOf(headers, "authorization").trim();
+  const bearer = /^Bearer\s+(.+)$/i.exec(authorization)?.[1];
+  const provided = (bearer || headerOf(headers, "x-monitoring-token")).trim();
+  return tokenEquals(expected, provided);
+}
+
 /**
  * Tiny HTTP server that routes platform webhook POSTs to the matching
  * session adapter:
@@ -118,7 +166,12 @@ function jsonResponse(status: number, body: unknown, headers?: Record<string, st
  *   POST {basePath}/{platform}/{accountId} → adapter.handleWebhook
  *        (e.g. /webhooks/telegram/{accountId}, /webhooks/discord/{accountId},
  *        or any custom platform adapter that implements handleWebhook)
- *   GET  {basePath}/health                → { ok, sessions }
+ *   GET  {basePath}/health                → { ok, sessions } (when monitoring authorized)
+ *   GET  {basePath}/metrics               → counters (when monitoring authorized)
+ *
+ * Monitoring endpoints require `monitoringToken` (Bearer / X-Monitoring-Token)
+ * unless `allowPublicMonitoring` is enabled. Without a token, `/health` returns
+ * a minimal `{ ok: true }` liveness probe and `/metrics` returns 404.
  *
  * You can also call `handleRequest()` yourself from Express/Fastify instead of
  * using the built-in server.
@@ -173,31 +226,44 @@ export class WebhookServer {
       this.opts.onRequest?.({ method, path: pathname, status: out.status });
     };
 
-    if (method === "GET" && (pathname === `${this.basePath}/health` || pathname === "/health")) {
-      const sessions = (this.bot.listSessions?.() || []).map((s) => ({
-        sessionId: s.sessionId,
-        platform: s.platform,
-        status: s.status
-      }));
-      let health: unknown;
-      try {
-        health = typeof this.bot.health === "function" ? this.bot.health() : undefined;
-      } catch {}
-      let metrics: unknown;
-      try {
-        metrics = typeof this.bot.metrics === "function" ? this.bot.metrics() : undefined;
-      } catch {}
-      send(
-        jsonResponse(200, {
-          ok: true,
-          sessions,
-          ...(health !== undefined ? { health } : {}),
-          ...(metrics !== undefined ? { metrics } : {})
-        })
-      );
-      return;
-    }
-    if (method === "GET" && (pathname === `${this.basePath}/metrics` || pathname === "/metrics")) {
+    const healthPath = pathname === `${this.basePath}/health` || pathname === "/health";
+    const metricsPath = pathname === `${this.basePath}/metrics` || pathname === "/metrics";
+    if (method === "GET" && (healthPath || metricsPath)) {
+      const monitoringToken = String(this.opts.monitoringToken || "").trim();
+      if (monitoringToken) {
+        if (!monitoringAuthorized(req.headers, monitoringToken)) {
+          send(jsonResponse(401, { ok: false, error: "unauthorized" }, { "www-authenticate": "Bearer" }));
+          return;
+        }
+      } else if (!this.opts.allowPublicMonitoring) {
+        if (healthPath) send(jsonResponse(200, { ok: true }));
+        else send(jsonResponse(404, { ok: false, error: "not found" }));
+        return;
+      }
+      if (healthPath) {
+        const sessions = (this.bot.listSessions?.() || []).map((s) => ({
+          sessionId: s.sessionId,
+          platform: s.platform,
+          status: s.status
+        }));
+        let health: unknown;
+        try {
+          health = typeof this.bot.health === "function" ? this.bot.health() : undefined;
+        } catch {}
+        let metrics: unknown;
+        try {
+          metrics = typeof this.bot.metrics === "function" ? this.bot.metrics() : undefined;
+        } catch {}
+        send(
+          jsonResponse(200, {
+            ok: true,
+            sessions,
+            ...(health !== undefined ? { health } : {}),
+            ...(metrics !== undefined ? { metrics } : {})
+          })
+        );
+        return;
+      }
       let metrics: unknown = {};
       try {
         metrics = typeof this.bot.metrics === "function" ? this.bot.metrics() : {};
@@ -234,14 +300,25 @@ export class WebhookServer {
       });
     });
     this.server = server;
-    await new Promise<void>((resolve, reject) => {
-      const onError = (err: Error) => reject(err);
-      server.once("error", onError);
-      server.listen(p, h, () => {
-        server.off("error", onError);
-        resolve();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (err: Error) => reject(err);
+        server.once("error", onError);
+        server.listen(p, h, () => {
+          server.off("error", onError);
+          resolve();
+        });
       });
-    });
+    } catch (e) {
+      // A failed bind (e.g. EADDRINUSE/invalid host) must not leave the
+      // server marked as listening, otherwise a retry throws "already
+      // listening" forever.
+      if (this.server === server) this.server = null;
+      try {
+        server.close();
+      } catch {}
+      throw e;
+    }
     const addr = server.address();
     const actualPort = addr && typeof addr === "object" ? addr.port : p;
     return { port: actualPort, host: h, basePath: this.basePath };

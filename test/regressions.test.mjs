@@ -11,6 +11,7 @@ const wa = sdk.sdk.whatsapp;
 const tg = sdk.sdk.telegram;
 const dc = sdk.sdk.discord;
 const { serializeM } = require("../dist/cjs/lib/serialize.js");
+const { Connection } = require("../dist/cjs/lib/connection.js");
 const { TelegramAdapter } = require("../dist/cjs/sdk/adapters/telegram.js");
 const { DiscordAdapter } = require("../dist/cjs/sdk/adapters/discord.js");
 const { WhatsAppAdapter } = require("../dist/cjs/sdk/adapters/whatsapp.js");
@@ -30,6 +31,25 @@ describe("package root exports", () => {
     assert.equal(typeof sdk.createSessionManager, "function");
     assert.equal(typeof sdk.CommandRegistry, "function");
     assert.equal(sdk.loadConfig().prefix, ".");
+  });
+
+  it("uses the guarded fetch implementation through legacy Function exports", async () => {
+    const original = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(null, {
+        status: 302,
+        headers: { location: "http://127.0.0.1/secret" }
+      });
+    };
+    try {
+      await assert.rejects(() => sdk.Function.fetchUrl("https://start.example/x"), /redirected to a private/);
+      assert.equal(calls, 1);
+      assert.match(sdk.Function.makeId(Infinity), /^[A-Za-z0-9]{8}$/);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });
 
@@ -369,6 +389,37 @@ describe("adapter message normalization", () => {
     assert.equal(msgs[0].sender.name, "User Name");
     assert.equal(msgs[0].message.text, "!ping");
     await adapter.destroy();
+  });
+
+  it("wraps plain-string WhatsApp payloads and rejects sends while disconnected", async () => {
+    const conn = new Connection({ plugins_dir: "./nope" });
+    const calls = [];
+    conn.sock = {
+      sendMessage: async (...args) => {
+        calls.push(args);
+        return { key: { id: "ok" } };
+      }
+    };
+    await conn.sendMessage("1@s.whatsapp.net", "hello");
+    await conn.sendMessage("1@s.whatsapp.net", { text: "object" });
+    assert.deepEqual(calls[0][1], { text: "hello" });
+    assert.deepEqual(calls[1][1], { text: "object" });
+
+    const helperCalls = [];
+    await wa.send(
+      {
+        sendMessage: async (...args) => {
+          helperCalls.push(args);
+          return { ok: true };
+        }
+      },
+      "2@s.whatsapp.net",
+      "helper text"
+    );
+    assert.deepEqual(helperCalls[0][1], { text: "helper text" });
+
+    const idle = new Connection({ plugins_dir: "./nope" });
+    await assert.rejects(() => idle.sendMessage("1@s.whatsapp.net", "hello"), /not connected/);
   });
 
   it("WhatsAppAdapter normalizes serialized imports", async () => {

@@ -232,9 +232,14 @@ export function normalizeContent(content: unknown, platform: string): Normalized
   const fmt = platform as MarkdownFormat;
   let text = "";
   let formattedMarkdown = false;
+  const rawMarkdown = platform === "telegram" && content.parseMode === "none";
   if (typeof content.markdown === "string") {
-    text = formatMarkdown(content.markdown, fmt);
-    formattedMarkdown = true;
+    if (rawMarkdown) {
+      text = content.markdown;
+    } else {
+      text = formatMarkdown(content.markdown, fmt);
+      formattedMarkdown = true;
+    }
   } else if (typeof content.text === "string") {
     text = content.text;
   }
@@ -331,16 +336,19 @@ export function buildTelegramContent(chatId: string, c: NormalizedContent): Tele
   }
   const caption = c.caption && fallback && !c.text ? c.caption + "\n\n" + fallback : c.caption;
   if (c.poll) {
+    const pollExtra: Record<string, unknown> = {
+      ...extra,
+      is_anonymous: c.poll.anonymous !== false,
+      allows_multiple_answers: !!c.poll.multiple
+    };
+    // Telegram's sendPoll has no top-level parse_mode parameter.
+    delete pollExtra.parse_mode;
     return {
       method: "sendPoll",
       chatId,
       question: c.poll.question,
       options: c.poll.options,
-      extra: {
-        ...extra,
-        is_anonymous: c.poll.anonymous !== false,
-        allows_multiple_answers: !!c.poll.multiple
-      }
+      extra: pollExtra
     };
   }
   if (c.media) {

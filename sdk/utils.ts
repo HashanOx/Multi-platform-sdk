@@ -11,7 +11,8 @@ export function uuid(): string {
 }
 
 export function makeId(len?: number): string {
-  const n = len || 8;
+  const raw = Number(len);
+  const n = Number.isFinite(raw) && raw > 0 ? Math.min(Math.floor(raw), 1024) : 8;
   const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
   let out = "";
   for (let i = 0; i < n; i++) out += chars[Math.floor(Math.random() * chars.length)];
@@ -58,6 +59,8 @@ function isBlockedUrl(url: string): boolean {
   }
 }
 
+const MAX_REDIRECTS = 5;
+
 /** Guarded HTTP(S) fetch: blocks private/internal hosts, caps body at 50 MB and supports timeouts. */
 export async function fetchUrl(url: string, opts: RequestInit = {}): Promise<Response> {
   if (isBlockedUrl(url))
@@ -72,7 +75,41 @@ export async function fetchUrl(url: string, opts: RequestInit = {}): Promise<Res
       callerSignal && typeof (AbortSignal as any).any === "function"
         ? (AbortSignal as any).any([controller.signal, callerSignal])
         : controller.signal;
-    const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, ...fetchOpts, signal });
+    const baseInit: RequestInit = { headers: { "User-Agent": "Mozilla/5.0" }, ...fetchOpts };
+    let currentUrl = url;
+    let res: Response;
+    let redirects = 0;
+    // Follow redirects manually so every hop is validated before any request
+    // is made to it. Native `redirect: "follow"` would connect to an internal
+    // redirect target first and only reveal `res.url` afterwards.
+    for (;;) {
+      res = await fetch(currentUrl, { ...baseInit, redirect: "manual", signal });
+      const status = res.status;
+      if (status < 300 || status > 399) break;
+      if (![301, 302, 303, 307, 308].includes(status)) break;
+      const location = res.headers.get("location");
+      if (!location) throw new Error("Fetch failed: redirect without Location header");
+      if (redirects >= MAX_REDIRECTS) throw new Error("Fetch failed: too many redirects");
+      let nextUrl: string;
+      try {
+        nextUrl = new URL(location, currentUrl).toString();
+      } catch {
+        throw new Error("Fetch failed: invalid redirect URL");
+      }
+      if (isBlockedUrl(nextUrl)) {
+        throw new Error("Fetch blocked: redirected to a private/internal address.");
+      }
+      try {
+        await res.body?.cancel();
+      } catch {}
+      redirects += 1;
+      const method = String(baseInit.method || "GET").toUpperCase();
+      if (status === 303 || ((status === 301 || status === 302) && method === "POST")) {
+        baseInit.method = "GET";
+        delete baseInit.body;
+      }
+      currentUrl = nextUrl;
+    }
     if (res.url && isBlockedUrl(res.url))
       throw new Error("Fetch blocked: redirected to a private/internal address.");
     if (!res.ok) throw new Error("Fetch failed: HTTP " + res.status);

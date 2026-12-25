@@ -316,7 +316,16 @@ export class BroadcastEngine extends EventEmitter {
     try {
       if (!fs.existsSync(file)) return null;
       const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Checkpoint;
-      if (!raw || typeof raw !== "object" || typeof raw.completed !== "object") return null;
+      if (
+        !raw ||
+        typeof raw !== "object" ||
+        Array.isArray(raw) ||
+        !raw.completed ||
+        typeof raw.completed !== "object" ||
+        Array.isArray(raw.completed)
+      ) {
+        return null;
+      }
       if (!resume) return null;
       return raw;
     } catch {
@@ -348,10 +357,14 @@ export class BroadcastEngine extends EventEmitter {
   ): Promise<BroadcastResult> {
     const startedAt = Date.now();
     const opts: BroadcastOptions = { ...this.opts, ...overrides };
-    const rate = opts.ratePerSecond ?? 5;
-    const maxRetries = Math.max(0, opts.maxRetries ?? 2);
-    const retryDelayMs = Math.max(0, opts.retryDelayMs ?? 500);
-    const concurrency = Math.min(50, Math.max(1, Math.trunc(opts.concurrency ?? 1)));
+    const finite = (value: unknown, fallback: number): number => {
+      const n = Number(value);
+      return Number.isFinite(n) ? n : fallback;
+    };
+    const rate = Math.max(0, finite(opts.ratePerSecond ?? 5, 5));
+    const maxRetries = Math.max(0, Math.trunc(finite(opts.maxRetries ?? 2, 2)));
+    const retryDelayMs = Math.max(0, finite(opts.retryDelayMs ?? 500, 500));
+    const concurrency = Math.min(50, Math.max(1, Math.trunc(finite(opts.concurrency ?? 1, 1))));
     const jobId = opts.jobId || `job-${startedAt}-${Math.random().toString(36).slice(2, 8)}`;
 
     // Dedupe recipients, keeping their order.

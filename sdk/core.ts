@@ -315,17 +315,29 @@ export interface LevelStats {
 }
 
 export function levelStats(xp: unknown): LevelStats {
-  const total = Math.max(0, Math.floor(Number(xp) || 0));
+  const raw = Number(xp);
+  const total = Number.isFinite(raw) ? Math.max(0, Math.floor(raw)) : 0;
   let level = 0;
-  while (xpForLevel(level + 1) <= total) level++;
+  if (total > 0) {
+    // Invert xpForLevel(n) = 50n(n+1) so non-finite/huge inputs cannot make
+    // the linear scan loop forever.
+    const estimate = Math.floor((Math.sqrt(1 + total / 12.5) - 1) / 2);
+    if (Number.isFinite(estimate) && estimate > 0) {
+      level = estimate;
+      if (Number.isSafeInteger(total)) {
+        while (xpForLevel(level + 1) <= total) level++;
+        while (level > 0 && xpForLevel(level) > total) level--;
+      }
+    }
+  }
   const cur = xpForLevel(level);
   const next = xpForLevel(level + 1);
   return {
     level,
-    role: role(level),
-    curXp: total - cur,
-    nextXp: next - cur,
-    progress: next > cur ? (total - cur) / (next - cur) : 1
+    role: role(level > 1076 ? 1076 : level),
+    curXp: Math.max(0, total - cur),
+    nextXp: Math.max(0, next - cur),
+    progress: next > cur ? Math.min(1, Math.max(0, (total - cur) / (next - cur))) : 1
   };
 }
 

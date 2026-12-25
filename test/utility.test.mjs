@@ -46,6 +46,9 @@ describe("core utility parity", () => {
     assert.equal(root.role(100).name, "Cleric V");
     assert.equal(root.xpForLevel(2), 300);
     assert.equal(root.levelStats(150).level, 1);
+    assert.equal(root.levelStats(Infinity).level, 0);
+    assert.equal(root.levelStats(Number.MAX_VALUE).level > 0, true);
+    assert.ok(Number.isFinite(root.levelStats(Number.MAX_VALUE).level));
     assert.equal(typeof root.example(".", "ping", "bot"), "string");
     assert.equal(typeof root.toDate(1000), "string");
     assert.equal(typeof root.timeReverse(1000), "string");
@@ -91,6 +94,9 @@ describe("core utility parity", () => {
     assert.equal(root.text.stripMd("**bold**"), "bold");
     const split = root.text.splitSmart("line\n".repeat(50), 40);
     assert.ok(split.length > 1);
+    assert.deepEqual(root.text.splitSmart("abc", -1), ["abc"]);
+    assert.deepEqual(root.telegram.chop("abc", -1), ["abc"]);
+    assert.deepEqual(root.discord.chop("abc", -1), ["abc"]);
   });
 
   it("covers menu collection, rendering and pagination", () => {
@@ -184,6 +190,7 @@ describe("core utility parity", () => {
     assert.equal(delayed, true);
     assert.match(root.uuid(), /^[0-9a-f-]{36}$/);
     assert.match(root.makeId(12), /^[A-Za-z0-9]{12}$/);
+    assert.match(root.makeId(Infinity), /^[A-Za-z0-9]{8}$/);
 
     await assert.rejects(root.fetchUrl("ftp://example.com/x"), /Fetch blocked/);
     await assert.rejects(root.fetchUrl("http://127.0.0.1/x"), /Fetch blocked/);
@@ -195,5 +202,59 @@ describe("core utility parity", () => {
     const fromPath = await root.getFile(file);
     assert.equal(fromPath.data.toString(), "hello");
     await assert.rejects(root.getFile(123), /unsupported source/);
+  });
+
+  it("validates each fetchUrl redirect hop before following it", async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      let calls = [];
+      globalThis.fetch = async (url, opts = {}) => {
+        calls.push({ url: String(url), redirect: opts.redirect });
+        if (String(url).startsWith("https://start.example/")) {
+          return new Response(null, {
+            status: 302,
+            headers: { location: "http://127.0.0.1/secret" }
+          });
+        }
+        return new Response("secret", { status: 200 });
+      };
+      await assert.rejects(root.fetchUrl("https://start.example/x"), /redirected to a private/);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].redirect, "manual");
+
+      calls = [];
+      globalThis.fetch = async (url, opts = {}) => {
+        calls.push({ url: String(url), redirect: opts.redirect });
+        if (String(url).startsWith("https://start.example/")) {
+          return new Response(null, {
+            status: 302,
+            headers: { location: "https://final.example/data" }
+          });
+        }
+        return new Response("ok", { status: 200 });
+      };
+      const res = await root.fetchUrl("https://start.example/x");
+      assert.equal(await res.text(), "ok");
+      assert.deepEqual(
+        calls.map((c) => c.url),
+        ["https://start.example/x", "https://final.example/data"]
+      );
+      assert.ok(calls.every((c) => c.redirect === "manual"));
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("matches NO_PROXY entries by host boundary, not substrings", () => {
+    const original = process.env.NO_PROXY;
+    try {
+      process.env.NO_PROXY = "example.com";
+      assert.equal(root.proxy.shouldProxy("https://api.example.com/x"), false);
+      assert.equal(root.proxy.shouldProxy("https://example.com/x"), false);
+      assert.equal(root.proxy.shouldProxy("https://notexample.com/x"), true);
+    } finally {
+      if (original === undefined) delete process.env.NO_PROXY;
+      else process.env.NO_PROXY = original;
+    }
   });
 });

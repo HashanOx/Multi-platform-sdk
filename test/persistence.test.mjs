@@ -165,6 +165,17 @@ describe("Scheduler persistence", () => {
     assert.throws(() => scheduler.schedule("nobody", "* * * * *"), /No handler/);
   });
 
+  it("clears stale persisted metadata when a live job is rescheduled without persistence", async () => {
+    const dir = tmpDir();
+    const store = await PersistentStore.open({ url: path.join(dir, "scheduler.json") });
+    scheduler.attachStore(store);
+    scheduler.registerHandler("tmpjob", () => {});
+    scheduler.schedule("tmpjob", "0 9 * * *", undefined, { persist: true });
+    assert.deepEqual(scheduler.persisted(), ["tmpjob"]);
+    scheduler.schedule("tmpjob", "0 10 * * *", undefined, { persist: false });
+    assert.deepEqual(scheduler.persisted(), []);
+  });
+
   it("createScheduler attaches a store and auto-restores", async () => {
     const dir = tmpDir();
     const file = path.join(dir, "scheduler.json");

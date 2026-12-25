@@ -244,7 +244,15 @@ describe("custom platform adapters", () => {
   it("recovers custom platform sessions only when the adapter is registered", async () => {
     const dir = tmpDir();
     const m1 = createSessionManager({ dir, customPlatforms: { slack: slackFactory() } });
-    await m1.add({ platform: "slack", accountId: "recover1", token: "tok" });
+    await m1.add({
+      platform: "slack",
+      accountId: "recover1",
+      token: "tok",
+      workspace: "W1",
+      signingSecret: "S1",
+      nested: { team: "T1" },
+      callback: () => "ignored"
+    });
     await m1.shutdown();
 
     const m2 = createSessionManager({ dir });
@@ -257,6 +265,12 @@ describe("custom platform adapters", () => {
     const rec = await m3.recover();
     assert.deepEqual(rec.recovered, ["slack:recover1"]);
     assert.equal(m3.getStatus("slack:recover1"), "online");
+    const recovered = m3.getSession("slack:recover1");
+    assert.equal(recovered.opts.token, "tok");
+    assert.equal(recovered.opts.workspace, "W1");
+    assert.equal(recovered.opts.signingSecret, "S1");
+    assert.deepEqual(recovered.opts.nested, { team: "T1" });
+    assert.equal(recovered.opts.callback, undefined);
   });
 
   it("routes custom platform webhooks through WebhookServer", async () => {

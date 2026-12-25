@@ -1,4 +1,5 @@
 import { need } from "../sdk/loader.js";
+import { fetchUrl } from "../sdk/utils.js";
 
 function sharpLib(): any {
   return need("sharp");
@@ -48,11 +49,9 @@ const MAX_AVATAR_SIZE = 10 * 1024 * 1024; // 10 MB
 async function fetchAvatar(url?: string, size = 260): Promise<Buffer | null> {
   if (!url) return null;
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
-    const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, signal: controller.signal });
-    clearTimeout(timer);
-    if (!res.ok) return null;
+    // Use the guarded fetch (blocks private hosts and validates redirect hops)
+    // with its own timeout cleanup, instead of raw fetch().
+    const res = await fetchUrl(url, { timeout: 15000 } as RequestInit);
     const ct = res.headers.get("content-type") || "";
     if (!ct.startsWith("image/")) return null;
     const contentLength = res.headers.get("content-length");
@@ -60,17 +59,22 @@ async function fetchAvatar(url?: string, size = 260): Promise<Buffer | null> {
     const chunks: Uint8Array[] = [];
     let total = 0;
     const reader = res.body?.getReader();
-    if (!reader) return null;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        total += value.length;
-        if (total > MAX_AVATAR_SIZE) return null;
-        chunks.push(value);
+    let buf: Buffer;
+    if (!reader) {
+      buf = Buffer.from(await res.arrayBuffer());
+    } else {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          total += value.length;
+          if (total > MAX_AVATAR_SIZE) return null;
+          chunks.push(value);
+        }
       }
+      buf = Buffer.concat(chunks.map((c) => new Uint8Array(c)));
     }
-    const buf = Buffer.concat(chunks.map((c) => new Uint8Array(c)));
+    if (buf.length > MAX_AVATAR_SIZE) return null;
     const circled = await sharpLib()(buf)
       .resize(size, size, { fit: "cover" })
       .composite([

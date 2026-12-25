@@ -52,6 +52,10 @@ export class CommandLoader {
   setDir(dir: string): void {
     for (const file of [...this.loaded.keys()]) this.unloadFile(file);
     this.dir = path.resolve(dir);
+    if (this.watcher) {
+      this.stopWatch();
+      if (this.watch) this.startWatch();
+    }
   }
 
   /** Reload everything from disk, replacing already-loaded categories. */
@@ -139,17 +143,30 @@ export class CommandLoader {
     if (!parsed) return null;
     let names: string[];
     if (parsed.isCategory) {
+      const before = new Set(
+        this.registry.listCommands().map((c) => String(c.name).toLowerCase())
+      );
       this.registry.registerCategory({
         category: parsed.category,
         ...(parsed.description ? { description: parsed.description } : {}),
         commands: parsed.commands
       });
-      names = parsed.commands.map((c) => String(c.name));
+      const added = new Set<string>();
+      names = [];
+      for (const c of parsed.commands) {
+        if (!c || !c.name) continue;
+        const key = String(c.name).toLowerCase();
+        if (before.has(key) || added.has(key) || !this.registry.has(c.name)) continue;
+        added.add(key);
+        names.push(String(c.name));
+      }
+      if (!names.length) return null;
     } else {
       names = [];
       for (const command of parsed.commands) {
         if (!command || !command.name) continue;
-        if (!this.registry.has(command.name)) this.registry.register(command, parsed.category);
+        if (this.registry.has(command.name)) continue;
+        this.registry.register(command, parsed.category);
         names.push(String(command.name));
       }
       if (!names.length) return null;

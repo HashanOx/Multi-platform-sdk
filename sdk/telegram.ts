@@ -15,7 +15,8 @@ export function Esc(text: unknown): string {
 
 export function chop(text: unknown, max?: number): string[] {
   let s = String(text == null ? "" : text);
-  const m = max || 3900;
+  const raw = Number(max);
+  const m = raw === Infinity ? Infinity : Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 3900;
   if (!s) return [];
   const out: string[] = [];
   while (s.length > m) {
@@ -106,7 +107,8 @@ export function keyboard(rows: (string[] | { text: string; callback_data: string
 
 export async function sendRetry<T>(fn: () => Promise<T>, tries?: number): Promise<T> {
   let last: unknown = null;
-  const n = tries || 3;
+  const rawTries = Number(tries);
+  const n = Number.isFinite(rawTries) && rawTries > 0 ? Math.max(1, Math.floor(rawTries)) : 3;
   for (let i = 1; i <= n; i++) {
     try {
       return await fn();

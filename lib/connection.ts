@@ -681,10 +681,19 @@ export class Connection extends EventEmitter {
   }
 
   async sendMessage(jid: string, content: unknown, options?: unknown): Promise<unknown> {
-    return this.sock.sendMessage(jid, content, (options || {}) as object);
+    if (!this.sock || typeof this.sock.sendMessage !== "function") {
+      throw new Error("WhatsApp not connected");
+    }
+    // Baileys expects a content object; a bare string throws when it checks
+    // message properties. Normalize string input to `{ text }`.
+    const payload = typeof content === "string" ? { text: content } : content;
+    return this.sock.sendMessage(jid, payload, (options || {}) as object);
   }
 
   async reply(jid: string, text: unknown, quoted?: unknown): Promise<unknown> {
+    if (!this.sock || typeof this.sock.reply !== "function") {
+      throw new Error("WhatsApp not connected");
+    }
     return this.sock.reply(jid, text, quoted);
   }
 
@@ -715,7 +724,11 @@ export class Connection extends EventEmitter {
   }
 
   async groupStatus(jid: string, content: unknown): Promise<unknown> {
-    return this.sock.sendMessage("status@broadcast", content, {});
+    if (!this.sock || typeof this.sock.sendMessage !== "function") {
+      throw new Error("WhatsApp not connected");
+    }
+    const payload = typeof content === "string" ? { text: content } : content;
+    return this.sock.sendMessage("status@broadcast", payload, {});
   }
 
   async sendReact(jid: string, key: unknown, emoji?: string): Promise<unknown> {

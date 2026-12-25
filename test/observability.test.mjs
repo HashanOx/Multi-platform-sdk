@@ -154,10 +154,16 @@ describe("Bot observability", () => {
     bots.push(tb);
     tb.command("ping", { execute: async () => "pong" });
     await tb.send("!ping");
-    const info = await tb.bot.startWebhookServer({ port: 0, host: "127.0.0.1", basePath: "/webhooks" });
+    const info = await tb.bot.startWebhookServer({
+      port: 0,
+      host: "127.0.0.1",
+      basePath: "/webhooks",
+      monitoringToken: "obs-secret"
+    });
     const base = `http://127.0.0.1:${info.port}${info.basePath}`;
+    const auth = { headers: { authorization: "Bearer obs-secret" } };
 
-    const healthRes = await fetch(`${base}/health`);
+    const healthRes = await fetch(`${base}/health`, auth);
     assert.equal(healthRes.status, 200);
     const health = await healthRes.json();
     assert.equal(health.ok, true);
@@ -166,7 +172,7 @@ describe("Bot observability", () => {
     assert.equal(health.health.version, SDK_VERSION);
     assert.equal(health.metrics.messagesReceived, 1);
 
-    const metricsRes = await fetch(`${base}/metrics`);
+    const metricsRes = await fetch(`${base}/metrics`, auth);
     assert.equal(metricsRes.status, 200);
     const metrics = await metricsRes.json();
     assert.equal(metrics.ok, true);

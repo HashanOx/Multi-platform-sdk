@@ -13,6 +13,11 @@ export interface StoreOptions {
   name?: string;
   /** Optional pre-built driver (advanced). */
   driver?: DatabaseDriver;
+  /**
+   * Called when a background write fails. `flush()` and `close()` also reject
+   * with the last write error so callers can handle it synchronously.
+   */
+  onError?: (error: unknown) => void;
 }
 
 /**
@@ -28,11 +33,19 @@ export class PersistentStore {
   private driver?: DatabaseDriver;
   private saveChain: Promise<void> = Promise.resolve();
   private closed = false;
+  private writeError: unknown = null;
+  private readonly onError?: (error: unknown) => void;
 
-  constructor(driver?: DatabaseDriver, initial: Record<string, unknown> = {}, name = "store") {
+  constructor(
+    driver?: DatabaseDriver,
+    initial: Record<string, unknown> = {},
+    name = "store",
+    onError?: (error: unknown) => void
+  ) {
     this.driver = driver;
     this.data = { ...initial };
     this.name = name;
+    this.onError = onError;
   }
 
   /** Open (and load) a store from a file path or database URL. */
@@ -51,7 +64,7 @@ export class PersistentStore {
     } catch (e: any) {
       if (e && e.code !== "ENOENT") throw e;
     }
-    return new PersistentStore(driver, initial, name);
+    return new PersistentStore(driver, initial, name, opts.onError);
   }
 
   get<T = unknown>(key: string): T | undefined {
@@ -86,26 +99,42 @@ export class PersistentStore {
     return { ...this.data };
   }
 
-  /** Resolves when all queued writes have completed. */
+  /** Resolves when all queued writes have completed; rejects if the latest write failed. */
   async flush(): Promise<void> {
     await this.saveChain;
+    if (this.writeError !== null) throw this.writeError;
   }
 
   private persist(): void {
     if (this.closed || !this.driver) return;
+    const driver = this.driver;
     const run = async () => {
-      await this.driver!.save({ ...this.data });
+      try {
+        await driver.save({ ...this.data });
+        this.writeError = null;
+      } catch (error) {
+        this.writeError = error;
+        try {
+          this.onError?.(error);
+        } catch {}
+      }
     };
-    this.saveChain = this.saveChain.then(run, run).catch(() => {});
+    this.saveChain = this.saveChain.then(run, run);
   }
 
-  /** Flush pending writes and release the driver. */
+  /** Flush pending writes and release the driver. Rejects if a write failed. */
   async close(): Promise<void> {
-    await this.flush();
+    let failed: unknown = null;
+    try {
+      await this.flush();
+    } catch (error) {
+      failed = error;
+    }
     this.closed = true;
     try {
       await this.driver?.close?.();
     } catch {}
+    if (failed !== null) throw failed;
   }
 }
 

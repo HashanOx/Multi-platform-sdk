@@ -69,7 +69,8 @@ interface ReplyMessage {
 }
 
 export function generateCaptcha(length?: number): string {
-  const len = Number(length) > 0 ? Number(length) : 6;
+  const raw = Number(length);
+  const len = Number.isFinite(raw) && raw > 0 ? Math.min(Math.ceil(raw), 1024) : 6;
   const max = Math.floor(256 / UNIQUE_CHARS.length) * UNIQUE_CHARS.length;
   let code = "";
   while (code.length < len) {

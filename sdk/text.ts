@@ -81,7 +81,8 @@ export function sanitize(src: unknown): string {
 
 export function splitSmart(text: unknown, max?: number): string[] {
   const s = String(text == null ? "" : text);
-  const m = max || 1900;
+  const raw = Number(max);
+  const m = raw === Infinity ? Infinity : Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 1900;
   if (s.length <= m) return [s];
   const parts: string[] = [];
   const lines = s.split("\n");

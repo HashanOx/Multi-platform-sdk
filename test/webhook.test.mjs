@@ -68,16 +68,32 @@ function signDiscord(privateKey, body, ts) {
 describe("verifyDiscordSignature", () => {
   it("accepts a valid signature and rejects tampering", () => {
     const { publicKeyHex, privateKey } = makeDiscordKeys();
+    const now = 1_700_000_000_000;
     const ts = "1700000000";
     const body = JSON.stringify({ type: 1 });
     const sig = signDiscord(privateKey, body, ts);
-    assert.equal(verifyDiscordSignature(publicKeyHex, sig, ts, body), true);
-    assert.equal(verifyDiscordSignature(publicKeyHex, sig, ts, body + " "), false);
-    assert.equal(verifyDiscordSignature(publicKeyHex, sig, "1700000001", body), false);
+    assert.equal(verifyDiscordSignature(publicKeyHex, sig, ts, body, { now }), true);
+    assert.equal(verifyDiscordSignature(publicKeyHex, sig, ts, body + " ", { now }), false);
+    assert.equal(verifyDiscordSignature(publicKeyHex, sig, "1700000001", body, { now }), false);
     const other = makeDiscordKeys().publicKeyHex;
-    assert.equal(verifyDiscordSignature(other, sig, ts, body), false);
-    assert.equal(verifyDiscordSignature("", sig, ts, body), false);
-    assert.equal(verifyDiscordSignature(publicKeyHex, "zz", ts, body), false);
+    assert.equal(verifyDiscordSignature(other, sig, ts, body, { now }), false);
+    assert.equal(verifyDiscordSignature("", sig, ts, body, { now }), false);
+    assert.equal(verifyDiscordSignature(publicKeyHex, "zz", ts, body, { now }), false);
+  });
+
+  it("rejects stale, future and malformed timestamps", () => {
+    const { publicKeyHex, privateKey } = makeDiscordKeys();
+    const baseMs = 1_700_000_000_000;
+    const ts = "1700000000";
+    const body = JSON.stringify({ type: 1 });
+    const sig = signDiscord(privateKey, body, ts);
+    assert.equal(verifyDiscordSignature(publicKeyHex, sig, ts, body, { now: baseMs + 300_001 }), false);
+    assert.equal(verifyDiscordSignature(publicKeyHex, sig, ts, body, { now: baseMs - 300_001 }), false);
+    assert.equal(verifyDiscordSignature(publicKeyHex, sig, ts, body, { now: baseMs + 299_000 }), true);
+    assert.equal(verifyDiscordSignature(publicKeyHex, sig, ts, body, { now: baseMs, maxAgeMs: 0 }), true);
+    assert.equal(verifyDiscordSignature(publicKeyHex, sig, ts, body, { now: baseMs, maxAgeMs: -1 }), false);
+    assert.equal(verifyDiscordSignature(publicKeyHex, sig, "not-a-timestamp", body, { now: baseMs }), false);
+    assert.equal(verifyDiscordSignature(publicKeyHex, sig, "0", body, { now: baseMs }), false);
   });
 });
 
@@ -165,7 +181,7 @@ describe("DiscordAdapter webhook mode", () => {
     assert.ok(adapter.getCapabilities().includes("webhook"));
     assert.ok(adapter.getCapabilities().includes("interactions"));
 
-    const ts = "1700000000";
+    const ts = String(Math.floor(Date.now() / 1000));
     const pingBody = JSON.stringify({ type: 1 });
     const ping = await adapter.handleWebhook({
       body: pingBody,
@@ -173,6 +189,16 @@ describe("DiscordAdapter webhook mode", () => {
     });
     assert.equal(ping.status, 200);
     assert.deepEqual(ping.body, { type: 1 });
+
+    const staleTs = String(Math.floor(Date.now() / 1000) - 3600);
+    const stale = await adapter.handleWebhook({
+      body: pingBody,
+      headers: {
+        "x-signature-ed25519": signDiscord(privateKey, pingBody, staleTs),
+        "x-signature-timestamp": staleTs
+      }
+    });
+    assert.equal(stale.status, 401);
 
     const unsigned = await adapter.handleWebhook({
       body: pingBody,
@@ -282,12 +308,20 @@ describe("WebhookServer + AkanoBot integration", () => {
     await bot.start("telegram:main");
     assert.equal(bot.getStatus("telegram:main"), "online");
 
-    const info = await bot.startWebhookServer({ port: 0, host: "127.0.0.1", basePath: "/webhooks" });
+    const info = await bot.startWebhookServer({
+      port: 0,
+      host: "127.0.0.1",
+      basePath: "/webhooks",
+      monitoringToken: "monitor-secret"
+    });
     const base = `http://127.0.0.1:${info.port}${info.basePath}`;
 
     const health = await fetch(`${base}/health`);
-    assert.equal(health.status, 200);
-    const healthJson = await health.json();
+    assert.equal(health.status, 401);
+    assert.equal(health.headers.get("www-authenticate"), "Bearer");
+    const healthJson = await (
+      await fetch(`${base}/health`, { headers: { authorization: "Bearer monitor-secret" } })
+    ).json();
     assert.equal(healthJson.ok, true);
     assert.ok(healthJson.sessions.some((s) => s.sessionId === "telegram:main"));
 
@@ -361,7 +395,7 @@ describe("WebhookServer + AkanoBot integration", () => {
     await bot.start("discord:main");
     assert.equal(bot.getStatus("discord:main"), "online");
 
-    const ts = "1700000000";
+    const ts = String(Math.floor(Date.now() / 1000));
     const payload = {
       id: "i1",
       application_id: "app1",
@@ -392,6 +426,45 @@ describe("WebhookServer + AkanoBot integration", () => {
     assert.deepEqual(executed.args, ["there"]);
   });
 
+  it("protects health and metrics by default and supports monitoring auth", async () => {
+    const bot = createBot({ sessions: { dir: newSessionsDir() } });
+    botsToClose.push(bot);
+
+    let info = await bot.startWebhookServer({ port: 0, host: "127.0.0.1" });
+    let base = `http://127.0.0.1:${info.port}${info.basePath}`;
+    let res = await fetch(`${base}/health`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { ok: true });
+    res = await fetch(`${base}/metrics`);
+    assert.equal(res.status, 404);
+    await bot.closeWebhookServer();
+
+    info = await bot.startWebhookServer({ port: 0, host: "127.0.0.1", monitoringToken: "mon-secret" });
+    base = `http://127.0.0.1:${info.port}${info.basePath}`;
+    assert.equal((await fetch(`${base}/health`)).status, 401);
+    assert.equal(
+      (await fetch(`${base}/metrics`, { headers: { authorization: "Bearer wrong" } })).status,
+      401
+    );
+    const authHealth = await fetch(`${base}/health`, {
+      headers: { authorization: "Bearer mon-secret" }
+    });
+    assert.equal(authHealth.status, 200);
+    assert.ok(Array.isArray((await authHealth.json()).sessions));
+    const authMetrics = await fetch(`${base}/metrics`, {
+      headers: { "x-monitoring-token": "mon-secret" }
+    });
+    assert.equal(authMetrics.status, 200);
+    assert.equal((await authMetrics.json()).ok, true);
+    await bot.closeWebhookServer();
+
+    info = await bot.startWebhookServer({ port: 0, host: "127.0.0.1", allowPublicMonitoring: true });
+    base = `http://127.0.0.1:${info.port}${info.basePath}`;
+    assert.equal((await fetch(`${base}/health`)).status, 200);
+    assert.equal((await fetch(`${base}/metrics`)).status, 200);
+    await bot.closeWebhookServer();
+  });
+
   it("WebhookServer.handleRequest returns 404 for unknown routes", async () => {
     const bot = createBot({ sessions: { dir: newSessionsDir() } });
     botsToClose.push(bot);
@@ -404,5 +477,32 @@ describe("WebhookServer + AkanoBot integration", () => {
     });
     assert.equal(res.status, 404);
     assert.ok(server instanceof WebhookServer);
+  });
+
+  it("clears failed listen state so WebhookServer and bot can retry", async () => {
+    const bot = createBot({ sessions: { dir: newSessionsDir() } });
+    botsToClose.push(bot);
+    const blocker = createWebhookServer(bot, { basePath: "/webhooks" });
+    const blocker2 = createWebhookServer(bot, { basePath: "/webhooks" });
+    try {
+      const taken = await blocker.listen(0, "127.0.0.1");
+      const server = createWebhookServer(bot, { basePath: "/webhooks" });
+      await assert.rejects(() => server.listen(taken.port, "127.0.0.1"), /EADDRINUSE/);
+      const info = await server.listen(0, "127.0.0.1");
+      assert.ok(info.port > 0);
+      await server.close();
+
+      const taken2 = await blocker2.listen(0, "127.0.0.1");
+      await assert.rejects(
+        () => bot.startWebhookServer({ port: taken2.port, host: "127.0.0.1" }),
+        /EADDRINUSE/
+      );
+      const started = await bot.startWebhookServer({ port: 0, host: "127.0.0.1" });
+      assert.ok(started.port > 0);
+      await bot.closeWebhookServer();
+    } finally {
+      await blocker.close().catch(() => {});
+      await blocker2.close().catch(() => {});
+    }
   });
 });

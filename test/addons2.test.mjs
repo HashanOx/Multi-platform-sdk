@@ -136,6 +136,24 @@ describe("cards", () => {
     assert.ok(isPng(await sdk.cards.goodbye("Bo", "Grup", 10)));
   });
 
+  it("does not fetch private avatar URLs", async () => {
+    const original = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls += 1;
+      return new Response(null, { status: 200 });
+    };
+    try {
+      const png = await sdk.cards.welcome("Bo", "Grup", 10, {
+        avatarUrl: "http://127.0.0.1/avatar.png"
+      });
+      assert.ok(isPng(png));
+      assert.equal(calls, 0);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
   it("profile + levelup + certificate render", async () => {
     assert.ok(
       isPng(

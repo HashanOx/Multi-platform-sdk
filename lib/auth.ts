@@ -50,9 +50,13 @@ export async function createAuthState(
 
   let raw: any;
   try {
-    raw = (await database.fetch().catch(() => ({}))) || {};
-  } catch {
-    raw = {};
+    raw = (await database.fetch()) || {};
+  } catch (e: any) {
+    // A missing JSON file is handled by the driver (returns {}); anything
+    // else (corrupt file/read error) must surface instead of being treated
+    // as "no creds" and overwriting the existing auth state.
+    if (e && e.code === "ENOENT") raw = {};
+    else throw e;
   }
 
   // Encrypted payloads look like { encrypted: "<enc:v1:...>" }; plaintext ones

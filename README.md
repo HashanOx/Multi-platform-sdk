@@ -606,8 +606,10 @@ await bot.start("discord:main")
   pre-parsed `command: { name, args }` — the command registry runs them without
   a prefix, and `ctx.reply(...)` / `ctx.edit(...)` answer through the
   interaction webhook (`@original` first, followups after).
-- Signatures are verified with Ed25519 (`verifyDiscordSignature`); unsigned or
-  tampered requests get `401`.
+- Signatures are verified with Ed25519 (`verifyDiscordSignature`) and stale or
+  future timestamps (> 5 minutes by default) are rejected to prevent replay;
+  unsigned, tampered or replayed requests get `401`. Pass
+  `{ maxAgeMs }` to `verifyDiscordSignature` to tune the window (`0` disables).
 - Sending messages in webhook mode uses the Discord REST API directly (no
   gateway client is created).
 
@@ -621,7 +623,15 @@ await bot.start("discord:main")
 | `POST /webhooks/telegram/:accountId` | Telegram update → `telegram:accountId` session |
 | `POST /webhooks/discord/:accountId` | Discord interaction → `discord:accountId` session |
 | `POST /webhooks/:platform/:accountId` | Any custom adapter implementing `handleWebhook` |
-| `GET /webhooks/health` | `{ ok: true, sessions: [...] }` |
+| `GET /webhooks/health` | `{ ok: true }` liveness probe by default; full session/health/metrics payload when monitoring is authorized |
+| `GET /webhooks/metrics` | Runtime counters when monitoring is authorized |
+
+Monitoring endpoints are protected by default: pass
+`monitoringToken: process.env.MONITORING_TOKEN` to `startWebhookServer()` and
+send `Authorization: Bearer <token>` (or `X-Monitoring-Token: <token>`). Without
+a token, `/health` returns only `{ ok: true }` and `/metrics` returns `404`; set
+`allowPublicMonitoring: true` to explicitly restore unauthenticated full
+payloads.
 
 Mount it in your own framework instead:
 
@@ -1986,7 +1996,10 @@ const metrics = bot.metrics()
   `command:error` events.
 - The webhook server exposes `GET {basePath}/health` (sessions + `health` +
   `metrics`) and `GET {basePath}/metrics` (flat counters) alongside the existing
-  routes — handy for uptime checks and dashboards.
+  routes — handy for uptime checks and dashboards. Full payloads require
+  `monitoringToken` (Bearer or `X-Monitoring-Token`) unless
+  `allowPublicMonitoring: true` is set; without either, `/health` is a minimal
+  `{ ok: true }` probe and `/metrics` is hidden.
 
 ## Configuration
 

@@ -346,7 +346,7 @@ describe("Discord adapter fixtures", () => {
     const messages = [];
     adapter.on("message", (m) => messages.push(m));
 
-    const ts = "1700000000";
+    const ts = String(Math.floor(Date.now() / 1000));
     const badBody = "{bad";
     const invalidJson = await adapter.handleWebhook({
       body: badBody,

@@ -49,6 +49,12 @@ describe("verify", () => {
 });
 
 describe("guards", () => {
+  it("sanitizes captcha length inputs", () => {
+    assert.equal(sdk.verify.generateCaptcha(Infinity).length, 6);
+    assert.equal(sdk.verify.generateCaptcha(8).length, 8);
+    assert.equal(sdk.verify.generateCaptcha(-4).length, 6);
+  });
+
   const common = sdk.sdk.common;
   it("permission levels", () => {
     assert.equal(common.permission.getPermission("1@s.whatsapp.net", { owners: ["1"] }), "owner");

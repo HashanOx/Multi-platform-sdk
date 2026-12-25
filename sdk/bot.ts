@@ -429,7 +429,8 @@ export class AkanoBot extends EventEmitter {
    */
   async drain(timeoutMs: number = this.shutdownTimeoutMs): Promise<boolean> {
     if (this.activeDispatches === 0) return true;
-    const ms = Math.max(0, Number(timeoutMs) || 0);
+    const raw = Number(timeoutMs);
+    const ms = Number.isFinite(raw) ? Math.max(0, raw) : this.shutdownTimeoutMs;
     if (ms === 0) return false;
     return new Promise<boolean>((resolve) => {
       const waiter: { resolve: (drained: boolean) => void; timer: ReturnType<typeof setTimeout> | null } = {
@@ -676,7 +677,13 @@ export class AkanoBot extends EventEmitter {
       }
     });
     this.webhookServer = server;
-    const info = await server.listen(opts.port, opts.host);
+    let info: { port: number; host: string; basePath: string };
+    try {
+      info = await server.listen(opts.port, opts.host);
+    } catch (e) {
+      if (this.webhookServer === server) this.webhookServer = null;
+      throw e;
+    }
     this.logger.info("webhook server listening", info);
     this.emit("webhook:listening", info);
     return info;

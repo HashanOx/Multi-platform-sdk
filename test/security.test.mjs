@@ -114,6 +114,37 @@ describe("PersistentStore", () => {
     const viaHelper = await openStore(third);
     assert.equal(viaHelper, third);
   });
+
+  it("surfaces background write failures via onError and flush/close", async () => {
+    let fail = true;
+    let closed = false;
+    const errors = [];
+    const driver = {
+      fetch: async () => ({}),
+      save: async () => {
+        if (fail) throw new Error("disk full");
+      },
+      close: async () => {
+        closed = true;
+      }
+    };
+    const store = await PersistentStore.open({ driver, onError: (error) => errors.push(error) });
+    store.set("a", 1);
+    await assert.rejects(() => store.flush(), /disk full/);
+    assert.equal(errors.length, 1);
+    assert.match(String(errors[0].message), /disk full/);
+
+    // A later successful write clears the error.
+    fail = false;
+    store.set("a", 2);
+    await store.flush();
+    assert.equal(errors.length, 1);
+
+    fail = true;
+    store.set("a", 3);
+    await assert.rejects(() => store.close(), /disk full/);
+    assert.equal(closed, true);
+  });
 });
 
 describe("session metadata encryption", () => {
@@ -195,5 +226,13 @@ describe("WhatsApp auth state encryption", () => {
     await assert.rejects(() => createAuthState(file, "auth", { key: "wrong-key" }), /decrypt/i);
     delete process.env.SDK_SESSION_KEY;
     await assert.rejects(() => createAuthState(file, "auth", { key: false }), /encrypted/i);
+  });
+
+  it("refuses to overwrite corrupt auth data", async () => {
+    const dir = tmpDir();
+    const file = path.join(dir, "corrupt.json");
+    fs.writeFileSync(file, "{bad json");
+    await assert.rejects(() => createAuthState(file, "auth"), /Corrupt database/);
+    assert.equal(fs.readFileSync(file, "utf8"), "{bad json");
   });
 });

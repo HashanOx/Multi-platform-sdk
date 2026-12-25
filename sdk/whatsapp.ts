@@ -14,7 +14,8 @@ export function baileys(): any {
 }
 
 export async function send(sock: any, chat: string, content: unknown, quoted?: unknown): Promise<unknown> {
-  return sock.sendMessage(chat, content, quoted ? { quoted } : {});
+  const payload = typeof content === "string" ? { text: content } : content;
+  return sock.sendMessage(chat, payload, quoted ? { quoted } : {});
 }
 
 export async function forward(
@@ -608,7 +609,7 @@ export async function broadcast(
   for (const jid of jids || []) {
     try {
       const built = typeof content === "function" ? await content(jid) : content;
-      await sock.sendMessage(jid, built);
+      await sock.sendMessage(jid, typeof built === "string" ? { text: built } : built);
       out.push({ jid, ok: true });
     } catch (e) {
       out.push({ jid, ok: false, error: (e as Error)?.message || e });

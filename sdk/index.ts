@@ -121,7 +121,8 @@ export type {
   WebhookResponse,
   WebhookAdapter,
   WebhookServerOptions,
-  WebhookBotLike
+  WebhookBotLike,
+  VerifyDiscordSignatureOptions
 } from "./webhook.js";
 
 export { BroadcastEngine, createBroadcastEngine, isOptOutMessage, optOutKey } from "./broadcast.js";

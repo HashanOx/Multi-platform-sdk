@@ -217,22 +217,28 @@ export class SessionManager extends EventEmitter {
       const dir = this.sessionPath(platform, accountId);
       fs.mkdirSync(dir, { recursive: true });
       const meta: Record<string, unknown> = { platform, accountId };
-      for (const key of [
-        "token",
-        "prefix",
-        "pairing",
-        "online",
-        "presence",
-        "session_dir",
-        "mode",
-        "webhook",
-        "webhookUrl",
-        "webhookSecret",
-        "publicKey",
-        "botInfo",
-        "intents"
-      ]) {
-        if (opts[key] !== undefined) meta[key] = opts[key];
+      // Persist every JSON-serializable session option so custom platform
+      // adapters keep their configuration across recover(). The encryption
+      // setting is intentionally not stored (it may contain a key; supply it
+      // on the SessionManager instead).
+      for (const key of Object.keys(opts)) {
+        if (key === "encryption" || key === "platform" || key === "accountId") continue;
+        const value = opts[key];
+        if (
+          value === undefined ||
+          typeof value === "function" ||
+          typeof value === "symbol" ||
+          typeof value === "bigint"
+        ) {
+          continue;
+        }
+        try {
+          if (JSON.stringify(value) === undefined) continue;
+          meta[key] = value;
+        } catch {
+          // Skip circular/non-serializable custom options instead of failing
+          // to persist the rest of the session metadata.
+        }
       }
       const file = path.join(dir, META_FILE);
       const text = this.encryptionKey ? encryptJSON(meta, this.encryptionKey) : JSON.stringify(meta, null, 2);

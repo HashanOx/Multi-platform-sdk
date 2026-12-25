@@ -150,7 +150,8 @@ export function md(src: unknown): string {
 
 export function chop(text: unknown, maxLength?: number): string[] {
   const s = String(text == null ? "" : text);
-  const m = maxLength || 1900;
+  const raw = Number(maxLength);
+  const m = raw === Infinity ? Infinity : Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 1900;
   if (s.length <= m) return [s];
   const out: string[] = [];
   let rest = s;

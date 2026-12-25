@@ -119,6 +119,19 @@ describe("BroadcastEngine v2 — per-platform rate limits", () => {
     // discord limited to 50/s → 20ms between 3 sends → at least 30ms after the first slot
     assert.ok(dcMs >= 25, `discord platform limit should throttle, took ${dcMs}ms`);
   });
+
+  it("falls back to safe defaults for non-numeric options", async () => {
+    const bot = makeStubBot();
+    const engine = new BroadcastEngine(bot, { ratePerSecond: 0, maxRetries: 0 });
+    const result = await engine.broadcast([{ platform: "telegram", chatId: "1" }], "hello", {
+      concurrency: NaN,
+      maxRetries: NaN,
+      retryDelayMs: NaN,
+      ratePerSecond: NaN
+    });
+    assert.equal(result.total, 1);
+    assert.equal(result.sent, 1);
+  });
 });
 
 describe("BroadcastEngine v2 — checkpoint / resume", () => {
@@ -174,6 +187,21 @@ describe("BroadcastEngine v2 — checkpoint / resume", () => {
     const third = await engine.broadcast(recipients, "again", { stateFile });
     assert.equal(third.sent, 3);
     assert.notEqual(third.jobId, "job-abc");
+  });
+
+  it("treats a malformed checkpoint as a fresh job instead of crashing", async () => {
+    const stateFile = path.join(tmpDir(), "bad-state.json");
+    fs.writeFileSync(stateFile, JSON.stringify({ jobId: "bad", completed: null }));
+    const bot = makeStubBot();
+    const engine = new BroadcastEngine(bot, { ratePerSecond: 0, maxRetries: 0 });
+    const result = await engine.broadcast([{ platform: "telegram", chatId: "1" }], "hello", {
+      stateFile,
+      resume: true,
+      jobId: "fresh"
+    });
+    assert.equal(result.total, 1);
+    assert.equal(result.sent, 1);
+    assert.equal(result.jobId, "fresh");
   });
 });
 

@@ -50,8 +50,6 @@ export function shouldProxy(targetUrl: string): boolean {
       return false;
     } else if (targetWithDots.endsWith(`.${entry}`)) {
       return false;
-    } else if (host.includes(entry)) {
-      return false;
     }
     if (entry.includes("*")) {
       const re = new RegExp(`^${entry.replace(/\./g, "\\.").replace(/\*/g, ".*")}$`);

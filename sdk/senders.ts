@@ -414,19 +414,24 @@ export async function sendContact(
   options: any = {},
   ephemeral: any = {}
 ): Promise<any> {
+  const normalizeContact = (c: any) =>
+    Array.isArray(c)
+      ? c
+      : [c?.number || c?.phone || c?.id, c?.name || c?.displayName, c?.about || c?.status || ""];
   let contactsInput: any[];
-  if (Array.isArray(data) && data.length > 0 && typeof data[0] === "object" && !Array.isArray(data[0])) {
-    contactsInput = data.map((c: any) => [
-      c.number || c.phone || c.id,
-      c.name || c.displayName,
-      c.about || c.status || ""
-    ]);
-  } else if (Array.isArray(data) && Array.isArray(data[0]) && typeof data[0] === "string") {
-    contactsInput = data;
-  } else if (Array.isArray(data) && typeof data[0] === "string" && typeof data[1] === "string") {
-    contactsInput = [data];
+  if (Array.isArray(data)) {
+    // A flat `[number, name, about?]` tuple is a single contact; otherwise each
+    // element may independently be a tuple or a contact object.
+    if (data.length >= 2 && typeof data[0] === "string" && typeof data[1] === "string") {
+      contactsInput = [data];
+    } else {
+      contactsInput = data.map(normalizeContact);
+    }
+  } else if (data && typeof data === "object") {
+    // Single contact object: `{ name, number }` (documented "single or multiple").
+    contactsInput = [normalizeContact(data)];
   } else {
-    contactsInput = data;
+    contactsInput = [];
   }
   const org = options.org || "Akano Network";
   const website = options.website || "https://akano.my.id";
