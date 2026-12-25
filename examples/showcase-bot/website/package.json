@@ -1,0 +1,17 @@
+{
+  "name": "showcase-bot-website",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Web control room to pair and manage multi-session WhatsApp, Telegram and Discord sessions for the @hashan/sdk showcase bot",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@hashan/sdk": "^2.1.0",
+    "qrcode": "^1.5.4"
+  }
+}

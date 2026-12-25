@@ -386,7 +386,13 @@ export class Connection extends EventEmitter {
     for (let i = 1; i <= 5; i++) {
       try {
         const code = await sock.requestPairingCode(number, p.code || undefined);
-        this.emit("prepare", { display: "pairing", message: "Pairing code: " + ((code && code.match(/.{1,4}/g) || [code]).join("-")) });
+        const formatted = (code && code.match(/.{1,4}/g) || [code]).join("-");
+        this.emit("prepare", {
+          display: "pairing",
+          message: "Pairing code: " + formatted,
+          code: formatted,
+          number
+        });
         return;
       } catch (e: any) {
         if (i === 5) this.emitError({ message: "Pairing failed: " + ((e && e.message) || e) });
@@ -402,7 +408,7 @@ export class Connection extends EventEmitter {
       try {
         qrcode.generate(qr, { small: true });
       } catch {  }
-      this.emit("prepare", { display: "qr", message: "Scan the QR code above." });
+      this.emit("prepare", { display: "qr", message: "Scan the QR code above.", qr });
     }
     if (connection === "open") {
       this.reconnectAttempts = 0;

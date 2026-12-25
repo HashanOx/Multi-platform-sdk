@@ -8,6 +8,7 @@ A complete example bot built on `@hashan/sdk` v2, showing the modern API:
 - A v1-style plugin file loaded compatibly by the modern `CommandLoader`
 - Graceful shutdown and memory watching
 - An offline `--demo` mode using the SDK test harness (no tokens needed)
+- A web control room ([`website/`](./website/README.md)) to pair and manage multiple sessions on all three platforms from one dashboard
 
 ## Try it without tokens (offline demo)
 
@@ -49,6 +50,20 @@ To use it outside this repository, copy this folder into your own project and ad
 npm install @hashan/sdk
 ```
 
+## Web control room (`website/`)
+
+The dashboard adds multi-session, multi-platform pairing on top of the same commands and SDK:
+
+- Add multiple Telegram, Discord and WhatsApp sessions with independent account IDs
+- Pair WhatsApp with a phone-number pairing code or a QR code (displayed live in the browser)
+- Validate Telegram/Discord bot tokens before connecting
+- Start, stop, restart, remove, sync platform command menus and watch live activity
+- Password-protected control room with signed session cookies
+
+Live deployment: <https://showcase-bot.clodhost.com/> (password is kept on the server in `/etc/showcase-bot.env`).
+
+See [`website/README.md`](./website/README.md) for local setup, environment variables, deployment layout and API routes.
+
 ## Commands
 
 | Command | Description |
@@ -69,3 +84,4 @@ npm install @hashan/sdk
 - `index.js` — bot setup, logging, shutdown/memory handling, platform startup and offline demo
 - `commands/general.js` — modern category command module
 - `commands/legacy-ping.js` — v1-style plugin file kept compatible
+- `website/` — web dashboard + Node API for pairing and managing multi-session sessions on all three platforms

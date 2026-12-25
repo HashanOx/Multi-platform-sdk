@@ -200,6 +200,7 @@ export class SessionManager extends EventEmitter {
       this.emitSession(sessionId, "error", data);
     });
     adapter.on("ready", (data: unknown) => this.emitSession(sessionId, "ready", data));
+    adapter.on("prepare", (data: unknown) => this.emitSession(sessionId, "prepare", data));
     adapter.on("connect", (data: unknown) => this.emitSession(sessionId, "connect", data));
     adapter.on("reconnecting", (data: unknown) => this.emitSession(sessionId, "reconnecting", data));
     adapter.on("disconnected", (data: unknown) => this.emitSession(sessionId, "disconnected", data));

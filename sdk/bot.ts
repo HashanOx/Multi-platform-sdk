@@ -118,6 +118,15 @@ export interface BotEvents {
   "commands:loaded": { category: string; count: number };
   "commands:error": { file: string; error: string };
   "webhook:listening": { port: number; host: string; basePath: string };
+  "session:prepare": {
+    sessionId: string;
+    platform?: string;
+    display?: string;
+    message?: string;
+    code?: string;
+    qr?: string;
+    number?: string;
+  };
   "bot:error": { error: Error };
   error: Error;
   [event: string]: unknown;
@@ -247,6 +256,7 @@ export class AkanoBot extends EventEmitter {
       "status",
       "error",
       "ready",
+      "prepare",
       "connect",
       "reconnecting",
       "disconnected",

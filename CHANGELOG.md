@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- WhatsApp `prepare` events now carry the raw pairing `code` / QR `qr` string,
+  and `SessionManager` + `AkanoBot` forward them as `session:prepare` events so
+  dashboards and bots can display pairing codes/QR images.
+- Showcase bot web control room (`examples/showcase-bot/website/`): multi-session
+  pairing and management for WhatsApp, Telegram and Discord, with live status,
+  logs, command sync and password authentication.
+
 ### Changed
 
 - License changed from MIT to **MPL-2.0**: `LICENSE` now contains the full

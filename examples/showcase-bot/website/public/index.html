@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#071019">
+  <title>Showcase Bot · Control Room</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="login-view" class="login-view hidden">
+    <div class="login-card">
+      <div class="brand-mark">SB</div>
+      <p class="eyebrow">Multi-platform bot control room</p>
+      <h1>Showcase Bot</h1>
+      <p class="login-sub">Pair and operate WhatsApp, Telegram and Discord sessions from one dashboard.</p>
+      <form id="login-form" autocomplete="off">
+        <label for="login-password">Dashboard password</label>
+        <div class="input-wrap">
+          <input id="login-password" name="password" type="password" placeholder="Enter password" autocomplete="current-password" required>
+          <button type="button" id="login-toggle" class="ghost-icon" aria-label="Show password">Show</button>
+        </div>
+        <p id="login-error" class="form-error" role="alert"></p>
+        <button type="submit" class="btn primary wide" id="login-submit">Sign in</button>
+      </form>
+      <p class="login-foot">Protected control room · @hashan/sdk</p>
+    </div>
+  </div>
+
+  <div id="app-view" class="app hidden">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark small">SB</div>
+        <div>
+          <div class="brand-name">Showcase Bot</div>
+          <div class="brand-sub">Multi-platform control room</div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span id="health-pill" class="status-pill status-stopped">Starting…</span>
+        <span id="version-pill" class="chip"></span>
+        <button id="logout-btn" class="btn ghost tiny">Sign out</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">Live operator dashboard</p>
+          <h1>One bot. Every platform.<br><span>As many sessions as you need.</span></h1>
+          <p class="hero-text">Add Telegram and Discord bot tokens, or pair WhatsApp with a code or QR. Every session shares the same showcase command registry and runs together in one process.</p>
+        </div>
+        <div class="hero-actions">
+          <button class="btn primary" id="add-session-btn">+ Add session</button>
+          <button class="btn ghost" id="sync-btn">Sync commands</button>
+        </div>
+      </section>
+
+      <section class="stats" id="stats" aria-label="Bot summary"></section>
+
+      <section class="workspace">
+        <div class="panel sessions-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Sessions</h2>
+              <p class="panel-sub">Multi-session by design — add more accounts anytime.</p>
+            </div>
+            <div class="filter-tabs" id="filter-tabs" role="tablist" aria-label="Filter sessions"></div>
+          </div>
+          <div id="sessions-container" class="sessions-container"></div>
+        </div>
+
+        <div class="panel commands-panel">
+          <div class="panel-head">
+            <div>
+              <h2>Showcase commands</h2>
+              <p class="panel-sub" id="commands-sub">Shared across every connected platform.</p>
+            </div>
+            <span class="chip prefix-chip" id="prefix-chip">!</span>
+          </div>
+          <div id="commands-container" class="commands-container"></div>
+        </div>
+      </section>
+
+      <section class="panel logs-panel">
+        <div class="panel-head">
+          <div>
+            <h2>Live activity</h2>
+            <p class="panel-sub">Messages, commands, pairing events and platform status.</p>
+          </div>
+          <div class="log-controls">
+            <label class="toggle"><input type="checkbox" id="log-autoscroll" checked><span>Auto-scroll</span></label>
+            <button class="btn tiny ghost" id="clear-logs-btn">Clear</button>
+          </div>
+        </div>
+        <div id="logs-container" class="logs-container" role="log" aria-live="polite"></div>
+      </section>
+    </main>
+
+    <footer class="site-foot">
+      <span id="footer-status">Loading status…</span>
+      <span>@hashan/sdk showcase</span>
+    </footer>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
