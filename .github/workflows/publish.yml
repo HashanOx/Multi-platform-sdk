@@ -20,8 +20,23 @@ jobs:
           node-version: 22
           registry-url: https://registry.npmjs.org
           cache: npm
+
+      # npm trusted publishing (OIDC) requires npm CLI >= 11.5.1.
+      - name: Install npm with trusted publishing support
+        run: npm install -g npm@11
+
+      - name: Verify tag matches package version
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if [ "v${VERSION}" != "${GITHUB_REF_NAME}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package version v${VERSION}"
+            exit 1
+          fi
+
       - run: npm ci
       - run: npm run verify
-      - run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      # Trusted publishing uses GitHub OIDC via id-token: write; no NPM_TOKEN
+      # secret is needed and provenance is attached automatically.
+      - name: Publish to npm
+        run: npm publish --access public
