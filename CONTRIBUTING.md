@@ -105,8 +105,9 @@ Releases are tag-driven:
 1. Bump `version` in `package.json` and `SDK_VERSION` in `sdk/version.ts`.
 2. Move `CHANGELOG.md` entries from `[Unreleased]` into the new version section.
 3. Commit, tag `vX.Y.Z`, and push the tag.
-4. `.github/workflows/publish.yml` runs `npm run verify` and publishes with
-   provenance (`NPM_TOKEN` repository secret required).
+4. `.github/workflows/publish.yml` runs `npm run verify` and publishes to npm.
+   It uses the `NPM_TOKEN` repository secret when set, otherwise falls back to
+   npm trusted publishing (GitHub OIDC).
 
 ## Reporting security issues
 

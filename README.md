@@ -2377,8 +2377,9 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full guide. Quick reference:
 CI ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) runs lint, format
 check, typecheck, build and tests on Node 22 and 24, plus the coverage gate on
 Node 22. Releases are tag-driven (`v*`) via
-[`.github/workflows/publish.yml`](./.github/workflows/publish.yml) with npm
-provenance. Dependabot watches npm and GitHub Actions. See
+[`.github/workflows/publish.yml`](./.github/workflows/publish.yml), which
+publishes with the `NPM_TOKEN` repository secret when configured or falls back
+to npm trusted publishing (OIDC). Dependabot watches npm and GitHub Actions. See
 [CHANGELOG.md](./CHANGELOG.md) for release history and
 [SECURITY.md](./SECURITY.md) for vulnerability reporting and security notes.
 
