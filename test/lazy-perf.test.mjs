@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 const CACHE_PROBE = `
-const names = ["@whiskeysockets/baileys", "sharp", "discord.js", "grammy"];
+const names = ["@whiskeysockets/baileys", "sharp", "discord.js", "grammy", "node-cron"];
 const loaded = () => {
   const keys = Object.keys(require.cache);
   const hasDep = (n) => keys.some((k) => k.includes("/node_modules/" + n + "/") || k.endsWith("/node_modules/" + n));
@@ -53,8 +53,21 @@ describe("lazy dependency loading", () => {
     assert.equal(out["sharp"], false);
     assert.equal(out["discord.js"], false);
     assert.equal(out["grammy"], false);
+    assert.equal(out["node-cron"], false);
     assert.equal(out["sdk/legacy"], false);
     assert.equal(out["sdk/tools"], false);
+  });
+
+  it("scheduler facade loads node-cron only on first access", () => {
+    const before = probe(`require("./dist/cjs/index.js"); console.log(JSON.stringify(loaded()));`);
+    assert.equal(before["node-cron"], false);
+    const after = probe(`
+      const sdk = require("./dist/cjs/index.js");
+      const fn = typeof sdk.scheduler.schedule;
+      console.log(JSON.stringify({ ...loaded(), fn }));
+    `);
+    assert.equal(after.fn, "function");
+    assert.equal(after["node-cron"], true);
   });
 
   it("createBot path does not load any platform SDK or heavy dep", () => {
@@ -69,6 +82,7 @@ describe("lazy dependency loading", () => {
       sharp: false,
       "discord.js": false,
       grammy: false,
+      "node-cron": false,
       "sdk/legacy": false,
       "sdk/tools": false
     });

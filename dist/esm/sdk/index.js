@@ -22,7 +22,6 @@ export { Logger, createLogger, silentLogger } from "./logger.js";
 export { PersistentStore, openStore } from "./store.js";
 export { isEncrypted, encryptString, decryptString, encryptJSON, decryptJSON, resolveEncryptionKey } from "./crypto.js";
 export * as wizard from "./wizard.js";
-export * as scheduler from "./scheduler.js";
 // ---------------------------------------------------------------------------
 // Modern equivalents for v1 utilities (flat + namespace exports)
 // ---------------------------------------------------------------------------
@@ -45,6 +44,6 @@ export { loadConfig } from "./config.js";
 export { Database } from "../lib/database.js";
 export * as auth from "../lib/auth.js";
 // Lazy facades (load optional/platform modules only when accessed).
-export { whatsapp, senders, telegram, discord, converter, proxy, exif, voip, cards, verify, airich, antidelete, buttons, voice, discordVoice, dcvoice, tools } from "./features.js";
+export { whatsapp, senders, telegram, discord, converter, proxy, exif, voip, cards, verify, airich, antidelete, buttons, voice, discordVoice, dcvoice, scheduler, tools } from "./features.js";
 export * from "./utils.js";
 export * as utils from "./utils.js";

@@ -483,7 +483,9 @@ export class DiscordAdapter extends BaseAdapter {
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify(adapter.discordPayload(content, opts, false))
             }));
-            return res.ok ? res.json().catch(() => undefined) : undefined;
+            if (!res.ok)
+                throw new Error(`Discord interaction webhook failed: HTTP ${res.status}`);
+            return res.json().catch(() => undefined);
         };
         const followup = async (content, opts) => {
             const res = await fetch(`${apiBase}/webhooks/${appId}/${token}?wait=true`, adapter.withDispatcher({
@@ -491,7 +493,13 @@ export class DiscordAdapter extends BaseAdapter {
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify(adapter.discordPayload(content, opts, false))
             }));
-            return res.ok ? res.json().catch(() => undefined) : undefined;
+            if (!res.ok)
+                throw new Error(`Discord interaction webhook failed: HTTP ${res.status}`);
+            return res.json().catch(() => undefined);
+        };
+        const reportReplyError = (e) => {
+            adapter.emitEvent("error", { message: "discord reply: " + String(e?.message || e) });
+            return undefined;
         };
         const replyAction = async (content, opts) => {
             try {
@@ -501,24 +509,24 @@ export class DiscordAdapter extends BaseAdapter {
                 }
                 return await followup(content, opts);
             }
-            catch {
-                return undefined;
+            catch (e) {
+                return reportReplyError(e);
             }
         };
         const sendAction = async (content, opts) => {
             try {
                 return await followup(content, opts);
             }
-            catch {
-                return undefined;
+            catch (e) {
+                return reportReplyError(e);
             }
         };
         const editAction = async (content, opts) => {
             try {
                 return await patchOriginal(content, opts);
             }
-            catch {
-                return undefined;
+            catch (e) {
+                return reportReplyError(e);
             }
         };
         const values = Array.isArray(data.values) ? data.values.map(String) : undefined;
@@ -704,7 +712,8 @@ export class DiscordAdapter extends BaseAdapter {
                 replied = true;
                 return await interaction.followUp(payload);
             }
-            catch {
+            catch (e) {
+                adapter.emitEvent("error", { message: "discord reply: " + String(e?.message || e) });
                 return undefined;
             }
         };
@@ -714,7 +723,9 @@ export class DiscordAdapter extends BaseAdapter {
                     return await interaction.showModal(buildDiscordModal(modal));
                 }
             }
-            catch { }
+            catch (e) {
+                adapter.emitEvent("error", { message: "discord modal: " + String(e?.message || e) });
+            }
             return undefined;
         };
         const values = Array.isArray(interaction.values) ? interaction.values.map(String) : undefined;

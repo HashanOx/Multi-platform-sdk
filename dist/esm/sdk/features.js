@@ -37,6 +37,8 @@ export const buttons = lazy("../tools/buttons.js");
 export const voice = lazy("../tools/voice.js");
 export const discordVoice = lazy("../tools/discordVoice.js");
 export const dcvoice = discordVoice;
+// node-cron is only loaded when the scheduler is first used.
+export const scheduler = lazy("./scheduler.js");
 /** All optional tool namespaces on one lazy object. */
 export const tools = {
     cards,

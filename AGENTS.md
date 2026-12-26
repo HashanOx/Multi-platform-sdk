@@ -164,3 +164,14 @@ TypeScript SDK; build: `npm run build`; tests: `node --test "test/*.test.mjs"` a
 - `sdk/whatsapp.ts kindOf()` — URL pathname-only extension detection; `sdk/common/permission.ts getPermission()` falls back to bare id in `db.users`.
 - Tests: `test/silent-errors.test.mjs` (13 tests). README/CHANGELOG updated.
 - Not fixed (reported): `sdk/webhook.ts` route regex ignores `basePath`; Discord webhook reply `patchOriginal`/`followUp` swallow non-2xx; `sdk/common/permission.ts` `Notifier` 1s timer not unref'd.
+
+## Improvements pass (DB incremental, Telegram retry, Discord proxy, small fixes)
+- `lib/database.ts` — `createDeltaTracker()` tracks the last persisted snapshot (reset on `fetch`, commit after successful `save`); sqlite/mongo/redis/mysql/pg drivers write only changed keys (`INSERT ... ON CONFLICT`/`ON DUPLICATE KEY`/`bulkWrite`/`hset`) and delete removed keys; save-before-fetch still replaces the whole store; corrupt rows from fetch are tracked with a sentinel key and removed on next save; values serialized once (`serializeValue`, undefined → "null").
+- `sdk/store.ts` — `PersistentStore` now uses `dirty` + `saving` drain loop (`drainWrites`) so sets during an in-flight save collapse into one follow-up snapshot; `flush()` waits the drain loop; error cleared on later success.
+- `sdk/adapters/telegram.ts` — installs `@grammyjs/auto-retry` in `initialize()` (lazy via `need`), disabled by `autoRetry: false`, options object passed through; `TelegramAutoRetryOptions` exported; `SessionOptions.autoRetry` documented.
+- `sdk/common/proxy.ts` — `loadUndici()` (need → resolve via discord.js/@discordjs/rest fallback), `getProxyDispatcher(targetUrl?, opts)` (undici ProxyAgent; undefined for SOCKS/NO_PROXY); `proxyFetch` uses it.
+- `sdk/adapters/discord.ts` — `proxy` stored; `restDispatcher()` (cached), `createRest()` (REST with agent), `withDispatcher(init)` for raw fetch; wired into webhook/gateway REST, syncCommands fallback, attachment download, webhook interaction PATCH/POST. Gateway WebSocket still direct (documented). Non-2xx interaction replies throw and emit `error` (webhook reply/send/edit + gateway respond/showModal).
+- `sdk/webhook.ts` — `handleRequest()` requires paths under `basePath` (default `/webhooks`), root `/` supported.
+- `sdk/features.ts` + `sdk/index.ts` — `scheduler` is now a lazy facade (root require ~59→~34ms, node-cron loaded on first access); `SchedulerNamespace` type exported.
+- `sdk/common/converter.ts` — fixed ffmpeg URL-argument guard (`/^[a-z][a-z0-9+.-]*:\/\//i` instead of dead `startsWith("-") && includes("://")`).
+- Tests: `test/db-incremental.test.mjs` (8), `test/telegram-retry.test.mjs` (2), `test/discord-proxy.test.mjs` (4), `test/converter.test.mjs` (10), `test/whatsapp-helpers.test.mjs` (19), `test/small-fixes.test.mjs` (3), lazy-perf node-cron probes.

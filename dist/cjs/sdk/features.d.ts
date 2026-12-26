@@ -13,6 +13,7 @@ export type AntideleteNamespace = typeof import("../tools/antidelete.js");
 export type ButtonsNamespace = typeof import("../tools/buttons.js");
 export type VoiceNamespace = typeof import("../tools/voice.js");
 export type DiscordVoiceNamespace = typeof import("../tools/discordVoice.js");
+export type SchedulerNamespace = typeof import("./scheduler.js");
 export declare const whatsapp: WhatsappNamespace;
 export declare const senders: SendersNamespace;
 export declare const telegram: TelegramNamespace;
@@ -29,6 +30,7 @@ export declare const buttons: ButtonsNamespace;
 export declare const voice: VoiceNamespace;
 export declare const discordVoice: DiscordVoiceNamespace;
 export declare const dcvoice: typeof import("../tools/discordVoice.js");
+export declare const scheduler: SchedulerNamespace;
 /** All optional tool namespaces on one lazy object. */
 export declare const tools: {
     cards: typeof import("../tools/cards.js");

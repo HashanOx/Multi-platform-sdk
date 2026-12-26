@@ -326,8 +326,9 @@ await bot.platform('slack').start('team1')
 ```
 
 Custom adapters can also implement `handleWebhook(req)` — the webhook server
-routes `POST /webhooks/<platform>/<accountId>` to any adapter that supports it,
-and `syncCommands()` converts commands to a generic `{ name, description }`
+routes `POST {basePath}/<platform>/<accountId>` (default basePath `/webhooks`)
+to any adapter that supports it, and returns 404 for paths outside the base
+path. `syncCommands()` converts commands to a generic `{ name, description }`
 menu via `toGenericCommands()` for platforms other than Telegram/Discord/WhatsApp.
 
 ### Session lifecycle states
@@ -1564,6 +1565,11 @@ const { database } = Database.create(null, 'sdk')
 await database.save({ users: {} })
 const data = await database.fetch()
 ```
+
+For SQLite, MongoDB, Redis, MySQL and Postgres, `save()` is incremental after a
+`fetch()`: only keys that changed or were removed are written (upserts/deletes)
+instead of replacing the whole store. `PersistentStore` additionally coalesces
+writes made while a save is in flight into a single follow-up snapshot.
 
 ### Auth state on any backend
 

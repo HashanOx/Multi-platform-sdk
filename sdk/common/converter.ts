@@ -90,12 +90,12 @@ export function getSpawnEnv(): NodeJS.ProcessEnv {
 
 function validateFfmpegArgs(args: string[]): void {
   // Arguments are passed to spawn() as an array (no shell), so filter syntax
-  // such as "split[a][b];[a]palettegen" is safe. Only reject NUL bytes and
-  // URL arguments (SSRF guard).
+  // such as "split[a][b];[a]palettegen" is safe. Reject NUL bytes and URL
+  // arguments (SSRF guard: ffmpeg would fetch remote inputs/protocols).
   for (const arg of args) {
     const a = String(arg);
     if (a.includes("\0")) throw new Error("ffmpeg: null byte blocked in argument.");
-    if (a.startsWith("-") && a.includes("://")) throw new Error("ffmpeg: URL argument blocked.");
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(a)) throw new Error("ffmpeg: URL argument blocked.");
   }
 }
 

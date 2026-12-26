@@ -142,7 +142,13 @@ class WebhookServer {
     /** Handle a parsed webhook request (no live HTTP server required). */
     async handleRequest(req) {
         const pathname = String(req.url || "/").split("?")[0];
-        const m = /(?:^|\/)([a-z][a-z0-9_-]{0,31})\/([^/]+)\/?$/.exec(pathname);
+        // Only routes under the configured basePath are accepted (default /webhooks).
+        const base = this.basePath === "/" ? "" : this.basePath;
+        if (base && pathname !== base && !pathname.startsWith(base + "/")) {
+            return jsonResponse(404, { ok: false, error: "not found" });
+        }
+        const relative = (base ? pathname.slice(base.length) : pathname).replace(/^\/+/, "");
+        const m = /^([a-z][a-z0-9_-]{0,31})\/([^/]+)\/?$/.exec(relative);
         if (!m)
             return jsonResponse(404, { ok: false, error: "not found" });
         const platform = m[1];

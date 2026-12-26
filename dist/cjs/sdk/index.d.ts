@@ -40,7 +40,6 @@ export { isEncrypted, encryptString, decryptString, encryptJSON, decryptJSON, re
 export type { EncryptionSetting } from "./crypto.js";
 export * as wizard from "./wizard.js";
 export type { WizardState } from "./wizard.js";
-export * as scheduler from "./scheduler.js";
 export type { ScheduleOptions, SchedulerRestoreResult, CreateSchedulerOptions } from "./scheduler.js";
 export * from "./core.js";
 export * as core from "./core.js";
@@ -60,7 +59,7 @@ export { Notifier, getPermission, isOwner, isPremium, isAdmin, isBotAdmin } from
 export { loadConfig } from "./config.js";
 export { Database } from "../lib/database.js";
 export * as auth from "../lib/auth.js";
-export { whatsapp, senders, telegram, discord, converter, proxy, exif, voip, cards, verify, airich, antidelete, buttons, voice, discordVoice, dcvoice, tools } from "./features.js";
-export type { WhatsappNamespace, SendersNamespace, TelegramNamespace, DiscordNamespace, ConverterNamespace, ProxyNamespace, ExifNamespace, VoipNamespace, CardsNamespace, VerifyNamespace, AirichNamespace, AntideleteNamespace, ButtonsNamespace, VoiceNamespace, DiscordVoiceNamespace } from "./features.js";
+export { whatsapp, senders, telegram, discord, converter, proxy, exif, voip, cards, verify, airich, antidelete, buttons, voice, discordVoice, dcvoice, scheduler, tools } from "./features.js";
+export type { WhatsappNamespace, SendersNamespace, TelegramNamespace, DiscordNamespace, ConverterNamespace, ProxyNamespace, ExifNamespace, VoipNamespace, CardsNamespace, VerifyNamespace, AirichNamespace, AntideleteNamespace, ButtonsNamespace, VoiceNamespace, DiscordVoiceNamespace, SchedulerNamespace } from "./features.js";
 export * from "./utils.js";
 export * as utils from "./utils.js";

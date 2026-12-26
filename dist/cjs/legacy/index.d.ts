@@ -188,7 +188,6 @@ declare const sdk: {
     decryptJSON: typeof modern.decryptJSON;
     resolveEncryptionKey: typeof modern.resolveEncryptionKey;
     wizard: typeof modern.wizard;
-    scheduler: typeof modern.scheduler;
     Spam: typeof modern.Spam;
     spam: typeof modern.spam;
     anti: typeof modern.anti;
@@ -216,6 +215,7 @@ declare const sdk: {
     proxy: typeof proxy;
     exif: typeof import("../sdk/exif.js");
     voip: typeof import("../sdk/voip.js");
+    scheduler: typeof import("../sdk/scheduler.js");
     tools: {
         cards: typeof cards;
         verify: typeof verify;
@@ -495,7 +495,6 @@ declare const _default: {
         decryptJSON: typeof modern.decryptJSON;
         resolveEncryptionKey: typeof modern.resolveEncryptionKey;
         wizard: typeof modern.wizard;
-        scheduler: typeof modern.scheduler;
         Spam: typeof modern.Spam;
         spam: typeof modern.spam;
         anti: typeof modern.anti;
@@ -523,6 +522,7 @@ declare const _default: {
         proxy: typeof proxy;
         exif: typeof import("../sdk/exif.js");
         voip: typeof import("../sdk/voip.js");
+        scheduler: typeof import("../sdk/scheduler.js");
         tools: {
             cards: typeof cards;
             verify: typeof verify;
@@ -707,7 +707,6 @@ declare const _default: {
     decryptJSON: typeof modern.decryptJSON;
     resolveEncryptionKey: typeof modern.resolveEncryptionKey;
     wizard: typeof modern.wizard;
-    scheduler: typeof modern.scheduler;
     spam: typeof modern.spam;
     anti: typeof modern.anti;
     AntiDelete: typeof modern.anti.AntiDelete;
@@ -733,6 +732,7 @@ declare const _default: {
     voice: typeof voice;
     discordVoice: typeof discordVoice;
     dcvoice: typeof discordVoice;
+    scheduler: typeof import("../sdk/scheduler.js");
     tools: {
         cards: typeof cards;
         verify: typeof verify;

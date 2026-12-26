@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.tools = exports.dcvoice = exports.discordVoice = exports.voice = exports.buttons = exports.antidelete = exports.airich = exports.verify = exports.cards = exports.voip = exports.exif = exports.proxy = exports.converter = exports.discord = exports.telegram = exports.senders = exports.whatsapp = void 0;
+exports.tools = exports.scheduler = exports.dcvoice = exports.discordVoice = exports.voice = exports.buttons = exports.antidelete = exports.airich = exports.verify = exports.cards = exports.voip = exports.exif = exports.proxy = exports.converter = exports.discord = exports.telegram = exports.senders = exports.whatsapp = void 0;
 // Lazy facades for features that pull optional or platform-specific dependencies.
 // Accessing a property loads the underlying modern module on demand, so requiring
 // the package root stays free of baileys/grammy/discord.js/sharp/legacy modules.
@@ -40,6 +40,8 @@ exports.buttons = lazy("../tools/buttons.js");
 exports.voice = lazy("../tools/voice.js");
 exports.discordVoice = lazy("../tools/discordVoice.js");
 exports.dcvoice = exports.discordVoice;
+// node-cron is only loaded when the scheduler is first used.
+exports.scheduler = lazy("./scheduler.js");
 /** All optional tool namespaces on one lazy object. */
 exports.tools = {
     cards: exports.cards,

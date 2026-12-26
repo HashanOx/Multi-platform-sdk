@@ -240,7 +240,6 @@ export type { EncryptionSetting } from "./crypto.js";
 
 export * as wizard from "./wizard.js";
 export type { WizardState } from "./wizard.js";
-export * as scheduler from "./scheduler.js";
 export type { ScheduleOptions, SchedulerRestoreResult, CreateSchedulerOptions } from "./scheduler.js";
 
 // ---------------------------------------------------------------------------
@@ -283,6 +282,7 @@ export {
   voice,
   discordVoice,
   dcvoice,
+  scheduler,
   tools
 } from "./features.js";
 export type {
@@ -300,7 +300,8 @@ export type {
   AntideleteNamespace,
   ButtonsNamespace,
   VoiceNamespace,
-  DiscordVoiceNamespace
+  DiscordVoiceNamespace,
+  SchedulerNamespace
 } from "./features.js";
 export * from "./utils.js";
 export * as utils from "./utils.js";

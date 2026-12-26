@@ -40,6 +40,7 @@ export type AntideleteNamespace = typeof import("../tools/antidelete.js");
 export type ButtonsNamespace = typeof import("../tools/buttons.js");
 export type VoiceNamespace = typeof import("../tools/voice.js");
 export type DiscordVoiceNamespace = typeof import("../tools/discordVoice.js");
+export type SchedulerNamespace = typeof import("./scheduler.js");
 
 export const whatsapp: WhatsappNamespace = lazy<WhatsappNamespace>("./whatsapp.js");
 export const senders: SendersNamespace = lazy<SendersNamespace>("./senders.js");
@@ -57,6 +58,8 @@ export const buttons: ButtonsNamespace = lazy<ButtonsNamespace>("../tools/button
 export const voice: VoiceNamespace = lazy<VoiceNamespace>("../tools/voice.js");
 export const discordVoice: DiscordVoiceNamespace = lazy<DiscordVoiceNamespace>("../tools/discordVoice.js");
 export const dcvoice = discordVoice;
+// node-cron is only loaded when the scheduler is first used.
+export const scheduler: SchedulerNamespace = lazy<SchedulerNamespace>("./scheduler.js");
 
 /** All optional tool namespaces on one lazy object. */
 export const tools = {

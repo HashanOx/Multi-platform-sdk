@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Incremental database saves**: `Database` drivers for SQLite, MongoDB,
+  Redis, MySQL and PostgreSQL now track the last persisted snapshot and write
+  only changed keys plus removed keys (upserts/deletes) after a `fetch()`
+  baseline; a save before any fetch still replaces the whole store. Corrupt
+  rows discovered during fetch are tracked and cleaned up on the next save.
+  `PersistentStore` also coalesces writes made while a save is in flight into
+  a single follow-up snapshot instead of queueing one full save per `set()`.
+- **Telegram auto-retry**: the modern `TelegramAdapter` installs
+  `@grammyjs/auto-retry` by default so 429 rate limits and 5xx API responses
+  are retried automatically. New session option `autoRetry: false` disables
+  it; an object is passed through to `autoRetry()` (`maxRetryAttempts`,
+  `maxDelaySeconds`, `rethrowHttpErrors`, `rethrowInternalServerErrors`).
+- **Discord proxy support**: `proxy` now covers Discord REST and fetch traffic
+  (messages, webhook interaction replies, command sync, attachment downloads)
+  through an undici `ProxyAgent` (`common/proxy` gained
+  `getProxyDispatcher()`). Webhook-mode bots are fully proxied; the discord.js
+  gateway WebSocket has no agent option, so gateway connections stay direct
+  while their REST calls use the proxy. SOCKS proxies are unsupported for
+  Discord (undici limitation).
 - **Proxy support for WhatsApp and Telegram sessions**: new `proxy` session
   option (`http://`, `https://`, or `socks5://` when `socks-proxy-agent` is
   installed) that falls back to `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` and
@@ -64,6 +83,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `WebhookServer.handleRequest()` now only routes paths under its configured
+  `basePath` (default `/webhooks`); paths like `/other/telegram/main` return
+  404 instead of being matched by suffix.
+- Discord interaction replies that receive a non-2xx webhook response now emit
+  an `error` event instead of silently returning `undefined` (covers the
+  webhook-mode reply/send/edit paths and gateway interaction responses).
+- `converter` ffmpeg argument validation now actually blocks URL arguments
+  (the previous `startsWith("-") && includes("://")` check could never match
+  a URL), closing the SSRF gap the guard was meant to cover.
+- The root entry no longer loads `node-cron`/`scheduler` at import time: the
+  `scheduler` export is a lazy facade (root `require` ~59 ms → ~34 ms;
+  `node-cron` loads on first `scheduler` access).
 - **Silent failures**:
   - `SessionManager` error events were lost (and `onEvent` was skipped) when no
     `error` listener was attached, because `EventEmitter` throws on unhandled
