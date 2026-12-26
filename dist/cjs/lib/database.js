@@ -35,6 +35,47 @@ function writeFileAtomic(filePath, data) {
         node_fs_1.default.writeFileSync(filePath, text);
     }
 }
+function serializeValue(value) {
+    const json = JSON.stringify(value);
+    return json === undefined ? "null" : json;
+}
+function createDeltaTracker() {
+    let last = null;
+    return {
+        reset(data, corruptKeys = []) {
+            const map = new Map();
+            for (const k of Object.keys(data || {}))
+                map.set(k, serializeValue(data[k]));
+            for (const k of corruptKeys)
+                if (!map.has(k))
+                    map.set(k, "\u0000corrupt");
+            last = map;
+        },
+        hasBaseline() {
+            return last !== null;
+        },
+        diff(data) {
+            const next = new Map();
+            const changed = [];
+            const removed = [];
+            const obj = data || {};
+            for (const k of Object.keys(obj)) {
+                const json = serializeValue(obj[k]);
+                next.set(k, json);
+                if (!last || last.get(k) !== json)
+                    changed.push([k, json]);
+            }
+            if (last)
+                for (const k of last.keys())
+                    if (!next.has(k))
+                        removed.push(k);
+            return { changed, removed, next };
+        },
+        commit(next) {
+            last = next;
+        }
+    };
+}
 function jsonDriver(file) {
     return {
         async fetch() {
@@ -65,6 +106,7 @@ function jsonDriver(file) {
 }
 function sqliteDriver(file) {
     let db = null;
+    const tracker = createDeltaTracker();
     const open = () => {
         if (!db) {
             const BetterSqlite3 = (0, loader_js_1.need)("better-sqlite3");
@@ -77,24 +119,42 @@ function sqliteDriver(file) {
     return {
         async fetch() {
             const out = {};
+            const corrupt = [];
             for (const row of open().prepare("SELECT key, value FROM kv").all()) {
                 try {
                     out[row.key] = JSON.parse(row.value);
                 }
-                catch { }
+                catch {
+                    corrupt.push(row.key);
+                }
             }
+            tracker.reset(out, corrupt);
             return out;
         },
         async save(data) {
             const d = open();
-            const stmt = d.prepare("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value");
-            const tx = d.transaction((obj) => {
-                // Snapshot semantics: replace the whole store so removed keys stay removed.
-                d.prepare("DELETE FROM kv").run();
-                for (const k of Object.keys(obj || {}))
-                    stmt.run(k, JSON.stringify(obj[k]));
+            const delta = tracker.diff(data);
+            const fullReplace = !tracker.hasBaseline();
+            if (!fullReplace && !delta.changed.length && !delta.removed.length) {
+                tracker.commit(delta.next);
+                return;
+            }
+            const upsert = d.prepare("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value");
+            const remove = d.prepare("DELETE FROM kv WHERE key = ?");
+            const tx = d.transaction(() => {
+                if (fullReplace) {
+                    // No baseline yet: replace the whole store so stale keys are removed.
+                    d.prepare("DELETE FROM kv").run();
+                }
+                else {
+                    for (const k of delta.removed)
+                        remove.run(k);
+                }
+                for (const [k, json] of delta.changed)
+                    upsert.run(k, json);
             });
-            tx(data);
+            tx();
+            tracker.commit(delta.next);
         },
         async close() {
             if (db) {
@@ -124,28 +184,42 @@ function mongoDb(url) {
 }
 function mongoDriver(url, name) {
     const coll = async () => (await mongoDb(url)).db().collection("sdk_" + (name || "sdk"));
+    const tracker = createDeltaTracker();
     return {
         async fetch() {
             const out = {};
+            const corrupt = [];
             for (const doc of await (await coll()).find({}).toArray()) {
                 if (doc.key !== undefined) {
                     try {
                         out[doc.key] = JSON.parse(doc.value);
                     }
-                    catch { }
+                    catch {
+                        corrupt.push(String(doc.key));
+                    }
                 }
             }
+            tracker.reset(out, corrupt);
             return out;
         },
         async save(data) {
             const c = await coll();
-            const keys = Object.keys(data || {});
-            await c.deleteMany({ key: { $nin: keys } });
-            const ops = keys.map((k) => ({
-                updateOne: { filter: { key: k }, update: { $set: { key: k, value: JSON.stringify(data[k]) } }, upsert: true }
+            const delta = tracker.diff(data);
+            const fullReplace = !tracker.hasBaseline();
+            if (!fullReplace && !delta.changed.length && !delta.removed.length) {
+                tracker.commit(delta.next);
+                return;
+            }
+            if (fullReplace)
+                await c.deleteMany({ key: { $nin: [...delta.next.keys()] } });
+            else if (delta.removed.length)
+                await c.deleteMany({ key: { $in: delta.removed } });
+            const ops = delta.changed.map(([k, json]) => ({
+                updateOne: { filter: { key: k }, update: { $set: { key: k, value: json } }, upsert: true }
             }));
             if (ops.length)
                 await c.bulkWrite(ops);
+            tracker.commit(delta.next);
         },
         async close() {
             const p = mongoClients.get(url);
@@ -173,28 +247,40 @@ function redisConn(url) {
 }
 function redisDriver(url, name) {
     const key = "sdk:" + (name || "sdk");
+    const tracker = createDeltaTracker();
     return {
         async fetch() {
             const out = {};
+            const corrupt = [];
             const raw = await redisConn(url).hgetall(key);
             for (const k of Object.keys(raw || {})) {
                 try {
                     out[k] = JSON.parse(raw[k]);
                 }
-                catch { }
+                catch {
+                    corrupt.push(k);
+                }
             }
+            tracker.reset(out, corrupt);
             return out;
         },
         async save(data) {
-            const flat = {};
-            for (const k of Object.keys(data || {}))
-                flat[k] = JSON.stringify(data[k]);
+            const delta = tracker.diff(data);
+            const fullReplace = !tracker.hasBaseline();
+            if (!fullReplace && !delta.changed.length && !delta.removed.length) {
+                tracker.commit(delta.next);
+                return;
+            }
             const conn = redisConn(url);
             const multi = conn.multi();
-            multi.del(key);
-            if (Object.keys(flat).length)
-                multi.hset(key, flat);
+            if (fullReplace)
+                multi.del(key);
+            else if (delta.removed.length)
+                multi.hdel(key, ...delta.removed);
+            if (delta.changed.length)
+                multi.hset(key, Object.fromEntries(delta.changed));
             await multi.exec();
+            tracker.commit(delta.next);
         },
         async close() {
             const client = redisClients.get(url);
@@ -236,26 +322,43 @@ function mysqlPool(url, name) {
 }
 function mysqlDriver(url, name) {
     const table = tableName(name);
+    const tracker = createDeltaTracker();
     return {
         async fetch() {
             const out = {};
+            const corrupt = [];
             const [rows] = await (await mysqlPool(url, name)).query(`SELECT \`key\`, \`value\` FROM \`${table}\``);
             for (const row of rows) {
                 try {
                     out[row.key] = JSON.parse(row.value);
                 }
-                catch { }
+                catch {
+                    corrupt.push(row.key);
+                }
             }
+            tracker.reset(out, corrupt);
             return out;
         },
         async save(data) {
+            const delta = tracker.diff(data);
+            const fullReplace = !tracker.hasBaseline();
+            if (!fullReplace && !delta.changed.length && !delta.removed.length) {
+                tracker.commit(delta.next);
+                return;
+            }
             const pool = await mysqlPool(url, name);
             const conn = await pool.getConnection();
             try {
                 await conn.beginTransaction();
-                await conn.query(`DELETE FROM \`${table}\``);
-                for (const k of Object.keys(data || {})) {
-                    await conn.query(`INSERT INTO \`${table}\` (\`key\`, \`value\`) VALUES (?, ?)`, [k, JSON.stringify(data[k])]);
+                if (fullReplace)
+                    await conn.query(`DELETE FROM \`${table}\``);
+                else {
+                    for (const k of delta.removed) {
+                        await conn.query(`DELETE FROM \`${table}\` WHERE \`key\` = ?`, [k]);
+                    }
+                }
+                for (const [k, json] of delta.changed) {
+                    await conn.query(`INSERT INTO \`${table}\` (\`key\`, \`value\`) VALUES (?, ?) ON DUPLICATE KEY UPDATE \`value\` = VALUES(\`value\`)`, [k, json]);
                 }
                 await conn.commit();
             }
@@ -272,6 +375,7 @@ function mysqlDriver(url, name) {
                 }
                 catch { }
             }
+            tracker.commit(delta.next);
         },
         async close() {
             const p = mysqlPools.get(url);
@@ -314,26 +418,43 @@ function pgPool(url, name) {
 }
 function pgDriver(url, name) {
     const table = tableName(name);
+    const tracker = createDeltaTracker();
     return {
         async fetch() {
             const out = {};
+            const corrupt = [];
             const r = await (await pgPool(url, name)).query(`SELECT key, value FROM ${table}`);
             for (const row of r.rows) {
                 try {
                     out[row.key] = JSON.parse(row.value);
                 }
-                catch { }
+                catch {
+                    corrupt.push(row.key);
+                }
             }
+            tracker.reset(out, corrupt);
             return out;
         },
         async save(data) {
+            const delta = tracker.diff(data);
+            const fullReplace = !tracker.hasBaseline();
+            if (!fullReplace && !delta.changed.length && !delta.removed.length) {
+                tracker.commit(delta.next);
+                return;
+            }
             const pool = await pgPool(url, name);
             const client = await pool.connect();
             try {
                 await client.query("BEGIN");
-                await client.query(`DELETE FROM ${table}`);
-                for (const k of Object.keys(data || {})) {
-                    await client.query(`INSERT INTO ${table} (key, value) VALUES ($1, $2)`, [k, JSON.stringify(data[k])]);
+                if (fullReplace)
+                    await client.query(`DELETE FROM ${table}`);
+                else {
+                    for (const k of delta.removed) {
+                        await client.query(`DELETE FROM ${table} WHERE key = $1`, [k]);
+                    }
+                }
+                for (const [k, json] of delta.changed) {
+                    await client.query(`INSERT INTO ${table} (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [k, json]);
                 }
                 await client.query("COMMIT");
             }
@@ -350,6 +471,7 @@ function pgDriver(url, name) {
                 }
                 catch { }
             }
+            tracker.commit(delta.next);
         },
         async close() {
             const p = pgPools.get(url);

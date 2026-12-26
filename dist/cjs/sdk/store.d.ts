@@ -28,7 +28,8 @@ export declare class PersistentStore {
     readonly name: string;
     private data;
     private driver?;
-    private saveChain;
+    private dirty;
+    private saving;
     private closed;
     private writeError;
     private readonly onError?;
@@ -47,6 +48,12 @@ export declare class PersistentStore {
     /** Resolves when all queued writes have completed; rejects if the latest write failed. */
     flush(): Promise<void>;
     private persist;
+    /**
+     * Save the latest snapshot, then keep looping while new writes arrived
+     * during the save. Multiple `set()` calls made while a write is in flight
+     * collapse into a single follow-up save instead of queueing one per call.
+     */
+    private drainWrites;
     /** Flush pending writes and release the driver. Rejects if a write failed. */
     close(): Promise<void>;
 }

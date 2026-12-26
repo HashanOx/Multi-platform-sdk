@@ -19,7 +19,8 @@ class PersistentStore {
     name;
     data;
     driver;
-    saveChain = Promise.resolve();
+    dirty = false;
+    saving = null;
     closed = false;
     writeError = null;
     onError;
@@ -82,28 +83,44 @@ class PersistentStore {
     }
     /** Resolves when all queued writes have completed; rejects if the latest write failed. */
     async flush() {
-        await this.saveChain;
+        while (this.saving)
+            await this.saving;
         if (this.writeError !== null)
             throw this.writeError;
     }
     persist() {
         if (this.closed || !this.driver)
             return;
+        this.dirty = true;
+        if (!this.saving)
+            this.saving = this.drainWrites();
+    }
+    /**
+     * Save the latest snapshot, then keep looping while new writes arrived
+     * during the save. Multiple `set()` calls made while a write is in flight
+     * collapse into a single follow-up save instead of queueing one per call.
+     */
+    async drainWrites() {
         const driver = this.driver;
-        const run = async () => {
-            try {
-                await driver.save({ ...this.data });
-                this.writeError = null;
-            }
-            catch (error) {
-                this.writeError = error;
+        try {
+            while (this.dirty && driver) {
+                this.dirty = false;
                 try {
-                    this.onError?.(error);
+                    await driver.save({ ...this.data });
+                    this.writeError = null;
                 }
-                catch { }
+                catch (error) {
+                    this.writeError = error;
+                    try {
+                        this.onError?.(error);
+                    }
+                    catch { }
+                }
             }
-        };
-        this.saveChain = this.saveChain.then(run, run);
+        }
+        finally {
+            this.saving = null;
+        }
     }
     /** Flush pending writes and release the driver. Rejects if a write failed. */
     async close() {
