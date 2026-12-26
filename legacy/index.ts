@@ -192,7 +192,8 @@ export {
   getProxyAgent,
   createProxyAgent,
   getFetchAgent,
-  proxyFetch
+  proxyFetch,
+  fetchViaProxy
 } from "../sdk/common/proxy.js";
 export {
   resize,

@@ -1,4 +1,37 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.getProxyUrl = getProxyUrl;
 exports.parseNoProxy = parseNoProxy;
@@ -8,6 +41,7 @@ exports.getProxyAgent = getProxyAgent;
 exports.createProxyAgent = createProxyAgent;
 exports.getFetchAgent = getFetchAgent;
 exports.proxyFetch = proxyFetch;
+exports.fetchViaProxy = fetchViaProxy;
 const loader_js_1 = require("../loader.js");
 function getProxyUrl(opts = {}) {
     if (opts.proxy)
@@ -32,26 +66,47 @@ function parseNoProxy() {
         .map((s) => s.trim())
         .filter(Boolean);
 }
+/** Strip an optional `:port`, IPv6 brackets and a leading dot from a NO_PROXY entry. */
+function noProxyHost(entry) {
+    let e = entry.trim().toLowerCase();
+    if (e.startsWith("[")) {
+        const end = e.indexOf("]");
+        return end === -1 ? e : e.slice(1, end);
+    }
+    if ((e.match(/:/g) || []).length === 1)
+        e = e.replace(/:\d+$/, "");
+    return e;
+}
 function shouldProxy(targetUrl) {
     const list = parseNoProxy();
     if (list.length === 0)
         return true;
-    let host;
+    let host = "";
     try {
-        host = new URL(targetUrl).hostname.toLowerCase();
+        host = new URL(targetUrl).hostname.toLowerCase().replace(/^\[|\]$/g, "");
     }
-    catch {
-        host = String(targetUrl).toLowerCase();
+    catch { }
+    if (!host) {
+        // Not a valid absolute URL (or a scheme-only URL like "localhost:3000").
+        host = String(targetUrl)
+            .toLowerCase()
+            .replace(/[/?#].*$/, "")
+            .replace(/^\[([^\]]+)\](?::\d+)?$/, "$1")
+            .replace(/:\d+$/, "");
     }
     const targetWithDots = `.${host}`;
     for (const entryRaw of list) {
-        const entry = entryRaw.toLowerCase().trim();
+        const raw = entryRaw.toLowerCase().trim();
+        if (!raw)
+            continue;
+        if (raw === "*")
+            return false;
+        const entry = noProxyHost(raw);
         if (!entry)
             continue;
-        if (entry === "*")
-            return false;
         if (entry.startsWith(".")) {
-            if (host === entry.slice(1) || targetWithDots.endsWith(entry))
+            const bare = entry.slice(1);
+            if (host === bare || targetWithDots.endsWith(entry))
                 return false;
         }
         else if (host === entry) {
@@ -84,6 +139,9 @@ function normalizeProxyUrl(url) {
         return null;
     }
 }
+function isSocksProxy(proxyUrl) {
+    return /^socks(?:4a?|5h?)?:\/\//i.test(proxyUrl);
+}
 function getProxyAgent(targetUrl = "https://web.whatsapp.com", opts = {}) {
     const raw = getProxyUrl(opts);
     const proxyUrl = normalizeProxyUrl(raw);
@@ -91,6 +149,15 @@ function getProxyAgent(targetUrl = "https://web.whatsapp.com", opts = {}) {
         return undefined;
     if (!shouldProxy(targetUrl))
         return undefined;
+    if (isSocksProxy(proxyUrl)) {
+        try {
+            const { SocksProxyAgent } = (0, loader_js_1.need)("socks-proxy-agent");
+            return new SocksProxyAgent(proxyUrl);
+        }
+        catch {
+            return undefined;
+        }
+    }
     try {
         const { HttpsProxyAgent } = (0, loader_js_1.need)("https-proxy-agent");
         return new HttpsProxyAgent(proxyUrl);
@@ -121,4 +188,48 @@ async function proxyFetch(url, opts = {}) {
         catch { }
     }
     return fetch(url, opts);
+}
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+/**
+ * GET a URL through the configured proxy using Node's `http`/`https` modules
+ * (a Node `Agent` such as `HttpsProxyAgent`), so it works with platform SDKs
+ * that do not use global `fetch`. Follows redirects.
+ */
+async function fetchViaProxy(url, opts = {}) {
+    const http = await Promise.resolve().then(() => __importStar(require("node:http")));
+    const https = await Promise.resolve().then(() => __importStar(require("node:https")));
+    const agent = "agent" in opts ? opts.agent : getProxyAgent(url, opts);
+    const maxRedirects = opts.maxRedirects ?? 5;
+    let current = String(url);
+    for (let i = 0;; i++) {
+        const target = new URL(current);
+        const mod = target.protocol === "http:" ? http : https;
+        const res = await new Promise((resolve, reject) => {
+            const req = mod.request(target, { method: "GET", agent: agent, headers: opts.headers }, (r) => {
+                const chunks = [];
+                r.on("data", (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+                r.on("end", () => resolve({ status: r.statusCode || 0, headers: r.headers || {}, body: Buffer.concat(chunks) }));
+                r.on("error", reject);
+            });
+            req.on("error", reject);
+            req.end();
+        });
+        const location = res.headers.location;
+        if (REDIRECT_STATUSES.has(res.status) && location && i < maxRedirects) {
+            current = new URL(String(Array.isArray(location) ? location[0] : location), current).toString();
+            continue;
+        }
+        const body = res.body;
+        return {
+            ok: res.status >= 200 && res.status < 300,
+            status: res.status,
+            headers: res.headers,
+            async arrayBuffer() {
+                return body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
+            },
+            async text() {
+                return body.toString("utf8");
+            }
+        };
+    }
 }

@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Proxy support for WhatsApp and Telegram sessions**: new `proxy` session
+  option (`http://`, `https://`, or `socks5://` when `socks-proxy-agent` is
+  installed) that falls back to `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` and
+  honors `NO_PROXY`. WhatsApp passes an `HttpsProxyAgent` to Baileys as
+  `agent`/`fetchAgent` (WebSocket, media upload/download, link previews) from
+  `Connection` and `WhatsAppAdapter`; Telegram passes it to grammY's
+  `baseFetchConfig` and routes `downloadFile()` through `fetchViaProxy()`.
+  `proxy` is persisted in `session.json` and restored by `recover()`.
+- `common/proxy`: `fetchViaProxy()` (Node `http`/`https` GET through the
+  configured proxy, following redirects; also exported from `legacy` flat
+  exports), optional `socks-proxy-agent` support
+  in `getProxyAgent()`, and `shouldProxy()` now normalizes IPv6 hosts, strips
+  `:port` from `NO_PROXY` entries and handles host-only inputs like
+  `localhost:3000`.
 - WhatsApp `prepare` events now carry the raw pairing `code` / QR `qr` string,
   and `SessionManager` + `AkanoBot` forward them as `session:prepare` events so
   dashboards and bots can display pairing codes/QR images.

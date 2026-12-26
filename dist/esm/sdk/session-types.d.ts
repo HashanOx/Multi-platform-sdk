@@ -37,6 +37,13 @@ export interface SessionOptions {
     online?: boolean;
     presence?: boolean | Record<string, unknown>;
     prefix?: string;
+    /**
+     * Proxy URL for this platform connection (`http://`, `https://`, or
+     * `socks5://` when `socks-proxy-agent` is installed). Applied to WhatsApp
+     * (socket, media upload/download) and Telegram (Bot API + file downloads).
+     * Falls back to `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` and honors `NO_PROXY`.
+     */
+    proxy?: string;
     /** Encrypt session data at rest (`true` → SDK_SESSION_KEY env, `{ key }` → explicit, `false` → off). */
     encryption?: EncryptionSetting;
     [key: string]: unknown;

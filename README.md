@@ -413,11 +413,31 @@ from a webhook). `bot.commands.parse(text)` uses the same parser the bot uses.
 | `prefix` | string | Command prefix (default: `"."`) |
 | `online` | boolean | Mark online on connect |
 | `presence` | boolean \| object | Presence/activity status |
+| `proxy` | string | Proxy URL for this connection (`http://`, `https://`, or `socks5://` with `socks-proxy-agent`). Applies to WhatsApp (socket, media, previews) and Telegram (Bot API, file downloads); falls back to `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` and honors `NO_PROXY` |
 
 Session metadata (`platform`, `accountId`, `token`, `prefix`, `pairing`, ...) is
 saved atomically to `<sessions dir>/<platform>/<accountId>/session.json` (mode
 0600) when a session is added, so `bot.recover()` can bring Telegram and Discord
 sessions back after a restart. On WhatsApp, `creds.json` is used as well.
+
+#### Proxy
+
+Set `proxy` on a session (or `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` in the
+environment; `NO_PROXY` is honored) to route a platform connection through an
+HTTP(S) or SOCKS5 proxy. The option is saved in `session.json` and restored by
+`recover()`:
+
+```javascript
+await bot.whatsapp.add({ id: "main", proxy: "http://user:pass@proxy:8080" })
+await bot.telegram.add({ id: "support", token, proxy: "http://proxy:8080" })
+```
+
+- **WhatsApp** passes an `HttpsProxyAgent` to Baileys as its socket and fetch
+  agent, covering the WebSocket, media upload/download and link previews.
+- **Telegram** passes the agent to grammY for Bot API calls and downloads files
+  through the same tunnel.
+- **Discord** does not take a proxy option yet (discord.js manages its own
+  gateway/REST agents); use a global dispatcher or `proxyFetch` for HTTP calls.
 
 ### Session manager options (`createBot({ sessions: ... })`)
 
@@ -1762,14 +1782,16 @@ antidelete.watchAntiDelete(conn, d => conn.sendMessage(d.chat, { text: 'Deleted:
 
 ### Proxy
 
-Honors `HTTPS_PROXY` and `NO_PROXY` env. Used by Telegram and fetches.
+Honors `HTTPS_PROXY` and `NO_PROXY` env. Used by WhatsApp/Telegram sessions (see
+Session options → Proxy), converter/sender fetches, and the helpers below.
 
 | Helper | Function |
 |---|---|
 | `getProxyUrl(opts)` | resolve proxy URL |
 | `shouldProxy(url)` | false for NO_PROXY hosts |
 | `proxyFetch(url, opts)` | fetch through proxy when needed |
-| `getProxyAgent()` / `createProxyAgent(url)` / `getFetchAgent(url)` | agents |
+| `getProxyAgent()` / `createProxyAgent(url)` / `getFetchAgent(url)` | agents (`HttpsProxyAgent`, or `SocksProxyAgent` for `socks5://` when installed) |
+| `fetchViaProxy(url, opts)` | Node `http`/`https` GET through the proxy (follows redirects) |
 | `parseNoProxy(list)` / `normalizeProxyUrl(url)` | parsing helpers |
 
 ```javascript
@@ -2288,5 +2310,5 @@ provenance. Dependabot watches npm and GitHub Actions. See
 ## Limitations
 
 - `define()` only gates per-user `cooldown` — for full permission gates (`owner`, `group`, `admin`, `premium`, `reg`, `limit`) use `defineBot()`.
-- WhatsApp `Connection` has no proxy option — `HTTPS_PROXY`/`proxy` only applies to Telegram (`grammy`) and `proxyFetch`/converter fetches.
+- Telegram and WhatsApp sessions honor `proxy` and `HTTPS_PROXY`/`NO_PROXY`; Discord connections do not take a proxy option yet.
 - Types: compiled with `strict: true`; WhatsApp raw payloads are still largely `any`/`unknown` — validate at runtime.

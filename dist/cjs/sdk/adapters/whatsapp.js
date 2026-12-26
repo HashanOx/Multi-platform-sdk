@@ -102,6 +102,7 @@ class WhatsAppAdapter extends base_js_1.BaseAdapter {
             presence: this.opts.presence,
             pairing,
             prefix: this.opts.prefix || ".",
+            ...(typeof this.opts.proxy === "string" && this.opts.proxy ? { proxy: this.opts.proxy } : {}),
             reconnectBaseMs: this.opts.reconnectBaseMs || 1000,
             reconnectMaxMs: this.opts.reconnectMaxMs || 30000
         });

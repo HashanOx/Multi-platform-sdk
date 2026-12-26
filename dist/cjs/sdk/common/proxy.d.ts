@@ -12,3 +12,25 @@ export declare function getProxyAgent(targetUrl?: string, opts?: ProxyOptions): 
 export declare function createProxyAgent(opts?: ProxyOptions): unknown;
 export declare function getFetchAgent(targetUrl: string, opts?: ProxyOptions): unknown;
 export declare function proxyFetch(url: string, opts?: RequestInit & ProxyOptions): Promise<Response>;
+/** Minimal fetch-compatible response returned by {@link fetchViaProxy}. */
+export interface ProxyFetchResponse {
+    ok: boolean;
+    status: number;
+    headers: Record<string, string | string[] | undefined>;
+    arrayBuffer(): Promise<ArrayBuffer>;
+    text(): Promise<string>;
+}
+export interface FetchViaProxyOptions extends ProxyOptions {
+    /** Extra request headers. */
+    headers?: Record<string, string>;
+    /** Maximum redirects to follow (default `5`). */
+    maxRedirects?: number;
+    /** Pre-built agent (from {@link getProxyAgent}); bypasses proxy resolution. */
+    agent?: unknown;
+}
+/**
+ * GET a URL through the configured proxy using Node's `http`/`https` modules
+ * (a Node `Agent` such as `HttpsProxyAgent`), so it works with platform SDKs
+ * that do not use global `fetch`. Follows redirects.
+ */
+export declare function fetchViaProxy(url: string, opts?: FetchViaProxyOptions): Promise<ProxyFetchResponse>;

@@ -47,6 +47,7 @@ const qrcode_terminal_1 = __importDefault(require("qrcode-terminal"));
 const serialize_js_1 = require("./serialize.js");
 const WA = __importStar(require("../sdk/whatsapp.js"));
 const loader_js_1 = require("../sdk/loader.js");
+const proxy_js_1 = require("../sdk/common/proxy.js");
 let cachedBaileys = null;
 let downloadCounter = 0;
 async function baileys() {
@@ -305,6 +306,7 @@ class Connection extends node_events_1.EventEmitter {
             }
             catch { }
         };
+        const proxyAgent = (0, proxy_js_1.getProxyAgent)("https://web.whatsapp.com", this.opts.proxy ? { proxy: String(this.opts.proxy) } : {});
         const sock = B.default(Object.assign({
             version,
             logger: pino({ level: this.waLogLevel() }),
@@ -315,6 +317,7 @@ class Connection extends node_events_1.EventEmitter {
             },
             markOnlineOnConnect: !!this.opts.online,
             syncFullHistory: !!this.opts.syncFullHistory,
+            ...(proxyAgent ? { agent: proxyAgent, fetchAgent: proxyAgent } : {}),
             msgRetryCounterCache: cache,
             cachedGroupMetadata: groupCache
                 ? async (jid) => {

@@ -306,7 +306,7 @@ export { Cooldown, SpamDetection } from "../sdk/common/cooldown.js";
 export { Queue } from "../tools/common/queue.js";
 export { isLink, isVirtex, extractLinks, AntiDelete } from "../tools/common/anti.js";
 export { Notifier, getPermission, isOwner, isPremium, isAdmin, isBotAdmin } from "../sdk/common/permission.js";
-export { getProxyUrl, normalizeProxyUrl, shouldProxy, getProxyAgent, createProxyAgent, getFetchAgent, proxyFetch } from "../sdk/common/proxy.js";
+export { getProxyUrl, normalizeProxyUrl, shouldProxy, getProxyAgent, createProxyAgent, getFetchAgent, proxyFetch, fetchViaProxy } from "../sdk/common/proxy.js";
 export { resize, toAudio, toPTT, toVideo, ffmpeg, addExif, makeExif, runFfmpeg, runFfprobe, isReadableStream, saveStreamToFile, getSpawnEnv } from "../sdk/common/converter.js";
 export { texted, status, userCard, spaced, formatNumber, esc, bold, sizeLimit, matcher, formatSize, cap, example, TG_PHOTO_MAX, TG_UPLOAD_MAX, toTime, generateLink, socmed } from "./core.js";
 export { Esc, chop, keyboard, presence, typing, sendRetry, answerTap, sendReact, mediaFile, isConflict, classifyError, setMyCommands, sendRichMessage, sendRichMessageDraft } from "./telegram.js";

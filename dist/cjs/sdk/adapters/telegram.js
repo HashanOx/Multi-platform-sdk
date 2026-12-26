@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.TelegramAdapter = void 0;
 exports.extractTelegramMedia = extractTelegramMedia;
 const grammy_1 = require("grammy");
+const proxy_js_1 = require("../common/proxy.js");
 const base_js_1 = require("./base.js");
 const message_js_1 = require("../message.js");
 const actions_js_1 = require("../actions.js");
@@ -55,6 +56,7 @@ class TelegramAdapter extends base_js_1.BaseAdapter {
     webhookMode;
     webhook;
     botInfo;
+    proxy;
     lastSent = new Map();
     meId = null;
     constructor(sessionId, accountId, opts = {}) {
@@ -75,6 +77,8 @@ class TelegramAdapter extends base_js_1.BaseAdapter {
         if (opts.botInfo && typeof opts.botInfo === "object") {
             this.botInfo = opts.botInfo;
         }
+        if (typeof opts.proxy === "string" && opts.proxy)
+            this.proxy = opts.proxy;
     }
     /** True when this adapter receives updates through HTTP webhooks instead of polling. */
     get isWebhookMode() {
@@ -90,7 +94,13 @@ class TelegramAdapter extends base_js_1.BaseAdapter {
             return;
         if (!this.token)
             throw new Error(`Telegram token required for ${this.sessionId}`);
-        const bot = new grammy_1.Bot(this.token, this.botInfo ? { botInfo: this.botInfo } : undefined);
+        const proxyAgent = (0, proxy_js_1.getProxyAgent)("https://api.telegram.org", this.proxy ? { proxy: this.proxy } : {});
+        const botConfig = {};
+        if (this.botInfo)
+            botConfig.botInfo = this.botInfo;
+        if (proxyAgent)
+            botConfig.client = { baseFetchConfig: { agent: proxyAgent } };
+        const bot = new grammy_1.Bot(this.token, Object.keys(botConfig).length ? botConfig : undefined);
         this.bot = bot;
         const onUpdate = (ctx) => {
             try {
@@ -582,7 +592,9 @@ class TelegramAdapter extends base_js_1.BaseAdapter {
             const filePath = file && file.file_path;
             if (!filePath)
                 return null;
-            const res = await fetch(`https://api.telegram.org/file/bot${this.token}/${filePath}`);
+            const url = `https://api.telegram.org/file/bot${this.token}/${filePath}`;
+            const proxyAgent = (0, proxy_js_1.getProxyAgent)("https://api.telegram.org", this.proxy ? { proxy: this.proxy } : {});
+            const res = proxyAgent ? await (0, proxy_js_1.fetchViaProxy)(url, { agent: proxyAgent }) : await fetch(url);
             if (!res || !res.ok)
                 return null;
             return Buffer.from(await res.arrayBuffer());

@@ -16,6 +16,8 @@ export interface ConnectionOptions {
     syncFullHistory?: boolean;
     prefix?: string;
     bot?: ((id: string) => boolean) | null;
+    /** Proxy URL for the Baileys socket and its HTTP requests (media, previews). */
+    proxy?: string;
     reconnectBaseMs?: number;
     reconnectMaxMs?: number;
     [key: string]: unknown;

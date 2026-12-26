@@ -8,6 +8,7 @@ import qrcode from "qrcode-terminal";
 import { serializeM } from "./serialize.js";
 import * as WA from "../sdk/whatsapp.js";
 import { freshRequire, need, needAsync } from "../sdk/loader.js";
+import { getProxyAgent } from "../sdk/common/proxy.js";
 let cachedBaileys = null;
 let downloadCounter = 0;
 async function baileys() {
@@ -266,6 +267,7 @@ export class Connection extends EventEmitter {
             }
             catch { }
         };
+        const proxyAgent = getProxyAgent("https://web.whatsapp.com", this.opts.proxy ? { proxy: String(this.opts.proxy) } : {});
         const sock = B.default(Object.assign({
             version,
             logger: pino({ level: this.waLogLevel() }),
@@ -276,6 +278,7 @@ export class Connection extends EventEmitter {
             },
             markOnlineOnConnect: !!this.opts.online,
             syncFullHistory: !!this.opts.syncFullHistory,
+            ...(proxyAgent ? { agent: proxyAgent, fetchAgent: proxyAgent } : {}),
             msgRetryCounterCache: cache,
             cachedGroupMetadata: groupCache
                 ? async (jid) => {

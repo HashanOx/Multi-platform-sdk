@@ -28,6 +28,7 @@ export declare class TelegramAdapter extends BaseAdapter {
     private readonly webhookMode;
     private readonly webhook;
     private readonly botInfo?;
+    private readonly proxy?;
     private readonly lastSent;
     private meId;
     constructor(sessionId: string, accountId: string, opts?: Partial<SessionOptions>);

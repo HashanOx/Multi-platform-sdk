@@ -145,3 +145,12 @@ TypeScript SDK; build: `npm run build`; tests: `node --test "test/*.test.mjs"` a
 - Discord adapter: embed rendering via content, `isBotAdmin` (gateway permissions / webhook app_permissions), media download from attachments; capabilities updated.
 - Coverage: gate lines 70 / functions 70 / branches 65 with excludes for `dist/cjs/sdk/{telegram,discord,senders,exif,voip}.js`; current ~75.4/67.4/74.5. Added `test/parity.test.mjs` (16 tests) + `test/utility.test.mjs` (5 tests); updated consolidation/lazy tests; 261 tests pass.
 - Docs: README Modern Parity section + content/commands/structure/development updates; docs/legacy.md parity notes/table; CHANGELOG 2.1.0; CONTRIBUTING coverage note.
+
+## Proxy support pass (WhatsApp + Telegram)
+- `sdk/session-types.ts` — `SessionOptions.proxy` documented (persisted automatically in `session.json`, restored by `recover()`).
+- `sdk/common/proxy.ts` — `getProxyAgent()` now supports optional `socks-proxy-agent` for `socks4/5://`; `shouldProxy()` normalizes IPv6 hosts and strips `:port` from `NO_PROXY` entries, and handles host-only inputs (`localhost:3000`) via a raw-string fallback; added `fetchViaProxy(url, opts)` (Node `http`/`https` GET through the agent, follows redirects, returns a fetch-like `{ok,status,headers,arrayBuffer(),text()}`).
+- `lib/connection.ts` — `ConnectionOptions.proxy`; `link()` resolves an agent via `getProxyAgent("https://web.whatsapp.com", ...)` (honors `HTTPS_PROXY`/`NO_PROXY`) and passes it as Baileys `agent` + `fetchAgent` (extra can still override).
+- `sdk/adapters/whatsapp.ts` — forwards `opts.proxy` to `Connection`.
+- `sdk/adapters/telegram.ts` — `TelegramAdapter` stores `opts.proxy`, passes `getProxyAgent("https://api.telegram.org", ...)` into grammY `client.baseFetchConfig.agent`, and `downloadFile()` uses `fetchViaProxy()` only when a proxy agent resolves (plain `fetch` otherwise).
+- Discord connections intentionally not proxied (discord.js gateway/REST own agents); documented in README Limitations.
+- Tests: new `test/proxy.test.mjs` (14 tests): helper/env/NO_PROXY/IPv6/port edge cases, lazy loading probe, `fetchViaProxy` + `proxyFetch` against a local HTTP CONNECT proxy (redirects, 404, maxRedirects, NO_PROXY), Telegram grammY config + download routing, WhatsApp Connection `agent`/`fetchAgent` wiring with a stubbed Baileys, adapter -> Connection forwarding, session.json persistence + recover.
