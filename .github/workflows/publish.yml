@@ -42,4 +42,4 @@ jobs:
             exit 1
           fi
           unset NODE_AUTH_TOKEN
-          npm publish --access public --loglevel verbose
+          npm publish --access public
