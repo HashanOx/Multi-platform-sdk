@@ -5,7 +5,7 @@ const path = require("node:path");
 
 function loadSdk() {
   try {
-    return require("@hashan/sdk");
+    return require("@hashanox/sdk");
   } catch (firstError) {
     // When running this file straight from the SDK repository (without a local
     // website/node_modules install), fall back to the repository root package.

@@ -36,8 +36,8 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
     for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) __createBinding(exports, m, p);
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-// Root entry: modern SDK only. Legacy v1 APIs live at `@hashan/sdk/legacy`;
-// optional tools live at `@hashan/sdk/tools`.
+// Root entry: modern SDK only. Legacy v1 APIs live at `@hashanox/sdk/legacy`;
+// optional tools live at `@hashanox/sdk/tools`.
 const modern = __importStar(require("../sdk/index.js"));
 __exportStar(require("../sdk/index.js"), exports);
 exports.default = modern;

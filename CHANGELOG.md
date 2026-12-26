@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to `@hashan/sdk` are documented in this file.
+All notable changes to `@hashanox/sdk` are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -95,7 +95,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Modern parity for v1 features** in `@hashan/sdk`:
+- **Modern parity for v1 features** in `@hashanox/sdk`:
   - Commands: `defineCommand()` (maps v1 `define`/`defineBot` fields), option
     schemas with `ctx.named` + coercion/choices/required checks, gates
     (`groupOnly`, `privateOnly`, `botAdminOnly`, `registeredOnly` with
@@ -146,11 +146,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Subpath split**: `@hashan/sdk/legacy` (v1 compatibility layer: `Platform`,
+- **Subpath split**: `@hashanox/sdk/legacy` (v1 compatibility layer: `Platform`,
   `define`/`defineBot`, `runtime`, `sessions`, `senders`, WhatsApp helpers,
-  plugins, tools, and modern re-exports) and `@hashan/sdk/tools` (`cards`,
+  plugins, tools, and modern re-exports) and `@hashanox/sdk/tools` (`cards`,
   `verify`, `i18n`, `voice`, `discordVoice`, `airich`, `antidelete`, `buttons`,
-  `menu`, `common.anti`, `common.queue`), plus `@hashan/sdk/legacy/voip`.
+  `menu`, `common.anti`, `common.queue`), plus `@hashanox/sdk/legacy/voip`.
   Documented in `docs/legacy.md`.
 - `test/consolidation.test.mjs`: locks the root/legacy/tools boundaries, root
   lazy-loading (no baileys/sharp/discord.js/grammY/legacy/tools on import) and
@@ -165,13 +165,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking — root is modern-only**: `@hashan/sdk` now exports `createBot`,
+- **Breaking — root is modern-only**: `@hashanox/sdk` now exports `createBot`,
   `AkanoBot`, `SessionManager`, commands, unified content/actions/markdown,
   webhooks, broadcast, testing, `PersistentStore`, crypto, logger, `wizard` and
   `scheduler`. The v1 API (`Platform`, `define`, `runtime`, `sessions`,
   `senders`, `Database`, `Function`, `Exif`, `Spam`, `callFor`, WhatsApp/TG/DC
-  helper namespaces, `Config`, `loadConfig`) moved to `@hashan/sdk/legacy`;
-  tools moved to `@hashan/sdk/tools`. `Platform.*` static attachments are
+  helper namespaces, `Config`, `loadConfig`) moved to `@hashanox/sdk/legacy`;
+  tools moved to `@hashanox/sdk/tools`. `Platform.*` static attachments are
   attached by the legacy entry only.
 - **Breaking — no import-time side effects at the root**: `dotenv/config`
   loading, the global `unhandledRejection` handler and eager `Config =
@@ -180,7 +180,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with modern `./sessions`: `Platform`/`Connection` use `./session-legacy` and
   `Sessions` uses `./sessions-legacy`.
 - **Breaking — plugins are legacy-only**: the `plugins_dir` / `define()` /
-  `defineBot()` file-plugin system lives in `@hashan/sdk/legacy`; modern bots use
+  `defineBot()` file-plugin system lives in `@hashanox/sdk/legacy`; modern bots use
   category command files (`{ category, commands }`) with `CommandLoader`.
 - Source layout consolidated: legacy modules moved to `legacy/`, optional tools
   to `tools/`; shared engine stays in `lib/` (`auth`, `connection`, `database`,

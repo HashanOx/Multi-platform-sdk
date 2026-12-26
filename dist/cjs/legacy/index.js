@@ -40,11 +40,11 @@ exports.normalizeProxyUrl = exports.getProxyUrl = exports.isBotAdmin = exports.i
 exports.button = exports.card = exports.sendRichMessageDraft = exports.sendRichMessage = exports.setMyCommands = exports.classifyError = exports.isConflict = exports.mediaFile = exports.sendReact = exports.answerTap = exports.sendRetry = exports.typing = exports.presence = exports.keyboard = exports.chop = exports.Esc = exports.socmed = exports.generateLink = exports.toTime = exports.TG_UPLOAD_MAX = exports.TG_PHOTO_MAX = exports.example = exports.cap = exports.formatSize = exports.matcher = exports.sizeLimit = exports.bold = exports.esc = exports.formatNumber = exports.spaced = exports.userCard = exports.status = exports.texted = exports.getSpawnEnv = exports.saveStreamToFile = exports.isReadableStream = exports.runFfprobe = exports.runFfmpeg = exports.makeExif = exports.addExif = exports.ffmpeg = exports.toVideo = exports.toPTT = exports.toAudio = exports.resize = exports.proxyFetch = exports.getFetchAgent = exports.createProxyAgent = exports.getProxyAgent = exports.shouldProxy = void 0;
 exports.downloadAndSaveMediaMessage = exports.copyNForward = exports.groupStatus = exports.sendPtv = exports.pollResult = exports.sendContact = exports.sendVideoAsSticker = exports.sendAlbum = exports.sendAlbumMessage = exports.sndAlb = exports.sendProgress = exports.sendMessageVerifyV2 = exports.sendMessageVerify = exports.sendMessageModifyV2 = exports.sendMessageModify = exports.serializeM = exports.smsg = exports.AIRichBuilder = exports.stripMd = exports.splitSmart = exports.sanitize = exports.media = exports.download = exports.delay = exports.mention = exports.react = exports.sticker = exports.file = exports.poll = exports.reply = exports.forward = exports.send = exports.ui = exports.md = exports.clock = exports.meter = exports.thumb = exports.attach = exports.clear = exports.watch = exports.actionRow = void 0;
 exports.createPlatform = createPlatform;
-// Legacy v1 compatibility layer. This is the old fat root (`@hashan/sdk` in
+// Legacy v1 compatibility layer. This is the old fat root (`@hashanox/sdk` in
 // v1.x): Platform, define, runtime, sessions, plugin helpers, tools, WhatsApp
 // helpers, and the modern API re-exported for drop-in migration.
 //
-// New code should import from `@hashan/sdk` (modern) or `@hashan/sdk/tools`.
+// New code should import from `@hashanox/sdk` (modern) or `@hashanox/sdk/tools`.
 // See docs/legacy.md for the migration guide.
 if (process.env.NODE_ENV !== "production") {
     Promise.resolve().then(() => __importStar(require("dotenv/config"))).catch(() => { });

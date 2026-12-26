@@ -2,7 +2,7 @@
   "name": "__NAME__",
   "version": "1.0.0",
   "private": true,
-  "description": "Multi-platform bot built with @hashan/sdk",
+  "description": "Multi-platform bot built with @hashanox/sdk",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
@@ -13,6 +13,6 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@hashan/sdk": "^__SDK_VERSION__"
+    "@hashanox/sdk": "^__SDK_VERSION__"
   }
 }

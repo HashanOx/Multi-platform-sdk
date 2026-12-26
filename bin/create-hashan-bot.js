@@ -2,10 +2,10 @@
 "use strict";
 
 /**
- * create-hashan-bot — scaffold a new multi-platform bot project for @hashan/sdk.
+ * create-hashan-bot — scaffold a new multi-platform bot project for @hashanox/sdk.
  *
  * Usage:
- *   npx @hashan/sdk create-hashan-bot my-bot --platforms telegram,discord
+ *   npx @hashanox/sdk create-hashan-bot my-bot --platforms telegram,discord
  *   node bin/create-hashan-bot.js my-bot --prefix "!" --yes --no-install --no-git
  */
 

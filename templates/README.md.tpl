@@ -2,7 +2,7 @@
 
 # __NAME__
 
-Multi-platform bot built with **[@hashan/sdk](https://www.npmjs.com/package/@hashan/sdk)** — platforms: __PLATFORMS__
+Multi-platform bot built with **[@hashanox/sdk](https://www.npmjs.com/package/@hashanox/sdk)** — platforms: __PLATFORMS__
 
 </div>
 
@@ -58,4 +58,4 @@ Session credentials are stored in `sessions/`.
 
 ## Docs
 
-Full SDK documentation: see the [@hashan/sdk README](https://github.com/HashanOx/Multi-platform-sdk#readme).
+Full SDK documentation: see the [@hashanox/sdk README](https://github.com/HashanOx/Multi-platform-sdk#readme).

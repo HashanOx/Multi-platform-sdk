@@ -1,6 +1,6 @@
 // Modern SDK surface. Keep this entry free of platform SDKs (lazy-loaded by the
 // SessionManager adapters) and free of legacy v1 modules, which live behind
-// `@hashan/sdk/legacy` and `@hashan/sdk/tools`.
+// `@hashanox/sdk/legacy` and `@hashanox/sdk/tools`.
 export { SessionManager, createSessionManager, SESSION_LOCK_FILE } from "./session-manager.js";
 export { BUILTIN_PLATFORMS, PLATFORM_NAME_RE, isBuiltinPlatform, validatePlatformName, qualifySessionId, parseSessionId, validateAccountId, isValidTransition } from "./session-types.js";
 export { AkanoBot, createBot } from "./bot.js";

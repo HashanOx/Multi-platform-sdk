@@ -1,7 +1,7 @@
-// __NAME__ — multi-platform bot built with @hashan/sdk
+// __NAME__ — multi-platform bot built with @hashanox/sdk
 // Platforms: __PLATFORMS__
 const path = require("node:path");
-const { createBot } = require("@hashan/sdk");
+const { createBot } = require("@hashanox/sdk");
 
 // Load .env if present (built into Node 20.12+, ignored on older versions)
 try {

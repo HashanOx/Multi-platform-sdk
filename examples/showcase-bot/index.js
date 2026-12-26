@@ -2,7 +2,7 @@
 "use strict";
 
 const path = require("node:path");
-const { createBot, createTestBot, defineCommand, SDK_VERSION } = require("@hashan/sdk");
+const { createBot, createTestBot, defineCommand, SDK_VERSION } = require("@hashanox/sdk");
 
 const COMMANDS_DIR = path.join(__dirname, "commands");
 const SESSIONS_DIR = process.env.SESSIONS_DIR || path.join(__dirname, "data", "sessions");
@@ -75,7 +75,7 @@ function attachLogging(bot) {
 }
 
 async function demo() {
-  console.log(`@hashan/sdk ${SDK_VERSION} showcase bot — offline demo\n`);
+  console.log(`@hashanox/sdk ${SDK_VERSION} showcase bot — offline demo\n`);
   const tb = await createTestBot({
     prefix: "!",
     commands: { dir: COMMANDS_DIR }
@@ -96,7 +96,7 @@ async function demo() {
     const cases = [
       ["!help", {}],
       ["!ping", {}],
-      ["!echo hello from @hashan/sdk", {}],
+      ["!echo hello from @hashanox/sdk", {}],
       ["!poll", {}],
       ["!embed", {}],
       ["!whoami", { platform: "discord" }],

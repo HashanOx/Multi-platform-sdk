@@ -1,4 +1,4 @@
-const { formatMarkdown } = require("@hashan/sdk");
+const { formatMarkdown } = require("@hashanox/sdk");
 
 module.exports = {
   category: "general",

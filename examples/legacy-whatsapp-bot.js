@@ -1,7 +1,7 @@
 // Legacy v1 WhatsApp bot with plugin files from ./examples/plugins.
-// The v1 API lives behind `@hashan/sdk/legacy` in v2.
+// The v1 API lives behind `@hashanox/sdk/legacy` in v2.
 //   PAIRING_NUMBER=6281234567890 node examples/legacy-whatsapp-bot.js
-const { Platform } = require("@hashan/sdk/legacy");
+const { Platform } = require("@hashanox/sdk/legacy");
 
 const wa = new Platform({
   platform: "whatsapp",

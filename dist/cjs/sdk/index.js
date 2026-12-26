@@ -1,7 +1,7 @@
 "use strict";
 // Modern SDK surface. Keep this entry free of platform SDKs (lazy-loaded by the
 // SessionManager adapters) and free of legacy v1 modules, which live behind
-// `@hashan/sdk/legacy` and `@hashan/sdk/tools`.
+// `@hashanox/sdk/legacy` and `@hashanox/sdk/tools`.
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
     var desc = Object.getOwnPropertyDescriptor(m, k);

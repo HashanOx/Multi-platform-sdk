@@ -67,7 +67,7 @@ describe("create-hashan-bot CLI", () => {
 
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
     assert.equal(pkg.name, "cool-bot");
-    assert.ok(pkg.dependencies["@hashan/sdk"]);
+    assert.ok(pkg.dependencies["@hashanox/sdk"]);
     assert.equal(pkg.scripts.start, "node src/index.js");
     assert.match(pkg.scripts.test, /node --test/);
 

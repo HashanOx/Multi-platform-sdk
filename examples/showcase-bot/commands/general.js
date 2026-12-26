@@ -1,4 +1,4 @@
-const { cards } = require("@hashan/sdk");
+const { cards } = require("@hashanox/sdk");
 
 module.exports = {
   category: "general",
@@ -98,7 +98,7 @@ module.exports = {
       description: "Render a welcome card image with the SDK cards tool",
       execute: async (ctx) => {
         const image = await cards.welcome(ctx.sender.name, ctx.chat.name || "Showcase", 1);
-        return ctx.reply({ image, caption: "Welcome card from @hashan/sdk" });
+        return ctx.reply({ image, caption: "Welcome card from @hashanox/sdk" });
       }
     }
   ]

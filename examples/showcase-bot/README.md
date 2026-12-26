@@ -1,6 +1,6 @@
 # Showcase bot
 
-A complete example bot built on `@hashan/sdk` v2, showing the modern API:
+A complete example bot built on `@hashanox/sdk` v2, showing the modern API:
 
 - Multi-platform `createBot` (WhatsApp, Telegram, Discord) with session persistence
 - Modern commands with options, cooldowns, owner gates, unified replies, embeds, polls and media download
@@ -47,7 +47,7 @@ Set any combination of platforms:
 To use it outside this repository, copy this folder into your own project and add the SDK:
 
 ```bash
-npm install @hashan/sdk
+npm install @hashanox/sdk
 ```
 
 ## Web control room (`website/`)

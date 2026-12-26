@@ -1,4 +1,4 @@
-# Contributing to @hashan/sdk
+# Contributing to @hashanox/sdk
 
 Thanks for helping improve the SDK! This guide covers setup, the quality gates
 that CI enforces, and the conventions we follow.

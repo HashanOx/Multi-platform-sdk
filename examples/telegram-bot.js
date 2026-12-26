@@ -1,6 +1,6 @@
 // Telegram bot using the unified SessionManager/AkanoBot API.
 //   TELEGRAM_TOKEN=123456:ABCDEF node examples/telegram-bot.js
-const { createBot } = require("@hashan/sdk");
+const { createBot } = require("@hashanox/sdk");
 
 const bot = createBot({
   sessions: { dir: "./sessions" },

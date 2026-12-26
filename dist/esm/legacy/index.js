@@ -1,8 +1,8 @@
-// Legacy v1 compatibility layer. This is the old fat root (`@hashan/sdk` in
+// Legacy v1 compatibility layer. This is the old fat root (`@hashanox/sdk` in
 // v1.x): Platform, define, runtime, sessions, plugin helpers, tools, WhatsApp
 // helpers, and the modern API re-exported for drop-in migration.
 //
-// New code should import from `@hashan/sdk` (modern) or `@hashan/sdk/tools`.
+// New code should import from `@hashanox/sdk` (modern) or `@hashanox/sdk/tools`.
 // See docs/legacy.md for the migration guide.
 if (process.env.NODE_ENV !== "production") {
     import("dotenv/config").catch(() => { });

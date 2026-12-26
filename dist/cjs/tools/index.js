@@ -35,7 +35,7 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.Queue = exports.extractLinks = exports.isVirtex = exports.isLink = exports.AntiDelete = exports.AIRichBuilder = exports.dcvoice = exports.common = exports.menu = exports.buttons = exports.antidelete = exports.airich = exports.discordVoice = exports.voice = exports.i18n = exports.verify = exports.cards = void 0;
 // Optional tools: everything moved out of the modern root that isn't needed by
-// createBot/SessionManager. Import from `@hashan/sdk/tools`.
+// createBot/SessionManager. Import from `@hashanox/sdk/tools`.
 const cards = __importStar(require("./cards.js"));
 exports.cards = cards;
 const verify = __importStar(require("./verify.js"));

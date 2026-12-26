@@ -1,14 +1,14 @@
 <div align="center">
 
-# @hashan/sdk
+# @hashanox/sdk
 
 **One SDK for WhatsApp, Telegram and Discord bots — in TypeScript.**
 
 Forked from *kutashiakanocanzy*
 
 [![CI](https://github.com/HashanOx/Multi-platform-sdk/actions/workflows/ci.yml/badge.svg)](https://github.com/HashanOx/Multi-platform-sdk/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/@hashan/sdk.svg)](https://www.npmjs.com/package/@hashan/sdk)
-[![node](https://img.shields.io/node/v/@hashan/sdk.svg)](https://www.npmjs.com/package/@hashan/sdk)
+[![npm](https://img.shields.io/npm/v/@hashanox/sdk.svg)](https://www.npmjs.com/package/@hashanox/sdk)
+[![node](https://img.shields.io/node/v/@hashanox/sdk.svg)](https://www.npmjs.com/package/@hashanox/sdk)
 [![license](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](./LICENSE)
 
 *CJS + ESM + `.d.ts`. Connection, session, plugins, serialize and media convert handled — you just write commands.*
@@ -21,12 +21,12 @@ Forked from *kutashiakanocanzy*
 
 </div>
 
-> **v2.1 — modern root with v1 parity, legacy and tools subpaths.** `@hashan/sdk`
+> **v2.1 — modern root with v1 parity, legacy and tools subpaths.** `@hashanox/sdk`
 > exports the modern `createBot`/`SessionManager` API plus modern equivalents for
 > v1 features (command options/gates/`defineCommand`, plugin-file loading, media
 > download, embeds, WhatsApp/Telegram/Discord helper methods, utility namespaces
 > and lazy feature facades). The old `Platform`/`define`/`runtime` API remains at
-> **`@hashan/sdk/legacy`** and optional tools at **`@hashan/sdk/tools`**.
+> **`@hashanox/sdk/legacy`** and optional tools at **`@hashanox/sdk/tools`**.
 > See [docs/legacy.md](./docs/legacy.md) for the migration guide.
 
 ## Contents
@@ -76,9 +76,9 @@ Forked from *kutashiakanocanzy*
 ## Install
 
 ```bash
-npm install @hashan/sdk
+npm install @hashanox/sdk
 # pin a version:
-npm install @hashan/sdk@2.1.0
+npm install @hashanox/sdk@2.1.0
 # optional peer deps — install only what you use:
 npm install better-sqlite3   # sqlite://
 # npm install ioredis        # redis://
@@ -92,19 +92,19 @@ Build output is `dist/cjs` (require) + `dist/esm` (import) + `.d.ts`, built via 
 
 ```javascript
 // CommonJS — modern API from the root
-const { createBot, SessionManager, formatMarkdown } = require('@hashan/sdk')
+const { createBot, SessionManager, formatMarkdown } = require('@hashanox/sdk')
 // v1 API compatibility layer (Platform, define, runtime, sessions, plugins, senders, ...)
-const { Platform, define, sessions } = require('@hashan/sdk/legacy')
+const { Platform, define, sessions } = require('@hashanox/sdk/legacy')
 // optional tools (cards, verify, i18n, voice, airich, antidelete, buttons, menu)
-const { cards, verify, i18n } = require('@hashan/sdk/tools')
+const { cards, verify, i18n } = require('@hashanox/sdk/tools')
 ```
 
 ```typescript
 // ESM + types (equivalent, pick one)
-import { createBot, type IncomingMessage, type BotHealth } from '@hashan/sdk'
-import { Platform, define } from '@hashan/sdk/legacy'
-import { cards, verify, i18n } from '@hashan/sdk/tools'
-import type { PlatformOptions, ButtonInput, HtmlOptions } from '@hashan/sdk/legacy'
+import { createBot, type IncomingMessage, type BotHealth } from '@hashanox/sdk'
+import { Platform, define } from '@hashanox/sdk/legacy'
+import { cards, verify, i18n } from '@hashanox/sdk/tools'
+import type { PlatformOptions, ButtonInput, HtmlOptions } from '@hashanox/sdk/legacy'
 ```
 
 ## Legacy & Tools Subpaths
@@ -114,21 +114,21 @@ modern path never loads legacy code or platform SDKs:
 
 | Subpath | Contains | Notes |
 |---|---|---|
-| `@hashan/sdk` | `createBot`/`AkanoBot`, `SessionManager`, command registry/loader/sync, unified content/actions/markdown, webhooks, broadcast, test harness, `PersistentStore`, crypto, logger, `wizard`, `scheduler`; utility helpers (`core`, `text`, `utils`, `menu`, `i18n`, `anti`, `queue`, `permission`, `Spam`, `Cooldown`, `Database`, `auth`, `loadConfig`); lazy feature facades (`whatsapp`, `senders`, `telegram`, `discord`, `converter`, `proxy`, `exif`, `voip`, `cards`, `verify`, `airich`, `antidelete`, `buttons`, `voice`, `discordVoice`, `tools`) | No legacy imports; no platform SDKs or tools loaded until a session/feature is used |
-| `@hashan/sdk/legacy` | v1 API: `Platform`, `define`/`defineBot`, `runtime`, `sessions`, `session`, `Function`, `Exif`, `callFor`/`VoiceCall`, `smsg`/`serializeM`, plugin helpers and `common`; also re-exports the modern API and `tools` for drop-in migration | Compatibility layer; most features now have modern equivalents (see below). Default session dirs are `./session-legacy` and `./sessions-legacy` |
-| `@hashan/sdk/tools` | Optional tools: `cards`, `verify`, `i18n`, `voice`, `discordVoice`, `airich`, `antidelete`, `buttons`, `menu`, `common.anti`, `common.queue` | Still supported; the same tools are reachable lazily from the modern root (`@hashan/sdk`) |
+| `@hashanox/sdk` | `createBot`/`AkanoBot`, `SessionManager`, command registry/loader/sync, unified content/actions/markdown, webhooks, broadcast, test harness, `PersistentStore`, crypto, logger, `wizard`, `scheduler`; utility helpers (`core`, `text`, `utils`, `menu`, `i18n`, `anti`, `queue`, `permission`, `Spam`, `Cooldown`, `Database`, `auth`, `loadConfig`); lazy feature facades (`whatsapp`, `senders`, `telegram`, `discord`, `converter`, `proxy`, `exif`, `voip`, `cards`, `verify`, `airich`, `antidelete`, `buttons`, `voice`, `discordVoice`, `tools`) | No legacy imports; no platform SDKs or tools loaded until a session/feature is used |
+| `@hashanox/sdk/legacy` | v1 API: `Platform`, `define`/`defineBot`, `runtime`, `sessions`, `session`, `Function`, `Exif`, `callFor`/`VoiceCall`, `smsg`/`serializeM`, plugin helpers and `common`; also re-exports the modern API and `tools` for drop-in migration | Compatibility layer; most features now have modern equivalents (see below). Default session dirs are `./session-legacy` and `./sessions-legacy` |
+| `@hashanox/sdk/tools` | Optional tools: `cards`, `verify`, `i18n`, `voice`, `discordVoice`, `airich`, `antidelete`, `buttons`, `menu`, `common.anti`, `common.queue` | Still supported; the same tools are reachable lazily from the modern root (`@hashanox/sdk`) |
 
 Legacy `Platform.menu`/`Platform.whatsapp`-style static attachments and the
 global `dotenv`/`unhandledRejection` import side effects live only in
-`@hashan/sdk/legacy`. Legacy plugin files are also loaded by the modern
+`@hashanox/sdk/legacy`. Legacy plugin files are also loaded by the modern
 `CommandLoader` (see [Modern Parity](#modern-parity-v1-equivalents)), and the
 modern `CommandRegistry`/category-file system (`{ category, commands }`) is the
 recommended replacement. See [docs/legacy.md](./docs/legacy.md).
 
 ## Modern Parity (v1 equivalents)
 
-Modern `@hashan/sdk` now includes equivalents for the v1 feature set so you
-rarely need `@hashan/sdk/legacy`:
+Modern `@hashanox/sdk` now includes equivalents for the v1 feature set so you
+rarely need `@hashanox/sdk/legacy`:
 
 - **Commands**: `defineCommand()` (v1 `define`/`defineBot` flags map to modern
   fields), argument schemas with `ctx.named`, gates (`groupOnly`, `privateOnly`,
@@ -156,10 +156,10 @@ rarely need `@hashan/sdk/legacy`:
   `i18n`, `anti`, `queue`, `permission`), `Spam`, `Cooldown`, `Database`,
   `auth`, `loadConfig`; optional tools (`cards`, `verify`, `airich`,
   `antidelete`, `buttons`, `voice`, `discordVoice`) via lazy root facades or
-  `@hashan/sdk/tools`.
+  `@hashanox/sdk/tools`.
 
 ```javascript
-const { createBot, defineCommand } = require('@hashan/sdk')
+const { createBot, defineCommand } = require('@hashanox/sdk')
 
 const bot = createBot({ prefix: '!', syncCommandsOnStart: true })
 
@@ -181,7 +181,7 @@ bot.commands.register(
 ### WhatsApp bot
 
 ```javascript
-const { createBot } = require('@hashan/sdk')
+const { createBot } = require('@hashanox/sdk')
 
 const bot = createBot({
   sessions: { dir: './sessions' },
@@ -215,7 +215,7 @@ account.
 ### Telegram bot
 
 ```javascript
-const { createBot } = require('@hashan/sdk')
+const { createBot } = require('@hashanox/sdk')
 
 const bot = createBot({ sessions: { dir: './sessions' }, prefix: '!' })
 bot.commands.load()
@@ -227,7 +227,7 @@ await bot.start('telegram:main')
 ### Discord bot
 
 ```javascript
-const { createBot } = require('@hashan/sdk')
+const { createBot } = require('@hashanox/sdk')
 
 const bot = createBot({ sessions: { dir: './sessions' }, prefix: '!' })
 bot.commands.load()
@@ -239,7 +239,7 @@ await bot.start('discord:main')
 ### All platforms at once
 
 ```javascript
-const { createBot } = require('@hashan/sdk')
+const { createBot } = require('@hashanox/sdk')
 
 const bot = createBot({ commands: { dir: './commands' }, prefix: '!' })
 bot.commands.load()
@@ -251,14 +251,14 @@ await bot.start() // starts every configured session
 ```
 
 The v1 `Platform`/`runtime` starters live in [docs/legacy.md](./docs/legacy.md)
-and import from `@hashan/sdk/legacy`.
+and import from `@hashanox/sdk/legacy`.
 
 ## Unified Session Manager (createBot)
 
 The SDK now provides a unified multi-session manager via `createBot`. Each platform account is identified by `platform:accountId` (e.g. `whatsapp:main`, `telegram:support`), so the same account ID can be used on different platforms.
 
 ```javascript
-const { createBot } = require('@hashan/sdk')
+const { createBot } = require('@hashanox/sdk')
 
 const bot = createBot({
   sessions: { directory: "./sessions" }, // `dir` also works
@@ -297,7 +297,7 @@ registered as a new platform. The name becomes part of session IDs
 `/^[a-z][a-z0-9_-]{0,31}$/` and cannot be a built-in name.
 
 ```javascript
-const { createBot, MemoryAdapter } = require('@hashan/sdk')
+const { createBot, MemoryAdapter } = require('@hashanox/sdk')
 
 class SlackAdapter extends MemoryAdapter {
   // implement initialize/connect/disconnect/destroy/sendMessage/getCapabilities
@@ -486,7 +486,7 @@ Write one message in standard markdown and let `formatMarkdown()` render it in
 each platform's native dialect:
 
 ```javascript
-const { formatMarkdown, formatFor } = require("@hashan/sdk")
+const { formatMarkdown, formatFor } = require("@hashanox/sdk")
 
 formatMarkdown("Hello **world** — [docs](https://example.com)", "whatsapp")
 // "Hello *world* — docs (https://example.com)"
@@ -830,7 +830,7 @@ Runnable starters live in [`examples/`](./examples):
 | `examples/telegram-bot.js` | Telegram bot with the command registry |
 | `examples/discord-bot.js` | Discord bot with the command registry |
 | `examples/whatsapp-bot.js` | WhatsApp bot using `createBot` + QR/pairing |
-| `examples/legacy-whatsapp-bot.js` | Legacy `Platform` bot with plugin files (`@hashan/sdk/legacy`) |
+| `examples/legacy-whatsapp-bot.js` | Legacy `Platform` bot with plugin files (`@hashanox/sdk/legacy`) |
 | `examples/multi-platform-bot.js` | WhatsApp + Telegram + Discord sharing one command registry |
 | `examples/showcase-bot/` | Complete showcase bot: options, gates, embeds, polls, media download, cards, v1 plugin, offline `--demo` |
 | `examples/showcase-bot/website/` | Web control room for multi-session WhatsApp + Telegram + Discord pairing (codes/QR), status, logs and command sync |
@@ -847,10 +847,10 @@ TELEGRAM_TOKEN=123456:ABCDEF node examples/telegram-bot.js
 
 `Platform` is the single entry point. One class drives WhatsApp, Telegram, and Discord. You pick the platform with `platform: 'whatsapp' | 'telegram' | 'discord' | 'all'`, then call `start()`, `startWhatsapp()`, `startTelegram()`, or `startDiscord()`.
 
-In v2 `Platform` lives in `@hashan/sdk/legacy`; its static helper attachments (`Platform.whatsapp`, `Platform.telegram`, `Platform.discord`, `Platform.menu`, `Platform.common`, and so on) are attached by that legacy entry, not by the modern root.
+In v2 `Platform` lives in `@hashanox/sdk/legacy`; its static helper attachments (`Platform.whatsapp`, `Platform.telegram`, `Platform.discord`, `Platform.menu`, `Platform.common`, and so on) are attached by that legacy entry, not by the modern root.
 
 ```javascript
-const { Platform } = require('@hashan/sdk/legacy')
+const { Platform } = require('@hashanox/sdk/legacy')
 
 const wa = Platform.whatsapp // static helper, same object used inside Connection
 console.log(typeof wa.reply, typeof wa.buttons, typeof wa.carousel)
@@ -920,7 +920,7 @@ WhatsApp-only (`ConnectionOptions` extra):
 | `reconnectBaseMs` | number | `1000` | reconnect backoff base, exponential + jitter |
 
 ```javascript
-const { Platform } = require('@hashan/sdk/legacy')
+const { Platform } = require('@hashanox/sdk/legacy')
 
 const wa = new Platform({
   platform: 'whatsapp',
@@ -1176,7 +1176,7 @@ Join request goes to the group, captcha goes to DM, correct answer approves the 
 | `verify.STATUS` | pending / approved / expired states |
 
 ```javascript
-const { verify } = require('@hashan/sdk/tools')
+const { verify } = require('@hashanox/sdk/tools')
 
 const gate = verify.createVerifier({
   config: { captchaLength: 6, expiresIn: 300000, maxAttempts: 3 },
@@ -1208,7 +1208,7 @@ Baileys only detects and rejects calls. Real voice or video needs an external en
 Env: `VOIP_ENGINE`, `VOIP_FFPROBE`, `VOIP_LOG` (default `warn`), `VOIP_TMPDIR`.
 
 ```javascript
-const { callFor } = require('@hashan/sdk/legacy')
+const { callFor } = require('@hashanox/sdk/legacy')
 
 wa.watchCalls(sock, c => wa.rejectCall(sock, c.id, c.from))
 
@@ -1241,7 +1241,7 @@ Beyond the basics above, the SDK ships the full set of WhatsApp rich senders. Al
 | `downloadAndSaveMediaMessage(sock, msg, filename)` | download media straight to disk |
 
 ```javascript
-const { sndAlb, sendContact, sendProgress } = require('@hashan/sdk/legacy')
+const { sndAlb, sendContact, sendProgress } = require('@hashanox/sdk/legacy')
 
 await sndAlb(sock, chat, [{ image: 'https://x/a.jpg' }, { video: 'https://x/b.mp4' }], { text: 'Catalog' })
 await sendContact(sock, chat, [{ name: 'Bo', number: '62812xxxxxxx' }])
@@ -1275,7 +1275,7 @@ Needs `grammy`. Proxy-aware (`HTTPS_PROXY` supported).
 | `classifyError(err)` | error kind string |
 
 ```javascript
-const { Platform } = require('@hashan/sdk/legacy')
+const { Platform } = require('@hashanox/sdk/legacy')
 const tg = Platform.telegram
 
 const msg = tg.readMsg(ctx)
@@ -1290,7 +1290,7 @@ await tg.sendReact(ctx, '👍') // emoji reaction, functional in code samples
 Native rich blocks — headings, tables, quotes, code, spoilers — plus live streaming with a thinking indicator and a Stop button. No HTML escaping needed.
 
 ```javascript
-const { sendRichMessage, sendRichMessageDraft } = require('@hashan/sdk/legacy')
+const { sendRichMessage, sendRichMessageDraft } = require('@hashanox/sdk/legacy')
 
 const blocks = [
   { type: 'heading', text: 'Results', size: 2 },
@@ -1337,7 +1337,7 @@ Needs `discord.js` (minimum intent `Guilds`).
 | `clear(messages)` | bulk delete |
 
 ```javascript
-const { Platform } = require('@hashan/sdk/legacy')
+const { Platform } = require('@hashanox/sdk/legacy')
 const dc = Platform.discord
 
 const card = dc.card().setColor('#5865F2').setTitle('Hi')
@@ -1361,7 +1361,7 @@ await m.reply('Hello!')
 Events: `connected`, `playing`, `idle`, `stopped`, `error`, `ended`.
 
 ```javascript
-const { DiscordVoice } = require('@hashan/sdk/tools')
+const { DiscordVoice } = require('@hashanox/sdk/tools')
 
 const vc = new DiscordVoice()
 vc.join({ channelId, guildId, adapterCreator: interaction.guild.voiceAdapterCreator })
@@ -1436,7 +1436,7 @@ Aliases also work: `wa` for `whatsapp`, `tg` for `telegram`, `dc` for `discord`.
 `DefineContext`: `{ platform, text, args, named, user, reply, raw }`.
 
 ```javascript
-const { define } = require('@hashan/sdk/legacy')
+const { define } = require('@hashanox/sdk/legacy')
 
 const plugin = define({
   name: ['profile', 'me'],
@@ -1462,7 +1462,7 @@ Cooldown is per `name:user`. When hit, the bot replies with the cooldown message
 | `example` / `use` / `wait` / `hidden` | usage text, wait flag, hide from menu |
 
 ```javascript
-const { defineBot } = require('@hashan/sdk/legacy')
+const { defineBot } = require('@hashanox/sdk/legacy')
 
 module.exports = defineBot({
   name: ['ban'],
@@ -1493,7 +1493,7 @@ Database + autosave + RAM guard in one call.
 | `onMemoryLimit(rss)` | RAM guard callback |
 
 ```javascript
-const { runtime } = require('@hashan/sdk/legacy')
+const { runtime } = require('@hashanox/sdk/legacy')
 
 const bot = runtime.createRuntime({
   platforms: 'whatsapp,telegram,discord',
@@ -1529,7 +1529,7 @@ One API over JSON, SQLite, MongoDB, Redis, MySQL, and Postgres. Pick by URL sche
 | `postgres://...` / `postgresql://...` | Postgres | `pg` |
 
 ```javascript
-const { Database } = require('@hashan/sdk/legacy')
+const { Database } = require('@hashanox/sdk/legacy')
 
 const { database } = Database.create(null, 'sdk')
 await database.save({ users: {} })
@@ -1544,7 +1544,7 @@ const data = await database.fetch()
 | `auth.authUrl(protocol, target)` | build a DB URL from parts |
 
 ```javascript
-const { auth } = require('@hashan/sdk/legacy')
+const { auth } = require('@hashanox/sdk/legacy')
 
 const handle = await auth.createAuthState('mongodb://localhost:27017', 'wa-session')
 ```
@@ -1560,7 +1560,7 @@ const handle = await auth.createAuthState('mongodb://localhost:27017', 'wa-sessi
 | `clear(id)` | reset one user |
 
 ```javascript
-const { session } = require('@hashan/sdk/legacy')
+const { session } = require('@hashanox/sdk/legacy')
 
 const store = session.createSession({ defaults: { xp: 0 }, save: async (id, d) => db.save(id, d) })
 await store.set(userId, { xp: 5 })
@@ -1580,7 +1580,7 @@ await store.set(userId, { xp: 5 })
 Status values: `stopped`, `starting`, `online`, `offline`, `loggedOut`.
 
 ```javascript
-const { sessions } = require('@hashan/sdk/legacy')
+const { sessions } = require('@hashanox/sdk/legacy')
 
 const mgr = sessions.createSessions({ dir: './sessions' })
 await mgr.create('bot1', { platform: 'whatsapp', pairing: { state: true, number: '62812xxxxxxx' } })
@@ -1592,7 +1592,7 @@ await mgr.create('bot1', { platform: 'whatsapp', pairing: { state: true, number:
 top of `PersistentStore`:
 
 ```javascript
-const { PersistentStore, defineModel, ModelValidationError } = require("@hashan/sdk")
+const { PersistentStore, defineModel, ModelValidationError } = require("@hashanox/sdk")
 
 const store = await PersistentStore.open({ url: "./data/bot.json" })
 const Users = defineModel({
@@ -1652,8 +1652,8 @@ defensive clones, so mutating them never mutates store state.
 | `TG_TEXT_MAX` / `TG_CAPTION_MAX` / `TG_PHOTO_MAX` | Telegram limits |
 
 ```javascript
-const { Function } = require('@hashan/sdk/legacy')
-const { menu } = require('@hashan/sdk/tools')
+const { Function } = require('@hashanox/sdk/legacy')
+const { menu } = require('@hashanox/sdk/tools')
 
 Function.B('Hi', 'telegram')
 
@@ -1685,8 +1685,8 @@ Built-in English and Indonesian strings: `cooldown`, `error`, `banned`, `expired
 | `stop(name)` / `list()` / `stopAll()` | manage jobs |
 
 ```javascript
-const { i18n } = require('@hashan/sdk/tools')
-const { scheduler } = require('@hashan/sdk')
+const { i18n } = require('@hashanox/sdk/tools')
+const { scheduler } = require('@hashanox/sdk')
 
 i18n.t('id', 'cooldown', { s: 5 })
 i18n.addStrings('id', { hello: 'Halo {name}' })
@@ -1698,7 +1698,7 @@ scheduler.schedule('backup', '0 */2 * * *', () => saveDb(), { timezone: 'Asia/Ja
 PNG cards rendered with sharp: `welcome`, `goodbye`, `rankCard`, `profileCard`, `levelUpCard`, `certificate`.
 
 ```javascript
-const { cards } = require('@hashan/sdk/tools')
+const { cards } = require('@hashanox/sdk/tools')
 
 await conn.sendMessage(chat, { image: await cards.welcome('Bo', 'Grup', 42), caption: 'Welcome!' })
 await conn.sendMessage(chat, { image: await cards.rankCard({ name: 'Bo', level: 5, rank: 3, xp: 150, maxXp: 200 }) })
@@ -1723,7 +1723,7 @@ await conn.sendMessage(chat, { image: await cards.rankCard({ name: 'Bo', level: 
 | `tokenizeAIRichCode(code, lang)` | code highlighter tokens |
 
 ```javascript
-const { airich } = require('@hashan/sdk/tools')
+const { airich } = require('@hashanox/sdk/tools')
 
 const b = new airich.AIRichBuilder()
 b.setTitle('Demo').addText('Hello').addCode('javascript', 'const a = 1;')
@@ -1735,7 +1735,7 @@ await sock.sendMessage(chat, b.build({ forwarded: false }))
 Multi-step question flow with timeout and per-user state.
 
 ```javascript
-const { wizard } = require('@hashan/sdk')
+const { wizard } = require('@hashanox/sdk')
 
 const quiz = new wizard.Wizard([{ prompt: 'Name?', key: 'name' }])
 new wizard.WizardRunner(() => quiz, {
@@ -1755,7 +1755,7 @@ new wizard.WizardRunner(() => quiz, {
 | `AntiDeleteStore` | storage class |
 
 ```javascript
-const { antidelete } = require('@hashan/sdk/tools')
+const { antidelete } = require('@hashanox/sdk/tools')
 
 antidelete.watchAntiDelete(conn, d => conn.sendMessage(d.chat, { text: 'Deleted: ' + d.text }))
 ```
@@ -1773,7 +1773,7 @@ Honors `HTTPS_PROXY` and `NO_PROXY` env. Used by Telegram and fetches.
 | `parseNoProxy(list)` / `normalizeProxyUrl(url)` | parsing helpers |
 
 ```javascript
-const { common } = require('@hashan/sdk/legacy')
+const { common } = require('@hashanox/sdk/legacy')
 const proxy = common.proxy
 
 proxy.getProxyUrl({ proxy: 'http://user:pass@host:8080' })
@@ -1793,7 +1793,7 @@ proxy.shouldProxy('https://api.telegram.org')
 | `need(name)` / `freshRequire(path)` | optional deps and fresh loader |
 
 ```javascript
-const { common } = require('@hashan/sdk/legacy')
+const { common } = require('@hashanox/sdk/legacy')
 const permission = common.permission
 
 if (!permission.isOwner(sender)) return m.reply('Owner only')
@@ -1814,7 +1814,7 @@ if (!permission.isOwner(sender)) return m.reply('Owner only')
 Needs `ffmpeg` and `ffprobe` in PATH.
 
 ```javascript
-const { toPTT, Exif } = require('@hashan/sdk/legacy')
+const { toPTT, Exif } = require('@hashanox/sdk/legacy')
 
 await toPTT('in.mp3', 'out.ogg')
 await Exif.writeExifImg('in.webp', { packname: 'akano', author: 'bot' })
@@ -1896,7 +1896,7 @@ for use without a full `AkanoBot`.
 tokens, no network, no session files left behind:
 
 ```javascript
-const { createTestBot } = require("@hashan/sdk")
+const { createTestBot } = require("@hashanox/sdk")
 
 const tb = await createTestBot({ prefix: "!", owners: ["owner-1"] })
 
@@ -1949,7 +1949,7 @@ const {
   createRecorder, replayScenario, saveScenario,
   FakeClock, WebhookSimulator, createDiscordKeyPair,
   snapshot, assertSnapshot, runAdapterContract
-} = require("@hashan/sdk")
+} = require("@hashanox/sdk")
 
 // Record normalized incoming messages + interactions from a live bot/adapter
 const recorder = createRecorder(bot, { name: "checkout-flow" })
@@ -1999,7 +1999,7 @@ assert.equal(report.ok, true)
 Generate a ready-to-run bot project in seconds:
 
 ```bash
-npx @hashan/sdk create-hashan-bot my-bot --platforms telegram,discord --prefix "!"
+npx @hashanox/sdk create-hashan-bot my-bot --platforms telegram,discord --prefix "!"
 # or from a checkout:
 node bin/create-hashan-bot.js my-bot
 ```
@@ -2068,7 +2068,7 @@ them survive restarts.
 ### Persistent wizard
 
 ```javascript
-const { PersistentStore, wizard } = require("@hashan/sdk")
+const { PersistentStore, wizard } = require("@hashanox/sdk")
 
 const store = await PersistentStore.open({ url: "./data/wizards.json" })
 
@@ -2091,7 +2091,7 @@ wizard, and `cancel()`/completion delete the stored entry.
 ### Persistent scheduler
 
 ```javascript
-const scheduler = require("@hashan/sdk").scheduler
+const scheduler = require("@hashanox/sdk").scheduler
 
 scheduler.registerHandler("daily-report", runDailyReport)   // handlers can't be serialized
 const sched = await scheduler.createScheduler({ store: { url: "./data/scheduler.json" } })
@@ -2171,7 +2171,7 @@ const metrics = bot.metrics()
 | `prefix` | WA prefix, default `.` | `BOT_PREFIX` |
 
 ```javascript
-const { loadConfig } = require('@hashan/sdk/legacy')
+const { loadConfig } = require('@hashanox/sdk/legacy')
 
 const cfg = loadConfig()
 console.log(cfg.prefix)
@@ -2236,13 +2236,13 @@ event names still work through an untyped fallback overload. `bot.health()`
 returns `BotHealth`.
 
 ```javascript
-const { Platform } = require('@hashan/sdk/legacy')
+const { Platform } = require('@hashanox/sdk/legacy')
 ```
 
 ```typescript
-import { createBot, type IncomingMessage, type BotHealth } from '@hashan/sdk'
-import { Platform, DiscordVoice, callFor } from '@hashan/sdk/legacy'
-import type { PlatformOptions, ButtonInput, HtmlOptions } from '@hashan/sdk/legacy'
+import { createBot, type IncomingMessage, type BotHealth } from '@hashanox/sdk'
+import { Platform, DiscordVoice, callFor } from '@hashanox/sdk/legacy'
+import type { PlatformOptions, ButtonInput, HtmlOptions } from '@hashanox/sdk/legacy'
 ```
 
 ```bash
@@ -2253,15 +2253,15 @@ npm test # build then node --test "test/*.test.mjs"
 
 ```javascript
 // Modern root
-const { createBot, formatMarkdown, createTestBot } = require('@hashan/sdk')
+const { createBot, formatMarkdown, createTestBot } = require('@hashanox/sdk')
 // Legacy helpers
-const { Platform, Cooldown, resize, texted, reply, media, smsg } = require('@hashan/sdk/legacy')
+const { Platform, Cooldown, resize, texted, reply, media, smsg } = require('@hashanox/sdk/legacy')
 // Optional tools
-const { Queue, AIRichBuilder } = require('@hashan/sdk/tools')
+const { Queue, AIRichBuilder } = require('@hashanox/sdk/tools')
 ```
 
-Deep imports are still available for development: `@hashan/sdk/legacy/*`,
-`@hashan/sdk/tools/*`, `@hashan/sdk/sdk/*`, `@hashan/sdk/lib/*`.
+Deep imports are still available for development: `@hashanox/sdk/legacy/*`,
+`@hashanox/sdk/tools/*`, `@hashanox/sdk/sdk/*`, `@hashanox/sdk/lib/*`.
 
 ## Development
 

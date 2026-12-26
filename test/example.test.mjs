@@ -24,7 +24,7 @@ describe("showcase bot example", () => {
     assert.equal(result.status, 0, result.stderr || result.stdout);
     assert.match(result.stdout, /> !help/);
     assert.match(result.stdout, /Pong!/);
-    assert.match(result.stdout, /\*You said:\* hello from @hashan\/sdk/);
+    assert.match(result.stdout, /\*You said:\* hello from @hashanox\/sdk/);
     assert.match(result.stdout, /platform: discord/);
     assert.match(result.stdout, /Legacy plugin replied/);
     assert.match(result.stdout, /Downloaded 10 bytes/);

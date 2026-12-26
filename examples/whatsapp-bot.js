@@ -1,7 +1,7 @@
 // WhatsApp bot using the unified SessionManager/AkanoBot API.
 // First run prints a QR code (or set PAIRING_NUMBER for a pairing code).
 //   PAIRING_NUMBER=6281234567890 node examples/whatsapp-bot.js
-const { createBot } = require("@hashan/sdk");
+const { createBot } = require("@hashanox/sdk");
 
 const bot = createBot({
   sessions: { dir: "./sessions" },

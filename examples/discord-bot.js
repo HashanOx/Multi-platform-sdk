@@ -1,6 +1,6 @@
 // Discord bot using the unified SessionManager/AkanoBot API.
 //   DISCORD_TOKEN=... node examples/discord-bot.js
-const { createBot } = require("@hashan/sdk");
+const { createBot } = require("@hashanox/sdk");
 
 const bot = createBot({
   sessions: { dir: "./sessions" },

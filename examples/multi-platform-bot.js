@@ -2,7 +2,7 @@
 //   TELEGRAM_TOKEN=... DISCORD_TOKEN=... PAIRING_NUMBER=6281234567890 \
 //   OWNER_IDS=6281234567890,123456789012345678 \
 //   node examples/multi-platform-bot.js
-const { createBot } = require("@hashan/sdk");
+const { createBot } = require("@hashanox/sdk");
 
 const owners = (process.env.OWNER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean);
 

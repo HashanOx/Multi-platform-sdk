@@ -1,5 +1,5 @@
 // Optional tools: everything moved out of the modern root that isn't needed by
-// createBot/SessionManager. Import from `@hashan/sdk/tools`.
+// createBot/SessionManager. Import from `@hashanox/sdk/tools`.
 import * as cards from "./cards.js";
 import * as verify from "./verify.js";
 import * as i18n from "./i18n.js";

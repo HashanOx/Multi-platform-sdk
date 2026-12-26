@@ -46,11 +46,11 @@ Open `http://127.0.0.1:4310/` and sign in with `DASHBOARD_PASSWORD`.
 
 ## Standalone deployment layout
 
-When deploying outside the SDK repository, install dependencies at the project root so both `website/server.js` and `commands/*.js` resolve `@hashan/sdk`:
+When deploying outside the SDK repository, install dependencies at the project root so both `website/server.js` and `commands/*.js` resolve `@hashanox/sdk`:
 
 ```text
 showcase-site/
-  package.json        # "@hashan/sdk" + "qrcode"
+  package.json        # "@hashanox/sdk" + "qrcode"
   node_modules/
   commands/           # copied from examples/showcase-bot/commands
   website/            # server.js + dashboard.js
