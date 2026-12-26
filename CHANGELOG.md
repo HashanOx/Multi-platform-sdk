@@ -91,6 +91,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fluent-ffmpeg`, `form-data`, `libsodium-wrappers`, `mime-types`, `miniget`,
   `node-id3` and `rootpath` (lockfile pruned; `npm audit` remains clean).
 
+## [2.1.1] - 2026-12-26
+
+### Changed
+
+- npm releases now publish from GitHub Actions using OIDC trusted publishing
+  with automatic provenance, without a long-lived `NPM_TOKEN` secret.
+
 ## [2.1.0] - 2026-12-25
 
 ### Added
