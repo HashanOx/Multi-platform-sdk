@@ -477,7 +477,6 @@ export class Connection extends EventEmitter {
     return new Promise((resolve) => {
       if (this.handshakeReady) return resolve();
       let done = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
       function finish() {
         if (done) return;
         done = true;
@@ -494,7 +493,7 @@ export class Connection extends EventEmitter {
         if (!update) return;
         if (update.qr || update.connection === "open" || update.connection === "close") finish();
       }
-      timer = setTimeout(finish, 10000);
+      const timer = setTimeout(finish, 10000);
       try {
         sock.ev.on("connection.update", onUpdate);
       } catch {

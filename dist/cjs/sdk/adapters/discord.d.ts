@@ -33,6 +33,8 @@ export declare class DiscordAdapter extends BaseAdapter {
     private createRest;
     /** Merge the proxy dispatcher into a fetch init when a proxy applies. */
     private withDispatcher;
+    /** Fetch a Discord webhook/API URL with the proxy dispatcher, timeout and retries. */
+    private webhookFetch;
     private rememberSent;
     initialize(): Promise<void>;
     private handleMessage;

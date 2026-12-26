@@ -41,13 +41,20 @@ function proxyOf(sock: any): { proxy?: string } {
 }
 
 async function fetchBuf(url: string, sock?: any): Promise<Buffer> {
-  try {
-    const res = await proxyFetch(url, proxyOf(sock));
-    if (!res.ok) return Buffer.alloc(0);
-    return Buffer.from(await res.arrayBuffer());
-  } catch {
-    return Buffer.alloc(0);
+  const attempts = 3;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const res = await proxyFetch(url, proxyOf(sock));
+      if (res.ok) return Buffer.from(await res.arrayBuffer());
+      const status = Number((res as any).status);
+      const retryable = status === 408 || status === 429 || (status >= 500 && status <= 599);
+      if (!retryable || attempt >= attempts) return Buffer.alloc(0);
+    } catch {
+      if (attempt >= attempts) return Buffer.alloc(0);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200 * attempt));
   }
+  return Buffer.alloc(0);
 }
 
 async function thumbOf(sock: any, source: any): Promise<any> {

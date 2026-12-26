@@ -193,3 +193,10 @@ TypeScript SDK; build: `npm run build`; tests: `node --test "test/*.test.mjs"` a
 - Legacy hardening: `lib/connection.ts` Connection plugin loader and `legacy/platform-class.ts` loadPlugins use the same extension/temp/symlink/size/name+run validation and error reporting; Connection plugin watcher ignores initial events, handles errors and sweeps on ready.
 - Templates/docs: scaffolded projects now include `src/plugins/hello.js` and pass `plugins: { dir: ... }`; README documents the drop-in plugins directory and hardening; CHANGELOG updated.
 - Tests: new `test/plugins.test.mjs` (9 tests: auto-load/dispatch, auto-detect/disable, manual reload, invalid isolation/rollback, atomic reload/prune, live watch, bot events, legacy Platform + Connection loaders). Full suite passes.
+
+## Hardening pass (placeholders, core engine, package hygiene)
+- Placeholders: `defineCommand()` and legacy `define()`/`defineBot()` now throw on missing handlers; Discord interaction actions implemented (`delete` original response, interaction-message `react`/`delete`/`typing`/`forward` via webhook endpoints or gateway objects); `read` remains a documented no-op for Discord/Telegram.
+- Core: `SessionManager.readMeta()` emits `storage:error` (`action: "read"`) for corrupt/non-object `session.json`; `Notifier` delay timer unref'd; legacy `startTelegram` uses bounded autoRetry defaults; pairing timeout const lint fixed.
+- Network: `fetchWithRetry` added to `common/proxy` (timeouts/retries/Retry-After); `proxyFetch`/`fetchViaProxy` default 30s timeout; Discord webhook/attachment fetches, Telegram downloads and v1 sender fetches use retries/timeouts.
+- Package: removed unused `moment`/`moment-timezone`; moved `@types/node` to devDependencies; coverage gate now includes `dist/cjs/lib/**`; package test asserts clean runtime deps and lib coverage include.
+- Tests: new `test/hardening.test.mjs` (9) + proxy retry/timeout tests + updated Discord fixture tests; 444 tests pass; verify EXIT 0 (coverage 89.22 lines / 74.20 branches / 82.85 funcs); `npm pack --dry-run` 426 files; `npm audit --omit=dev` 0 vulnerabilities.

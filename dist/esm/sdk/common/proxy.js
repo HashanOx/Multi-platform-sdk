@@ -185,17 +185,90 @@ export function getProxyDispatcher(targetUrl = "https://discord.com/api/v10", op
     }
 }
 export async function proxyFetch(url, opts = {}) {
+    const { proxy: _proxy, target: _target, url: _url, timeoutMs, ...rest } = opts;
+    const init = { ...rest };
+    const ms = timeoutMs === undefined ? 30000 : Number(timeoutMs);
+    if (Number.isFinite(ms) && ms > 0 && !init.signal)
+        init.signal = AbortSignal.timeout(ms);
     const proxyUrl = normalizeProxyUrl(getProxyUrl(opts));
     if (proxyUrl && shouldProxy(url) && !isSocksProxy(proxyUrl)) {
         const undici = loadUndici();
         if (undici) {
             try {
-                opts.dispatcher = new undici.ProxyAgent(proxyUrl);
+                init.dispatcher = new undici.ProxyAgent(proxyUrl);
             }
             catch { }
         }
     }
-    return fetch(url, opts);
+    return fetch(url, init);
+}
+function delayFor(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+function retryAfterMs(value, maxDelayMs) {
+    const raw = String(value || "").trim();
+    if (!raw)
+        return 0;
+    let ms = Number(raw);
+    if (Number.isFinite(ms))
+        ms *= 1000;
+    else
+        ms = Date.parse(raw) - Date.now();
+    if (!Number.isFinite(ms) || ms <= 0)
+        return 0;
+    return Math.min(Math.floor(ms), maxDelayMs);
+}
+/**
+ * Fetch with per-attempt timeout and retries on network errors, 408/429 and
+ * 5xx responses (honouring `Retry-After` when present). Uses {@link proxyFetch}
+ * so the configured proxy and dispatcher still apply.
+ */
+export async function fetchWithRetry(url, init = {}, opts = {}) {
+    const attempts = Math.max(1, Math.floor(Number(opts.attempts) || 3));
+    const baseDelay = Math.max(0, Number(opts.retryDelayMs ?? 250));
+    const maxDelay = Math.max(0, Number(opts.maxDelayMs ?? 5000));
+    const timeoutMs = opts.timeoutMs === undefined ? 30000 : Number(opts.timeoutMs);
+    const statusList = Array.isArray(opts.retryStatuses) ? opts.retryStatuses : null;
+    const retryStatus = (status) => {
+        if (!Number.isFinite(status))
+            return false;
+        if (statusList)
+            return statusList.includes(status);
+        return status === 408 || status === 429 || status >= 500;
+    };
+    const proxyOpts = opts.proxy ? { proxy: opts.proxy } : {};
+    let lastError;
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+        const attemptInit = { ...init };
+        if (timeoutMs > 0 && !attemptInit.signal)
+            attemptInit.signal = AbortSignal.timeout(timeoutMs);
+        let res;
+        try {
+            res = await proxyFetch(url, { ...attemptInit, ...proxyOpts });
+        }
+        catch (error) {
+            lastError = error;
+            if (attempt >= attempts)
+                throw error;
+            await delayFor(Math.min(maxDelay, baseDelay * 2 ** (attempt - 1)));
+            continue;
+        }
+        if (attempt < attempts && retryStatus(res.status)) {
+            let wait = 0;
+            try {
+                wait = retryAfterMs(res.headers?.get?.("retry-after"), maxDelay);
+            }
+            catch { }
+            try {
+                res.body?.cancel?.();
+            }
+            catch { }
+            await delayFor(wait || Math.min(maxDelay, baseDelay * 2 ** (attempt - 1)));
+            continue;
+        }
+        return res;
+    }
+    throw lastError instanceof Error ? lastError : new Error("fetchWithRetry failed");
 }
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 /**
@@ -208,6 +281,7 @@ export async function fetchViaProxy(url, opts = {}) {
     const https = await import("node:https");
     const agent = "agent" in opts ? opts.agent : getProxyAgent(url, opts);
     const maxRedirects = opts.maxRedirects ?? 5;
+    const timeoutMs = opts.timeoutMs === undefined ? 30000 : Number(opts.timeoutMs);
     let current = String(url);
     for (let i = 0;; i++) {
         const target = new URL(current);
@@ -220,6 +294,11 @@ export async function fetchViaProxy(url, opts = {}) {
                 r.on("error", reject);
             });
             req.on("error", reject);
+            if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+                req.setTimeout(timeoutMs, () => {
+                    req.destroy(new Error(`Request timed out after ${timeoutMs}ms`));
+                });
+            }
             req.end();
         });
         const location = res.headers.location;

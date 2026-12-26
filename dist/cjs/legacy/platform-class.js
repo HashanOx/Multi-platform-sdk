@@ -400,8 +400,10 @@ class Platform {
         this.attachStoredToClient();
         try {
             const { autoRetry } = (0, loader_js_1.need)("@grammyjs/auto-retry");
-            if (autoRetry && bot.api && bot.api.config)
-                bot.api.config.use(autoRetry());
+            if (autoRetry && bot.api && bot.api.config) {
+                // Bounded defaults (grammY's own default is unlimited); matches the modern adapter.
+                bot.api.config.use(autoRetry({ maxRetryAttempts: 3, maxDelaySeconds: 60 }));
+            }
         }
         catch { }
         try {

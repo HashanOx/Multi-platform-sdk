@@ -5,6 +5,8 @@ export interface ProxyOptions {
   proxy?: string;
   target?: string;
   url?: string;
+  /** Per-request timeout in milliseconds (`0` disables; default `30000`). */
+  timeoutMs?: number;
   [key: string]: unknown;
 }
 
@@ -176,16 +178,103 @@ export function getProxyDispatcher(
 }
 
 export async function proxyFetch(url: string, opts: RequestInit & ProxyOptions = {}): Promise<Response> {
+  const {
+    proxy: _proxy,
+    target: _target,
+    url: _url,
+    timeoutMs,
+    ...rest
+  } = opts as RequestInit & ProxyOptions;
+  const init: RequestInit = { ...(rest as RequestInit) };
+  const ms = timeoutMs === undefined ? 30000 : Number(timeoutMs);
+  if (Number.isFinite(ms) && ms > 0 && !init.signal) init.signal = AbortSignal.timeout(ms);
   const proxyUrl = normalizeProxyUrl(getProxyUrl(opts));
   if (proxyUrl && shouldProxy(url) && !isSocksProxy(proxyUrl)) {
     const undici = loadUndici();
     if (undici) {
       try {
-        (opts as Record<string, unknown>).dispatcher = new undici.ProxyAgent(proxyUrl);
+        (init as Record<string, unknown>).dispatcher = new undici.ProxyAgent(proxyUrl);
       } catch {}
     }
   }
-  return fetch(url, opts);
+  return fetch(url, init);
+}
+
+export interface FetchRetryOptions {
+  /** Total attempts including the first (default `3`). */
+  attempts?: number;
+  /** Base backoff delay in ms (default `250`). */
+  retryDelayMs?: number;
+  /** Maximum backoff delay in ms (default `5000`). */
+  maxDelayMs?: number;
+  /** Per-attempt timeout in ms (default `30000`; `0` disables). */
+  timeoutMs?: number;
+  /** Explicit HTTP status list to retry; defaults to 408, 429 and 5xx. */
+  retryStatuses?: number[];
+}
+
+function delayFor(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function retryAfterMs(value: string | null | undefined, maxDelayMs: number): number {
+  const raw = String(value || "").trim();
+  if (!raw) return 0;
+  let ms = Number(raw);
+  if (Number.isFinite(ms)) ms *= 1000;
+  else ms = Date.parse(raw) - Date.now();
+  if (!Number.isFinite(ms) || ms <= 0) return 0;
+  return Math.min(Math.floor(ms), maxDelayMs);
+}
+
+/**
+ * Fetch with per-attempt timeout and retries on network errors, 408/429 and
+ * 5xx responses (honouring `Retry-After` when present). Uses {@link proxyFetch}
+ * so the configured proxy and dispatcher still apply.
+ */
+export async function fetchWithRetry(
+  url: string,
+  init: RequestInit = {},
+  opts: FetchRetryOptions & ProxyOptions = {}
+): Promise<Response> {
+  const attempts = Math.max(1, Math.floor(Number(opts.attempts) || 3));
+  const baseDelay = Math.max(0, Number(opts.retryDelayMs ?? 250));
+  const maxDelay = Math.max(0, Number(opts.maxDelayMs ?? 5000));
+  const timeoutMs = opts.timeoutMs === undefined ? 30000 : Number(opts.timeoutMs);
+  const statusList = Array.isArray(opts.retryStatuses) ? opts.retryStatuses : null;
+  const retryStatus = (status: number): boolean => {
+    if (!Number.isFinite(status)) return false;
+    if (statusList) return statusList.includes(status);
+    return status === 408 || status === 429 || status >= 500;
+  };
+  const proxyOpts: ProxyOptions = opts.proxy ? { proxy: opts.proxy } : {};
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const attemptInit: RequestInit = { ...init };
+    if (timeoutMs > 0 && !attemptInit.signal) attemptInit.signal = AbortSignal.timeout(timeoutMs);
+    let res: Response;
+    try {
+      res = await proxyFetch(url, { ...attemptInit, ...proxyOpts });
+    } catch (error) {
+      lastError = error;
+      if (attempt >= attempts) throw error;
+      await delayFor(Math.min(maxDelay, baseDelay * 2 ** (attempt - 1)));
+      continue;
+    }
+    if (attempt < attempts && retryStatus(res.status)) {
+      let wait = 0;
+      try {
+        wait = retryAfterMs(res.headers?.get?.("retry-after"), maxDelay);
+      } catch {}
+      try {
+        (res as any).body?.cancel?.();
+      } catch {}
+      await delayFor(wait || Math.min(maxDelay, baseDelay * 2 ** (attempt - 1)));
+      continue;
+    }
+    return res;
+  }
+  throw lastError instanceof Error ? lastError : new Error("fetchWithRetry failed");
 }
 
 /** Minimal fetch-compatible response returned by {@link fetchViaProxy}. */
@@ -221,6 +310,7 @@ export async function fetchViaProxy(
   const https = await import("node:https");
   const agent = "agent" in opts ? opts.agent : getProxyAgent(url, opts);
   const maxRedirects = opts.maxRedirects ?? 5;
+  const timeoutMs = opts.timeoutMs === undefined ? 30000 : Number(opts.timeoutMs);
   let current = String(url);
   for (let i = 0; ; i++) {
     const target = new URL(current);
@@ -240,6 +330,11 @@ export async function fetchViaProxy(
           }
         );
         req.on("error", reject);
+        if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+          req.setTimeout(timeoutMs, () => {
+            req.destroy(new Error(`Request timed out after ${timeoutMs}ms`));
+          });
+        }
         req.end();
       }
     );

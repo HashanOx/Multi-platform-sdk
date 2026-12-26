@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `common.proxy.fetchWithRetry(url, init, opts)` (also a legacy flat export):
+  fetch with per-attempt timeout and retries on network errors, 408/429/5xx
+  responses and `Retry-After`. `proxyFetch()` and `fetchViaProxy()` now apply a
+  30s timeout by default (`timeoutMs`, `0` disables). Used by Discord webhook
+  and attachment fetches, Telegram `downloadFile()` and v1 sender media fetches.
+- Discord interaction-derived actions are implemented: interaction `delete`
+  removes the original response, and interaction messages support `react`,
+  `delete`, `typing` and `forward` (webhook mode through Discord endpoints,
+  gateway through the interaction response/channel/message). `read` remains a
+  documented best-effort no-op because Discord has no bot mark-read API.
+- Session metadata read failures (`session.json` corrupt or not a JSON object)
+  now emit `storage:error` with `action: "read"` instead of silently returning
+  `null`.
+- Coverage gate now includes `dist/cjs/lib/**` in addition to
+  `dist/cjs/sdk/**`.
+
+### Fixed
+
+- `defineCommand()` and legacy `define()` / `defineBot()` now throw when no
+  handler (`execute`/`run`/`async`) is supplied instead of registering a silent
+  no-op command.
+- `Notifier` queue delay timers are unref'd, and legacy
+  `Platform.startTelegram()` uses bounded `autoRetry` defaults (3 attempts,
+  60s max wait) matching the modern Telegram adapter.
+- Removed unused runtime dependencies `moment` and `moment-timezone`, and moved
+  `@types/node` to `devDependencies`.
+
 ## [2.2.0] - 2026-12-26
 
 ### Added

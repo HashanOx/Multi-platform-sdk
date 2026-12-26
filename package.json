@@ -88,7 +88,6 @@
     "@cacheable/node-cache": "^1.7.2",
     "@grammyjs/auto-retry": "^2.0.0",
     "@grammyjs/files": "^1.1.0",
-    "@types/node": "^22.0.0",
     "@whiskeysockets/baileys": "7.3.0",
     "awesome-phonenumber": "7.8.0",
     "baileys_helper": "^1.0.6",
@@ -98,8 +97,6 @@
     "file-type": "22.4.0",
     "grammy": "^1.46.0",
     "https-proxy-agent": "^9.1.0",
-    "moment": "^2.31.0",
-    "moment-timezone": "^0.6.0",
     "node-cron": "^4.2.1",
     "node-webpmux": "^3.2.1",
     "opusscript": "0.1.1",
@@ -109,13 +106,13 @@
     "syntax-error": "^1.4.0"
   },
   "peerDependencies": {
+    "@discordjs/opus": "^0.10.0",
+    "@discordjs/voice": "^0.19.2",
     "better-sqlite3": "12.6.2",
     "ioredis": "5.6.0",
-    "mysql2": "3.16.2",
-    "pg": "8.17.2",
     "mongodb": ">=8.0.0",
-    "@discordjs/opus": "^0.10.0",
-    "@discordjs/voice": "^0.19.2"
+    "mysql2": "3.16.2",
+    "pg": "8.17.2"
   },
   "peerDependenciesMeta": {
     "better-sqlite3": {
@@ -146,7 +143,7 @@
   "scripts": {
     "test": "npm run build && node --test test/*.test.mjs",
     "test:only": "node --test test/*.test.mjs",
-    "test:coverage": "npm run build && node --test --experimental-test-coverage --test-coverage-include=\"dist/cjs/sdk/**/*.js\" --test-coverage-lines=80 --test-coverage-functions=78 --test-coverage-branches=68 test/*.test.mjs",
+    "test:coverage": "npm run build && node --test --experimental-test-coverage --test-coverage-include=\"dist/cjs/sdk/**/*.js\" --test-coverage-include=\"dist/cjs/lib/**/*.js\" --test-coverage-lines=80 --test-coverage-functions=78 --test-coverage-branches=68 test/*.test.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.cjs.json",
     "lint": "eslint sdk lib legacy tools test bin index.ts eslint.config.mjs",
     "lint:fix": "eslint sdk lib legacy tools test bin index.ts eslint.config.mjs --fix",
@@ -169,6 +166,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/node": "^22.0.0",
     "eslint": "^10.17.0",
     "globals": "^17.15.1",
     "prettier": "^3.10.3",

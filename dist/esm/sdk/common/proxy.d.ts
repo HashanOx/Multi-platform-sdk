@@ -2,6 +2,8 @@ export interface ProxyOptions {
     proxy?: string;
     target?: string;
     url?: string;
+    /** Per-request timeout in milliseconds (`0` disables; default `30000`). */
+    timeoutMs?: number;
     [key: string]: unknown;
 }
 export declare function getProxyUrl(opts?: ProxyOptions): string | null;
@@ -18,6 +20,24 @@ export declare function getFetchAgent(targetUrl: string, opts?: ProxyOptions): u
  */
 export declare function getProxyDispatcher(targetUrl?: string, opts?: ProxyOptions): unknown;
 export declare function proxyFetch(url: string, opts?: RequestInit & ProxyOptions): Promise<Response>;
+export interface FetchRetryOptions {
+    /** Total attempts including the first (default `3`). */
+    attempts?: number;
+    /** Base backoff delay in ms (default `250`). */
+    retryDelayMs?: number;
+    /** Maximum backoff delay in ms (default `5000`). */
+    maxDelayMs?: number;
+    /** Per-attempt timeout in ms (default `30000`; `0` disables). */
+    timeoutMs?: number;
+    /** Explicit HTTP status list to retry; defaults to 408, 429 and 5xx. */
+    retryStatuses?: number[];
+}
+/**
+ * Fetch with per-attempt timeout and retries on network errors, 408/429 and
+ * 5xx responses (honouring `Retry-After` when present). Uses {@link proxyFetch}
+ * so the configured proxy and dispatcher still apply.
+ */
+export declare function fetchWithRetry(url: string, init?: RequestInit, opts?: FetchRetryOptions & ProxyOptions): Promise<Response>;
 /** Minimal fetch-compatible response returned by {@link fetchViaProxy}. */
 export interface ProxyFetchResponse {
     ok: boolean;

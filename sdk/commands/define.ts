@@ -209,7 +209,10 @@ export function defineCommand(input: DefineCommandInput = {}): CommandDefinition
 
   const execute =
     input.execute ||
-    (typeof input.run === "function" ? (ctx: CommandContext) => input.run!(ctx) : async () => {});
+    (typeof input.run === "function" ? (ctx: CommandContext) => input.run!(ctx) : undefined);
+  if (typeof execute !== "function") {
+    throw new Error(`Command "${name}" must define an execute or run handler`);
+  }
 
   const def: CommandDefinition = {
     name,

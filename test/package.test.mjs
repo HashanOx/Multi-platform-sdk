@@ -64,6 +64,14 @@ describe("package integrity", () => {
     }
   });
 
+  it("keeps runtime dependencies clean and covers lib in the coverage gate", () => {
+    assert.equal(pkg.dependencies["@types/node"], undefined);
+    assert.ok(pkg.devDependencies["@types/node"]);
+    assert.equal(pkg.dependencies.moment, undefined);
+    assert.equal(pkg.dependencies["moment-timezone"], undefined);
+    assert.match(pkg.scripts["test:coverage"], /dist\/cjs\/lib/);
+  });
+
   it("development scripts and tooling are configured", () => {
     for (const script of [
       "build",

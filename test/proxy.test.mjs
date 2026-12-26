@@ -17,7 +17,8 @@ import {
   createProxyAgent,
   getFetchAgent,
   proxyFetch,
-  fetchViaProxy
+  fetchViaProxy,
+  fetchWithRetry
 } from "../dist/cjs/sdk/common/proxy.js";
 
 const require = createRequire(import.meta.url);
@@ -290,6 +291,72 @@ describe("fetchViaProxy", () => {
     assert.equal(res.status, 200);
     assert.equal(await res.text(), "pf-ok");
     assert.equal(proxy.connects.length, 1);
+  });
+});
+
+describe("fetch timeout and retries", () => {
+  it("fetchViaProxy and proxyFetch enforce timeouts", async () => {
+    clearProxyEnv();
+    const base = await startTarget(() => {});
+    await assert.rejects(() => fetchViaProxy(`${base}/slow`, { timeoutMs: 40 }), /timed out/i);
+    await assert.rejects(() => proxyFetch(`${base}/slow`, { timeoutMs: 40 }), /abort|timeout/i);
+  });
+
+  it("fetchWithRetry retries statuses, network errors and honours retry-after", async () => {
+    clearProxyEnv();
+    let attempts = 0;
+    let rateAttempts = 0;
+    const base = await startTarget((req, res) => {
+      attempts++;
+      if (req.url === "/eventual") {
+        if (attempts < 3) {
+          res.writeHead(503);
+          res.end("busy");
+          return;
+        }
+        res.writeHead(200);
+        res.end("ok");
+        return;
+      }
+      if (req.url === "/always") {
+        res.writeHead(500);
+        res.end("bad");
+        return;
+      }
+      if (req.url === "/rate") {
+        rateAttempts++;
+        if (rateAttempts === 1) {
+          res.writeHead(429, { "retry-after": "0.01" });
+          res.end("slow down");
+          return;
+        }
+        res.writeHead(200);
+        res.end("rate-ok");
+        return;
+      }
+      req.socket.destroy();
+    });
+
+    const ok = await fetchWithRetry(`${base}/eventual`, {}, { attempts: 3, retryDelayMs: 1 });
+    assert.equal(ok.status, 200);
+    assert.equal(await ok.text(), "ok");
+    assert.equal(attempts, 3);
+
+    attempts = 0;
+    const failed = await fetchWithRetry(`${base}/always`, {}, { attempts: 2, retryDelayMs: 1 });
+    assert.equal(failed.status, 500);
+    assert.equal(await failed.text(), "bad");
+    assert.equal(attempts, 2);
+
+    const rate = await fetchWithRetry(`${base}/rate`, {}, { attempts: 2, retryDelayMs: 1, maxDelayMs: 20 });
+    assert.equal(rate.status, 200);
+    assert.equal(await rate.text(), "rate-ok");
+    assert.equal(rateAttempts, 2);
+
+    await assert.rejects(
+      () => fetchWithRetry(`${base}/reset`, {}, { attempts: 2, retryDelayMs: 1 }),
+      /fetch failed|socket|ECONN|closed/i
+    );
   });
 });
 

@@ -253,6 +253,7 @@ class TelegramAdapter extends base_js_1.BaseAdapter {
                 const loop = (0, actions_js_1.scheduleTyping)(fire, durationMs);
                 return loop ? { sent: true, loop } : first;
             },
+            // Telegram Bot API has no read-receipt endpoint for regular chats; best-effort no-op.
             read: async () => undefined,
             forward: async (targetChatId) => {
                 if (!api)
@@ -614,10 +615,30 @@ class TelegramAdapter extends base_js_1.BaseAdapter {
                 return null;
             const url = `https://api.telegram.org/file/bot${this.token}/${filePath}`;
             const proxyAgent = (0, proxy_js_1.getProxyAgent)("https://api.telegram.org", this.proxy ? { proxy: this.proxy } : {});
-            const res = proxyAgent ? await (0, proxy_js_1.fetchViaProxy)(url, { agent: proxyAgent }) : await fetch(url);
-            if (!res || !res.ok)
-                return null;
-            return Buffer.from(await res.arrayBuffer());
+            const attempts = 3;
+            for (let attempt = 1; attempt <= attempts; attempt++) {
+                try {
+                    const res = proxyAgent
+                        ? await (0, proxy_js_1.fetchViaProxy)(url, { agent: proxyAgent, timeoutMs: 60000 })
+                        : await (0, proxy_js_1.fetchWithRetry)(url, {}, { attempts: 1, timeoutMs: 60000 });
+                    if (!res || !res.ok) {
+                        const status = Number(res?.status);
+                        const retryable = status === 408 || status === 429 || (status >= 500 && status <= 599);
+                        if (retryable && attempt < attempts) {
+                            await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+                            continue;
+                        }
+                        return null;
+                    }
+                    return Buffer.from(await res.arrayBuffer());
+                }
+                catch (error) {
+                    if (attempt >= attempts)
+                        throw error;
+                    await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+                }
+            }
+            return null;
         }
         catch {
             return null;

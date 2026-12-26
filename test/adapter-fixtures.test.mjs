@@ -383,13 +383,16 @@ describe("Discord adapter fixtures", () => {
     assert.equal(badSig.status, 401);
 
     const fetchCalls = [];
+    fetchCalls.failCount = 0;
+    fetchCalls.failAll = false;
     globalThis.fetch = async (url, opts) => {
       fetchCalls.push({ url, opts });
-      if (fetchCalls.failNext) {
-        fetchCalls.failNext = false;
+      if (fetchCalls.failAll) throw new Error("network");
+      if (fetchCalls.failCount > 0) {
+        fetchCalls.failCount--;
         throw new Error("network");
       }
-      return { ok: true, json: async () => ({ id: "resp" }) };
+      return { ok: true, status: 200, json: async () => ({ id: "resp" }) };
     };
 
     const slash = {
@@ -421,16 +424,29 @@ describe("Discord adapter fixtures", () => {
       named: { who: "there", n: 5 }
     });
 
+    const restCalls = [];
+    adapter.rest = {
+      post: async (...a) => {
+        restCalls.push(["post", ...a]);
+        return { id: "sent" };
+      },
+      put: async (...a) => {
+        restCalls.push(["put", ...a]);
+        return {};
+      }
+    };
+
     await slashMsg.reply("first");
     await slashMsg.reply("second");
     await slashMsg.send("third");
     await slashMsg.edit("fourth");
-    fetchCalls.failNext = true;
+    fetchCalls.failCount = 2;
+    assert.deepEqual(await slashMsg.reply("retry"), { id: "resp" });
+    fetchCalls.failAll = true;
     assert.equal(await slashMsg.reply("fail"), undefined);
-    fetchCalls.failNext = true;
     assert.equal(await slashMsg.send("fail"), undefined);
-    fetchCalls.failNext = true;
     assert.equal(await slashMsg.edit("fail"), undefined);
+    fetchCalls.failAll = false;
     await slashMsg.react("🔥");
     await slashMsg.delete();
     await slashMsg.typing();
@@ -443,6 +459,19 @@ describe("Discord adapter fixtures", () => {
     assert.equal(fetchCalls[1].opts.method, "POST");
     assert.equal(fetchCalls[2].url, "https://discord.com/api/v10/webhooks/app1/tok?wait=true");
     assert.equal(fetchCalls[3].opts.method, "PATCH");
+    assert.ok(restCalls.some((c) => c[0] === "put" && String(c[1]).includes("/reactions/")));
+    assert.ok(restCalls.some((c) => c[0] === "post" && String(c[1]).endsWith("/channels/chan-1/typing")));
+    const forwardCall = restCalls.find(
+      (c) => c[0] === "post" && String(c[1]).endsWith("/channels/elsewhere/messages")
+    );
+    assert.deepEqual(forwardCall[2].body.message_reference, {
+      type: 1,
+      message_id: "resp",
+      channel_id: "chan-1",
+      guild_id: "guild-1"
+    });
+    const deleteCall = fetchCalls.find((c) => c.opts.method === "DELETE");
+    assert.match(deleteCall.url, /\/webhooks\/app1\/tok\/messages\/resp$/);
 
     // component interaction
     const comp = {
@@ -460,24 +489,18 @@ describe("Discord adapter fixtures", () => {
     assert.equal(messages[1].command.name, "btn");
     assert.equal(messages[1].chat.type, "private");
     assert.deepEqual(await messages[1].reply("first comp"), { id: "resp" });
+    await messages[1].interaction.delete();
+    assert.ok(fetchCalls.some((c) => c.opts.method === "DELETE" && /\/messages\/@original$/.test(c.url)));
 
     // syncCommands / sendMessage / isBotAdmin in webhook mode
-    const restCalls = [];
-    adapter.rest = {
-      post: async (...a) => {
-        restCalls.push(["post", ...a]);
-        return { id: "sent" };
-      },
-      put: async (...a) => {
-        restCalls.push(["put", ...a]);
-        return {};
-      }
-    };
     await adapter.sendMessage("chan", "plain");
     await adapter.sendContent("chan", { text: "rich", buttons: [[{ label: "Go", url: "https://x" }]] });
-    assert.equal(restCalls[0][0], "post");
-    assert.equal(restCalls[0][2].body.content, "plain");
-    assert.equal(restCalls[1][2].body.components.length, 1);
+    const plainCall = restCalls.find((c) => c[0] === "post" && c[2]?.body?.content === "plain");
+    assert.ok(plainCall);
+    assert.equal(plainCall[0], "post");
+    const richCall = restCalls.find((c) => c[0] === "post" && Array.isArray(c[2]?.body?.components));
+    assert.ok(richCall);
+    assert.equal(richCall[2].body.components.length, 1);
     const syncGlobal = await adapter.syncCommands([{ name: "Ping", description: "P" }], {
       applicationId: "app9"
     });
@@ -629,6 +652,15 @@ describe("Discord adapter fixtures", () => {
 
     // interactionCreate slash and component
     const gateCalls = [];
+    const gateMessage = {
+      id: "g-reply",
+      react: async (emoji) => gateCalls.push(["msg.react", emoji]),
+      delete: async () => gateCalls.push(["msg.delete"]),
+      forward: async (target) => {
+        gateCalls.push(["msg.forward", target.id]);
+        return { id: "gfwd" };
+      }
+    };
     const makeInteraction = (extra = {}) => {
       const interaction = {
         id: "gi1",
@@ -644,9 +676,21 @@ describe("Discord adapter fixtures", () => {
         reply: async (p) => {
           gateCalls.push(["reply", p]);
           interaction.replied = true;
+          return gateMessage;
         },
-        editReply: async (p) => gateCalls.push(["editReply", p]),
-        followUp: async (p) => gateCalls.push(["followUp", p]),
+        editReply: async (p) => {
+          gateCalls.push(["editReply", p]);
+          return gateMessage;
+        },
+        followUp: async (p) => {
+          gateCalls.push(["followUp", p]);
+          return gateMessage;
+        },
+        deleteReply: async () => gateCalls.push(["deleteReply"]),
+        channel: {
+          sendTyping: async () => gateCalls.push(["typing"]),
+          messages: { fetch: async () => gateMessage }
+        },
         ...extra
       };
       return interaction;
@@ -665,8 +709,12 @@ describe("Discord adapter fixtures", () => {
     await gateMsg.react("x");
     await gateMsg.delete();
     await gateMsg.typing();
-    await gateMsg.read();
+    assert.equal(await gateMsg.read(), undefined);
     await gateMsg.forward("y");
+    assert.ok(gateCalls.some((c) => c[0] === "msg.react" && c[1] === "x"));
+    assert.ok(gateCalls.some((c) => c[0] === "msg.delete"));
+    assert.ok(gateCalls.some((c) => c[0] === "typing"));
+    assert.ok(gateCalls.some((c) => c[0] === "msg.forward" && c[1] === "c1"));
 
     client.emit("interactionCreate", makeInteraction({ replied: true, deferred: true }));
     client.emit("interactionCreate", makeInteraction({ user: { id: "b", bot: true } }));
@@ -679,6 +727,9 @@ describe("Discord adapter fixtures", () => {
         customId: "comp"
       })
     );
+    const compInteractionMsg = messages.at(-1);
+    await compInteractionMsg.interaction.delete();
+    assert.ok(gateCalls.some((c) => c[0] === "deleteReply"));
     client.emit("interactionCreate", null);
     client.emit("interactionCreate", { isChatInputCommand: () => false, isMessageComponent: () => false });
 

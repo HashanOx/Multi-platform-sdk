@@ -508,7 +508,6 @@ class Connection extends node_events_1.EventEmitter {
             if (this.handshakeReady)
                 return resolve();
             let done = false;
-            let timer;
             function finish() {
                 if (done)
                     return;
@@ -530,7 +529,7 @@ class Connection extends node_events_1.EventEmitter {
                 if (update.qr || update.connection === "open" || update.connection === "close")
                     finish();
             }
-            timer = setTimeout(finish, 10000);
+            const timer = setTimeout(finish, 10000);
             try {
                 sock.ev.on("connection.update", onUpdate);
             }

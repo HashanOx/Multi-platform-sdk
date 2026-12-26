@@ -172,7 +172,10 @@ function defineCommand(input = {}) {
         (Array.isArray(input.tags) ? String(input.tags[0] || "") : input.tags ? String(input.tags) : "") ||
         undefined;
     const execute = input.execute ||
-        (typeof input.run === "function" ? (ctx) => input.run(ctx) : async () => { });
+        (typeof input.run === "function" ? (ctx) => input.run(ctx) : undefined);
+    if (typeof execute !== "function") {
+        throw new Error(`Command "${name}" must define an execute or run handler`);
+    }
     const def = {
         name,
         ...(aliases.length ? { aliases } : {}),

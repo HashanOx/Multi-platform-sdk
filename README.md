@@ -1854,10 +1854,11 @@ helpers below.
 |---|---|
 | `getProxyUrl(opts)` | resolve proxy URL |
 | `shouldProxy(url)` | false for NO_PROXY hosts |
-| `proxyFetch(url, opts)` | fetch through proxy when needed |
+| `proxyFetch(url, opts)` | fetch through proxy when needed (`timeoutMs` default 30000, `0` disables) |
+| `fetchWithRetry(url, init, opts)` | fetch with timeout/retries on network errors, 408/429/5xx and `Retry-After` |
 | `getProxyAgent()` / `createProxyAgent(url)` / `getFetchAgent(url)` | agents (`HttpsProxyAgent`, or `SocksProxyAgent` for `socks5://` when installed) |
 | `getProxyDispatcher(url, opts)` | undici `ProxyAgent` dispatcher for `fetch`/Discord REST (undefined for SOCKS or NO_PROXY matches) |
-| `fetchViaProxy(url, opts)` | Node `http`/`https` GET through the proxy (follows redirects) |
+| `fetchViaProxy(url, opts)` | Node `http`/`https` GET through the proxy (follows redirects; `timeoutMs` default 30000) |
 | `parseNoProxy(list)` / `normalizeProxyUrl(url)` | parsing helpers |
 
 ```javascript

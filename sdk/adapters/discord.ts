@@ -5,7 +5,7 @@ import type { IncomingMessageFields, IncomingMedia, IncomingMediaKind, Downloade
 import { textOf } from "../message.js";
 import { scheduleTyping } from "../actions.js";
 import { headerOf, verifyDiscordSignature } from "../webhook.js";
-import { getProxyDispatcher } from "../common/proxy.js";
+import { getProxyDispatcher, fetchWithRetry } from "../common/proxy.js";
 import { isUnifiedContent, normalizeContent, buildDiscordContent, buildDiscordModal } from "../content.js";
 import type { UnifiedModal } from "../content.js";
 import type { InteractionFields } from "../interactions.js";
@@ -168,6 +168,16 @@ export class DiscordAdapter extends BaseAdapter {
     return dispatcher ? ({ ...init, dispatcher } as RequestInit) : init;
   }
 
+  /** Fetch a Discord webhook/API URL with the proxy dispatcher, timeout and retries. */
+  private webhookFetch(url: string, init: RequestInit = {}): Promise<Response> {
+    return fetchWithRetry(url, this.withDispatcher(init), {
+      attempts: 3,
+      retryDelayMs: 150,
+      maxDelayMs: 1000,
+      timeoutMs: 30000
+    });
+  }
+
   private rememberSent(chatId: string, result: any): void {
     if (result && typeof result === "object") this.sentMessages.set(chatId, result);
   }
@@ -253,7 +263,12 @@ export class DiscordAdapter extends BaseAdapter {
     const download = async (): Promise<DownloadedMedia | null> => {
       if (!attachment || !attachment.url) return null;
       try {
-        const res = await fetch(String(attachment.url), adapter.withDispatcher());
+        const res = await fetchWithRetry(String(attachment.url), adapter.withDispatcher(), {
+          attempts: 3,
+          retryDelayMs: 150,
+          maxDelayMs: 1000,
+          timeoutMs: 30000
+        });
         if (!res || !res.ok) return null;
         return {
           buffer: Buffer.from(await res.arrayBuffer()),
@@ -468,30 +483,33 @@ export class DiscordAdapter extends BaseAdapter {
     const token = String(payload.token || "");
     const apiBase = "https://discord.com/api/v10";
     let replied = false;
+    let lastReplyId: string | undefined;
+    let lastReplyTarget = "@original";
 
+    const rememberReply = (result: any, original: boolean) => {
+      if (result && typeof result === "object" && result.id !== undefined && result.id !== null) {
+        lastReplyId = String(result.id);
+        lastReplyTarget = original ? "@original" : lastReplyId;
+      }
+      return result;
+    };
     const patchOriginal = async (content: unknown, opts?: unknown) => {
-      const res = await fetch(
-        `${apiBase}/webhooks/${appId}/${token}/messages/@original`,
-        adapter.withDispatcher({
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(adapter.discordPayload(content, opts, false))
-        })
-      );
+      const res = await adapter.webhookFetch(`${apiBase}/webhooks/${appId}/${token}/messages/@original`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(adapter.discordPayload(content, opts, false))
+      });
       if (!res.ok) throw new Error(`Discord interaction webhook failed: HTTP ${res.status}`);
-      return res.json().catch(() => undefined);
+      return rememberReply(await res.json().catch(() => undefined), true);
     };
     const followup = async (content: unknown, opts?: unknown) => {
-      const res = await fetch(
-        `${apiBase}/webhooks/${appId}/${token}?wait=true`,
-        adapter.withDispatcher({
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(adapter.discordPayload(content, opts, false))
-        })
-      );
+      const res = await adapter.webhookFetch(`${apiBase}/webhooks/${appId}/${token}?wait=true`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(adapter.discordPayload(content, opts, false))
+      });
       if (!res.ok) throw new Error(`Discord interaction webhook failed: HTTP ${res.status}`);
-      return res.json().catch(() => undefined);
+      return rememberReply(await res.json().catch(() => undefined), false);
     };
     const reportReplyError = (e: unknown) => {
       adapter.emitEvent("error", { message: "discord reply: " + String((e as Error)?.message || e) });
@@ -525,6 +543,66 @@ export class DiscordAdapter extends BaseAdapter {
     const values = Array.isArray(data.values) ? data.values.map(String) : undefined;
     const fields = isModal ? collectModalFieldsFromComponents(data.components) : undefined;
     const messageId = payload.message?.id !== undefined ? String(payload.message.id) : undefined;
+    const deleteWebhookMessage = async (target?: string) => {
+      try {
+        const rawKey = target ?? lastReplyTarget;
+        const key = rawKey === "@original" ? rawKey : encodeURIComponent(rawKey);
+        const url =
+          key === "@original"
+            ? `${apiBase}/webhooks/${appId}/${token}/messages/@original`
+            : `${apiBase}/webhooks/${appId}/${token}/messages/${key}`;
+        const res = await adapter.webhookFetch(url, { method: "DELETE" });
+        if (!res.ok && res.status !== 404) {
+          throw new Error(`Discord interaction delete failed: HTTP ${res.status}`);
+        }
+        return undefined;
+      } catch (e) {
+        return reportReplyError(e);
+      }
+    };
+    const reactToInteractionMessage = async (emoji: string) => {
+      const targetId = lastReplyId ?? messageId;
+      if (!targetId) return undefined;
+      try {
+        if (!adapter.rest) await adapter.initialize();
+        if (!adapter.rest) return undefined;
+        return await adapter.rest.put(
+          Routes.channelMessageOwnReaction(chatId, targetId, encodeURIComponent(String(emoji))) as any
+        );
+      } catch (e) {
+        return reportReplyError(e);
+      }
+    };
+    const typingInInteractionChannel = async (durationMs?: number) => {
+      if (!adapter.rest) await adapter.initialize();
+      if (!adapter.rest || !chatId) return undefined;
+      const fire = () => adapter.rest!.post(Routes.channelTyping(chatId) as any);
+      let first: unknown;
+      try {
+        first = await fire();
+      } catch {}
+      const loop = scheduleTyping(fire, durationMs);
+      return loop ? { sent: true, loop } : first;
+    };
+    const forwardInteractionMessage = async (targetChatId: string) => {
+      const sourceId = lastReplyId || messageId;
+      if (!sourceId || !targetChatId) return undefined;
+      try {
+        if (!adapter.rest) await adapter.initialize();
+        if (!adapter.rest) return undefined;
+        const body: Record<string, unknown> = {
+          message_reference: {
+            type: 1,
+            message_id: sourceId,
+            channel_id: chatId,
+            ...(payload.guild_id ? { guild_id: String(payload.guild_id) } : {})
+          }
+        };
+        return await adapter.rest.post(Routes.channelMessages(String(targetChatId)), { body });
+      } catch (e) {
+        return reportReplyError(e);
+      }
+    };
     const chatInfo: InteractionFields["chat"] = {
       id: chatId,
       type: payload.guild_id ? "group" : "private"
@@ -546,7 +624,7 @@ export class DiscordAdapter extends BaseAdapter {
       reply: isModal ? sendAction : replyAction,
       send: sendAction,
       edit: editAction,
-      delete: async () => undefined,
+      delete: () => deleteWebhookMessage("@original"),
       raw: payload
     };
 
@@ -567,11 +645,12 @@ export class DiscordAdapter extends BaseAdapter {
       reply: replyAction,
       send: sendAction,
       edit: editAction,
-      react: async () => undefined,
-      delete: async () => undefined,
-      typing: async () => undefined,
+      react: reactToInteractionMessage,
+      delete: (targetId?: string) => deleteWebhookMessage(targetId),
+      typing: typingInInteractionChannel,
+      // Discord bots have no mark-read API (acks are gateway-only); best-effort no-op.
       read: async () => undefined,
-      forward: async () => undefined,
+      forward: forwardInteractionMessage,
       ...(isComponent ? { interaction } : {}),
       raw: payload
     };
@@ -687,24 +766,32 @@ export class DiscordAdapter extends BaseAdapter {
     if (user.bot) return;
     const adapter = this;
     let replied = false;
-
+    let lastResponse: any = null;
+    const rememberResponse = (result: any) => {
+      if (result && (typeof result === "object" || typeof result === "function")) lastResponse = result;
+      return result;
+    };
+    const reportInteractionError = (e: unknown) => {
+      adapter.emitEvent("error", { message: "discord interaction: " + String((e as Error)?.message || e) });
+      return undefined;
+    };
     const respond = async (kind: "reply" | "edit" | "followup", content: unknown, opts?: unknown) => {
       try {
         const payload = adapter.discordPayload(content, opts, false);
         if (kind === "reply" && !replied && !interaction.replied && !interaction.deferred) {
           replied = true;
-          return await interaction.reply(payload);
+          return rememberResponse(await interaction.reply(payload));
         }
         if (kind === "edit" && (interaction.deferred || interaction.replied)) {
           replied = true;
-          return await interaction.editReply(payload);
+          return rememberResponse(await interaction.editReply(payload));
         }
         if (!interaction.replied && !interaction.deferred) {
           replied = true;
-          return await interaction.reply(payload);
+          return rememberResponse(await interaction.reply(payload));
         }
         replied = true;
-        return await interaction.followUp(payload);
+        return rememberResponse(await interaction.followUp(payload));
       } catch (e) {
         adapter.emitEvent("error", { message: "discord reply: " + String((e as Error)?.message || e) });
         return undefined;
@@ -719,6 +806,68 @@ export class DiscordAdapter extends BaseAdapter {
         adapter.emitEvent("error", { message: "discord modal: " + String((e as Error)?.message || e) });
       }
       return undefined;
+    };
+    const resolveInteractionMessage = async (method: "react" | "forward"): Promise<any> => {
+      if (lastResponse && typeof lastResponse[method] === "function") return lastResponse;
+      if (interaction.message && typeof interaction.message[method] === "function")
+        return interaction.message;
+      const id =
+        (lastResponse && lastResponse.id !== undefined ? String(lastResponse.id) : undefined) ||
+        (interaction.message && interaction.message.id !== undefined
+          ? String(interaction.message.id)
+          : undefined);
+      if (
+        id &&
+        interaction.channel &&
+        interaction.channel.messages &&
+        typeof interaction.channel.messages.fetch === "function"
+      ) {
+        const fetched = await interaction.channel.messages.fetch(id).catch(() => null);
+        if (fetched) return fetched;
+      }
+      return null;
+    };
+    const deleteInteractionReply = async () => {
+      try {
+        if (lastResponse && typeof lastResponse.delete === "function") return await lastResponse.delete();
+        if (typeof interaction.deleteReply === "function") return await interaction.deleteReply();
+        return undefined;
+      } catch (e) {
+        return reportInteractionError(e);
+      }
+    };
+    const reactToInteractionMessage = async (emoji: string) => {
+      try {
+        const source = await resolveInteractionMessage("react");
+        if (source && typeof source.react === "function") return await source.react(emoji);
+      } catch (e) {
+        return reportInteractionError(e);
+      }
+      return undefined;
+    };
+    const typingInInteractionChannel = async (durationMs?: number) => {
+      const channel = interaction.channel;
+      if (!channel || typeof channel.sendTyping !== "function") return undefined;
+      const fire = () => channel.sendTyping();
+      let first: unknown;
+      try {
+        first = await fire();
+      } catch {}
+      const loop = scheduleTyping(fire, durationMs);
+      return loop ? { sent: true, loop } : first;
+    };
+    const forwardInteractionMessage = async (targetChatId: string) => {
+      try {
+        const source = await resolveInteractionMessage("forward");
+        if (!source || typeof source.forward !== "function" || !adapter.client) return undefined;
+        const channels = adapter.client.channels as any;
+        if (!channels || typeof channels.fetch !== "function") return undefined;
+        const target = await channels.fetch(String(targetChatId)).catch(() => null);
+        if (!target) return undefined;
+        return await source.forward(target);
+      } catch (e) {
+        return reportInteractionError(e);
+      }
     };
 
     const values = Array.isArray(interaction.values) ? interaction.values.map(String) : undefined;
@@ -745,7 +894,7 @@ export class DiscordAdapter extends BaseAdapter {
       reply: (content: unknown, opts?: unknown) => respond("reply", content, opts),
       send: (content: unknown, opts?: unknown) => respond("followup", content, opts),
       edit: (content: unknown, opts?: unknown) => respond("edit", content, opts),
-      delete: async () => undefined,
+      delete: deleteInteractionReply,
       showModal,
       raw: interaction
     };
@@ -768,11 +917,12 @@ export class DiscordAdapter extends BaseAdapter {
       send: (content: unknown, opts?: unknown) => respond("followup", content, opts),
       edit: (content: unknown, opts?: unknown) => respond("edit", content, opts),
       showModal,
-      react: async () => undefined,
-      delete: async () => undefined,
-      typing: async () => undefined,
+      react: reactToInteractionMessage,
+      delete: deleteInteractionReply,
+      typing: typingInInteractionChannel,
+      // Discord bots have no mark-read API (acks are gateway-only); best-effort no-op.
       read: async () => undefined,
-      forward: async () => undefined,
+      forward: forwardInteractionMessage,
       ...(isComponent ? { interaction: interactionInfo } : {}),
       raw: interaction
     };

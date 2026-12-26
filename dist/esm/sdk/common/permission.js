@@ -22,7 +22,11 @@ export class Notifier {
                 await this.sock?.sendMessage?.(this.ownerJid, { text: msg });
             }
             catch { }
-            await new Promise((r) => setTimeout(r, 1000));
+            await new Promise((resolve) => {
+                const timer = setTimeout(resolve, 1000);
+                if (typeof timer.unref === "function")
+                    timer.unref();
+            });
         }
         this.sending = false;
     }

@@ -111,7 +111,10 @@ function baseCtx(platform: string, content: unknown): DefineContext {
 
 export function define(m: DefineInput = {}): DefinedPlugin {
   const names = namesOf(m);
-  const run = m.run || (async () => {});
+  const run = m.run as (ctx: DefineContext) => unknown | Promise<unknown>;
+  if (typeof run !== "function") {
+    throw new Error(`Plugin "${names[0] || "unnamed"}" must define a run() handler`);
+  }
   const cooldown = m.cooldown || 0;
   const helpInput = Array.isArray(m.help)
     ? m.help.map(String)
@@ -414,7 +417,10 @@ export function defineBot(m: BotDefineInput = {}, host: BotHost = {}): Record<st
     : Array.isArray(m.name)
       ? m.name
       : [m.name || (m as any).command || "unnamed"];
-  const run = m.run || m.async || (async () => {});
+  const run = m.run || m.async;
+  if (typeof run !== "function") {
+    throw new Error(`Bot plugin "${names[0] || "unnamed"}" must define a run() or async() handler`);
+  }
   const gate = {
     owner: (m as any).owner ?? false,
     rowner: (m as any).rowner ?? false,

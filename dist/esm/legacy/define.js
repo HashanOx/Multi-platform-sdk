@@ -50,7 +50,10 @@ function baseCtx(platform, content) {
 }
 export function define(m = {}) {
     const names = namesOf(m);
-    const run = m.run || (async () => { });
+    const run = m.run;
+    if (typeof run !== "function") {
+        throw new Error(`Plugin "${names[0] || "unnamed"}" must define a run() handler`);
+    }
     const cooldown = m.cooldown || 0;
     const helpInput = Array.isArray(m.help)
         ? m.help.map(String)
@@ -315,7 +318,10 @@ export function defineBot(m = {}, host = {}) {
         : Array.isArray(m.name)
             ? m.name
             : [m.name || m.command || "unnamed"];
-    const run = m.run || m.async || (async () => { });
+    const run = m.run || m.async;
+    if (typeof run !== "function") {
+        throw new Error(`Bot plugin "${names[0] || "unnamed"}" must define a run() or async() handler`);
+    }
     const gate = {
         owner: m.owner ?? false,
         rowner: m.rowner ?? false,

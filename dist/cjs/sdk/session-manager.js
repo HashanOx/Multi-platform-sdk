@@ -269,11 +269,15 @@ class SessionManager extends node_events_1.EventEmitter {
             const meta = (0, crypto_js_1.isEncrypted)(text)
                 ? (0, crypto_js_1.decryptJSON)(text, this.encryptionKey)
                 : JSON.parse(text);
-            if (!meta || typeof meta !== "object")
-                return null;
+            if (!meta || typeof meta !== "object" || Array.isArray(meta)) {
+                throw new Error("session metadata is not a JSON object");
+            }
             return { ...meta, platform, accountId };
         }
-        catch {
+        catch (error) {
+            if (error && error.code === "ENOENT")
+                return null;
+            this.reportStorageError(platform, accountId, "read", error);
             return null;
         }
     }

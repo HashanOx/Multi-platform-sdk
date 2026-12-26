@@ -1,5 +1,5 @@
 import { Bot, InputFile } from "grammy";
-import { getProxyAgent, fetchViaProxy } from "../common/proxy.js";
+import { getProxyAgent, fetchViaProxy, fetchWithRetry } from "../common/proxy.js";
 import { need } from "../loader.js";
 import { BaseAdapter } from "./base.js";
 import { chatTypeOf, textOf } from "../message.js";
@@ -249,6 +249,7 @@ export class TelegramAdapter extends BaseAdapter {
                 const loop = scheduleTyping(fire, durationMs);
                 return loop ? { sent: true, loop } : first;
             },
+            // Telegram Bot API has no read-receipt endpoint for regular chats; best-effort no-op.
             read: async () => undefined,
             forward: async (targetChatId) => {
                 if (!api)
@@ -610,10 +611,30 @@ export class TelegramAdapter extends BaseAdapter {
                 return null;
             const url = `https://api.telegram.org/file/bot${this.token}/${filePath}`;
             const proxyAgent = getProxyAgent("https://api.telegram.org", this.proxy ? { proxy: this.proxy } : {});
-            const res = proxyAgent ? await fetchViaProxy(url, { agent: proxyAgent }) : await fetch(url);
-            if (!res || !res.ok)
-                return null;
-            return Buffer.from(await res.arrayBuffer());
+            const attempts = 3;
+            for (let attempt = 1; attempt <= attempts; attempt++) {
+                try {
+                    const res = proxyAgent
+                        ? await fetchViaProxy(url, { agent: proxyAgent, timeoutMs: 60000 })
+                        : await fetchWithRetry(url, {}, { attempts: 1, timeoutMs: 60000 });
+                    if (!res || !res.ok) {
+                        const status = Number(res?.status);
+                        const retryable = status === 408 || status === 429 || (status >= 500 && status <= 599);
+                        if (retryable && attempt < attempts) {
+                            await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+                            continue;
+                        }
+                        return null;
+                    }
+                    return Buffer.from(await res.arrayBuffer());
+                }
+                catch (error) {
+                    if (attempt >= attempts)
+                        throw error;
+                    await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+                }
+            }
+            return null;
         }
         catch {
             return null;
