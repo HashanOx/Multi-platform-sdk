@@ -1,11 +1,17 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.AkanoBot = void 0;
 exports.createBot = createBot;
 const node_events_1 = require("node:events");
+const node_fs_1 = __importDefault(require("node:fs"));
+const node_path_1 = __importDefault(require("node:path"));
 const session_manager_js_1 = require("./session-manager.js");
 const registry_js_1 = require("./commands/registry.js");
 const loader_js_1 = require("./commands/loader.js");
+const plugins_js_1 = require("./plugins.js");
 const session_types_js_1 = require("./session-types.js");
 const webhook_js_1 = require("./webhook.js");
 const broadcast_js_1 = require("./broadcast.js");
@@ -14,9 +20,36 @@ const sync_js_1 = require("./commands/sync.js");
 const version_js_1 = require("./version.js");
 const interactions_js_1 = require("./interactions.js");
 const define_js_1 = require("./commands/define.js");
+function resolvePluginsOption(input) {
+    const defaultDir = node_path_1.default.join(process.cwd(), "plugins");
+    if (input === false)
+        return { dir: null, watch: false, autoLoad: false };
+    if (typeof input === "string") {
+        return { dir: node_path_1.default.resolve(input || defaultDir), watch: true, autoLoad: true };
+    }
+    if (input === true)
+        return { dir: node_path_1.default.resolve(defaultDir), watch: true, autoLoad: true };
+    if (input && typeof input === "object") {
+        return {
+            dir: node_path_1.default.resolve(input.dir || defaultDir),
+            watch: input.watch !== false,
+            autoLoad: input.autoLoad !== false,
+            extensions: input.extensions,
+            maxFileSize: input.maxFileSize
+        };
+    }
+    try {
+        if (node_fs_1.default.statSync(defaultDir).isDirectory()) {
+            return { dir: node_path_1.default.resolve(defaultDir), watch: true, autoLoad: true };
+        }
+    }
+    catch { }
+    return { dir: null, watch: false, autoLoad: false };
+}
 class AkanoBot extends node_events_1.EventEmitter {
     session;
     commands;
+    plugins;
     whatsapp;
     telegram;
     discord;
@@ -103,6 +136,44 @@ class AkanoBot extends node_events_1.EventEmitter {
             getPrefix: () => registry.getPrefix(),
             sync: (o) => this.syncCommands(o)
         };
+        const pluginOptions = resolvePluginsOption(opts.plugins);
+        let pluginLoader = null;
+        if (pluginOptions.dir) {
+            pluginLoader = new plugins_js_1.PluginLoader({
+                dir: pluginOptions.dir,
+                registry,
+                watch: pluginOptions.watch,
+                ...(pluginOptions.extensions ? { extensions: pluginOptions.extensions } : {}),
+                ...(pluginOptions.maxFileSize !== undefined ? { maxFileSize: pluginOptions.maxFileSize } : {}),
+                onLoad: (category, count) => {
+                    this.logger.debug("plugin loaded", { category, count });
+                    this.emit("plugins:loaded", { category, count });
+                },
+                onError: (file, err) => {
+                    this.logger.error("plugin error", { file, error: String(err.message) });
+                    this.emit("plugins:error", { file, error: String(err.message) });
+                }
+            });
+        }
+        this.plugins = {
+            dir: pluginOptions.dir,
+            enabled: !!pluginLoader,
+            loader: pluginLoader,
+            load: () => (pluginLoader ? pluginLoader.load() : { categories: 0, commands: 0 }),
+            reload: () => (pluginLoader ? pluginLoader.reload() : { categories: 0, commands: 0 }),
+            list: () => (pluginLoader ? pluginLoader.listLoaded() : []),
+            stop: () => pluginLoader?.stopWatch()
+        };
+        if (pluginLoader && pluginOptions.autoLoad) {
+            try {
+                pluginLoader.load();
+            }
+            catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                this.logger.error("plugin error", { file: pluginOptions.dir, error: message });
+                this.emit("plugins:error", { file: pluginOptions.dir || "", error: message });
+            }
+        }
         this.whatsapp = this.createPlatformHandle("whatsapp");
         this.telegram = this.createPlatformHandle("telegram");
         this.discord = this.createPlatformHandle("discord");
@@ -474,6 +545,14 @@ class AkanoBot extends node_events_1.EventEmitter {
         }
         try {
             this.emit("shutdown", { drained, activeDispatches: this.activeDispatches });
+        }
+        catch { }
+        try {
+            this.commands.loader.stopWatch();
+        }
+        catch { }
+        try {
+            this.plugins.stop();
         }
         catch { }
         await this.session.shutdown();

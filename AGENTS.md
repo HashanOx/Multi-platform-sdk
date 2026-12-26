@@ -185,3 +185,11 @@ TypeScript SDK; build: `npm run build`; tests: `node --test "test/*.test.mjs"` a
 - `sdk/senders.ts`: `proxyOf(sock)` forwards explicit proxy to `fetchBuf`/`sdkResize`; legacy `ephemeral` param renamed `sendOptions`.
 - `tools/buttons.ts`: `sendTelegram()` sends escaped HTML (`parse_mode: "HTML"`).
 - Tests: new `test/auth-folder.test.mjs` (3), updated proxy/platform-helpers/addons/senders tests. 423 tests pass; build/typecheck/lint/format green; CHANGELOG/README updated.
+
+## Drop-in plugins hardening pass
+- `sdk/commands/loader.ts` — atomic per-file registration with rollback on alias/registration errors; per-file error isolation so bad files never stop loading others; safe atomic reload (new export parsed/validated before old commands are removed; previous commands restored on failure); load() prunes deleted files; filters hidden/temp files, supports `.js`/`.cjs`, rejects escaping symlinks and files over `maxFileSize` (default 2 MiB); debounced watcher with ready-sweep and `listLoaded()`.
+- `sdk/plugins.ts` — `PluginLoader`/`createPluginLoader` (default category `plugins`), exported from root + types (`CommandLoaderOptions`, `LoadedFileInfo`).
+- `sdk/bot.ts` — `plugins` option (`true`/string/`{ dir, watch, autoLoad, extensions, maxFileSize }`/`false`); auto-detects `./plugins` when present; loads during `createBot()`; `bot.plugins` API + `plugins:loaded`/`plugins:error` events; `shutdown()` stops command/plugin watchers.
+- Legacy hardening: `lib/connection.ts` Connection plugin loader and `legacy/platform-class.ts` loadPlugins use the same extension/temp/symlink/size/name+run validation and error reporting; Connection plugin watcher ignores initial events, handles errors and sweeps on ready.
+- Templates/docs: scaffolded projects now include `src/plugins/hello.js` and pass `plugins: { dir: ... }`; README documents the drop-in plugins directory and hardening; CHANGELOG updated.
+- Tests: new `test/plugins.test.mjs` (9 tests: auto-load/dispatch, auto-detect/disable, manual reload, invalid isolation/rollback, atomic reload/prune, live watch, bot events, legacy Platform + Connection loaders). Full suite passes.

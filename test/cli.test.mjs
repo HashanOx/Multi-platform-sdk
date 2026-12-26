@@ -60,6 +60,7 @@ describe("create-hashan-bot CLI", () => {
       "src/index.js",
       "src/commands/general.js",
       "src/commands/owner.js",
+      "src/plugins/hello.js",
       "test/bot.test.mjs"
     ]) {
       assert.ok(fs.existsSync(path.join(dir, file)), `missing ${file}`);
@@ -93,7 +94,15 @@ describe("create-hashan-bot CLI", () => {
     assert.match(testFile, /\?ping/);
 
     // Generated JS/MJS must be syntactically valid.
-    for (const rel of ["src/index.js", "src/commands/general.js", "src/commands/owner.js"]) {
+    const templateIndex = index;
+    assert.match(templateIndex, /plugins: \{ dir: path\.join\(__dirname, "plugins"\) \}/);
+
+    for (const rel of [
+      "src/index.js",
+      "src/commands/general.js",
+      "src/commands/owner.js",
+      "src/plugins/hello.js"
+    ]) {
       const check = spawnSync(process.execPath, ["--check", path.join(dir, rel)], { encoding: "utf8" });
       assert.equal(check.status, 0, `syntax error in ${rel}: ${check.stderr}`);
     }

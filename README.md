@@ -780,6 +780,53 @@ Every loaded category file is **idempotent** — calling `load()` twice does not
 throw duplicate-command errors, and `reload()` replaces the commands of the
 categories it re-reads. With `watch: true`, edited files are reloaded live.
 
+### Drop-in plugins directory
+
+For the simplest workflow, put one plugin file in a `plugins/` folder — no
+`bot.commands.load()` call is needed. `createBot()` auto-detects `./plugins`
+in the working directory, loads it, and hot-reloads files as you add, edit or
+delete them:
+
+```javascript
+// plugins/hello.js — just add the file and it works
+module.exports = {
+  name: "hello",
+  aliases: ["hi"],
+  description: "Say hello from a plugin",
+  execute: async (ctx) => ctx.reply(`Hello ${ctx.sender.name}!`)
+}
+```
+
+```javascript
+const path = require("node:path")
+const bot = createBot({
+  prefix: "!",
+  plugins: { dir: path.join(__dirname, "plugins") } // or "true" for ./plugins
+})
+// bot.commands.registry already contains "hello"; category defaults to "plugins"
+
+bot.on("plugins:loaded", ({ category, count }) => console.log("loaded plugins", category, count))
+bot.on("plugins:error", ({ file, error }) => console.warn("plugin failed:", file, error))
+```
+
+`bot.plugins` exposes `{ dir, enabled, loader, load(), reload(), list(), stop() }`.
+
+- **Supported files**: modern commands (`{ name, execute }`), category files
+  (`{ category?, description?, commands: [...] }`), plain command arrays, and
+  v1 plugin shapes (`define()`, `defineBot()`, `{ name, command, run }`) —
+  loaded under the `plugins` category unless they declare their own.
+- **Hardened loading**: files are isolated from each other (one broken plugin
+  never stops the rest), registration is atomic (a failing command rolls back
+  the whole file, including shared aliases), a failed edit keeps the previous
+  working plugin live, and deleted files are unloaded cleanly.
+- **Safety limits**: hidden/temp files (`.*`, `*~`, `*.swp`), non-plugin
+  extensions, symlinks that escape the directory and files larger than
+  `maxFileSize` (default 2 MiB) are rejected and reported through
+  `plugins:error` / `onError`. Watchers stop automatically in `bot.shutdown()`.
+- **Options**: `plugins: false` disables plugins, `plugins: true` or a string
+  chooses `./plugins` or a path; the object form accepts
+  `{ dir, watch, autoLoad, extensions, maxFileSize }`.
+
 ### Command context
 
 | Property | Description |
@@ -888,7 +935,7 @@ console.log(typeof wa.reply, typeof wa.buttons, typeof wa.carousel)
 
 ### Plugin (legacy)
 
-> Plugins are legacy-only; modern bots use the category command registry (`CommandRegistry`/`CommandLoader`).
+> This describes the legacy `Platform` plugin loader. Modern bots use the drop-in [`plugins/` directory](#drop-in-plugins-directory) and category command registry (`CommandRegistry`/`CommandLoader`).
 
 One file in `plugins_dir` = one command. Files are plain CJS (`module.exports`), hot-reloaded with chokidar on WhatsApp. Each file can export a WhatsApp handler plus optional `.telegram` and `.discord` handlers, or be built with `define()` for a unified shape.
 

@@ -1,7 +1,10 @@
 import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import path from "node:path";
 import { SessionManager } from "./session-manager.js";
 import { CommandRegistry } from "./commands/registry.js";
 import { CommandLoader } from "./commands/loader.js";
+import { PluginLoader } from "./plugins.js";
 import { qualifySessionId, parseSessionId } from "./session-types.js";
 import { WebhookServer } from "./webhook.js";
 import { BroadcastEngine } from "./broadcast.js";
@@ -10,9 +13,36 @@ import { toSyncCommands } from "./commands/sync.js";
 import { SDK_VERSION } from "./version.js";
 import { createInteractionRouter } from "./interactions.js";
 import { buildNamedArgs } from "./commands/define.js";
+function resolvePluginsOption(input) {
+    const defaultDir = path.join(process.cwd(), "plugins");
+    if (input === false)
+        return { dir: null, watch: false, autoLoad: false };
+    if (typeof input === "string") {
+        return { dir: path.resolve(input || defaultDir), watch: true, autoLoad: true };
+    }
+    if (input === true)
+        return { dir: path.resolve(defaultDir), watch: true, autoLoad: true };
+    if (input && typeof input === "object") {
+        return {
+            dir: path.resolve(input.dir || defaultDir),
+            watch: input.watch !== false,
+            autoLoad: input.autoLoad !== false,
+            extensions: input.extensions,
+            maxFileSize: input.maxFileSize
+        };
+    }
+    try {
+        if (fs.statSync(defaultDir).isDirectory()) {
+            return { dir: path.resolve(defaultDir), watch: true, autoLoad: true };
+        }
+    }
+    catch { }
+    return { dir: null, watch: false, autoLoad: false };
+}
 export class AkanoBot extends EventEmitter {
     session;
     commands;
+    plugins;
     whatsapp;
     telegram;
     discord;
@@ -99,6 +129,44 @@ export class AkanoBot extends EventEmitter {
             getPrefix: () => registry.getPrefix(),
             sync: (o) => this.syncCommands(o)
         };
+        const pluginOptions = resolvePluginsOption(opts.plugins);
+        let pluginLoader = null;
+        if (pluginOptions.dir) {
+            pluginLoader = new PluginLoader({
+                dir: pluginOptions.dir,
+                registry,
+                watch: pluginOptions.watch,
+                ...(pluginOptions.extensions ? { extensions: pluginOptions.extensions } : {}),
+                ...(pluginOptions.maxFileSize !== undefined ? { maxFileSize: pluginOptions.maxFileSize } : {}),
+                onLoad: (category, count) => {
+                    this.logger.debug("plugin loaded", { category, count });
+                    this.emit("plugins:loaded", { category, count });
+                },
+                onError: (file, err) => {
+                    this.logger.error("plugin error", { file, error: String(err.message) });
+                    this.emit("plugins:error", { file, error: String(err.message) });
+                }
+            });
+        }
+        this.plugins = {
+            dir: pluginOptions.dir,
+            enabled: !!pluginLoader,
+            loader: pluginLoader,
+            load: () => (pluginLoader ? pluginLoader.load() : { categories: 0, commands: 0 }),
+            reload: () => (pluginLoader ? pluginLoader.reload() : { categories: 0, commands: 0 }),
+            list: () => (pluginLoader ? pluginLoader.listLoaded() : []),
+            stop: () => pluginLoader?.stopWatch()
+        };
+        if (pluginLoader && pluginOptions.autoLoad) {
+            try {
+                pluginLoader.load();
+            }
+            catch (error) {
+                const message = error instanceof Error ? error.message : String(error);
+                this.logger.error("plugin error", { file: pluginOptions.dir, error: message });
+                this.emit("plugins:error", { file: pluginOptions.dir || "", error: message });
+            }
+        }
         this.whatsapp = this.createPlatformHandle("whatsapp");
         this.telegram = this.createPlatformHandle("telegram");
         this.discord = this.createPlatformHandle("discord");
@@ -470,6 +538,14 @@ export class AkanoBot extends EventEmitter {
         }
         try {
             this.emit("shutdown", { drained, activeDispatches: this.activeDispatches });
+        }
+        catch { }
+        try {
+            this.commands.loader.stopWatch();
+        }
+        catch { }
+        try {
+            this.plugins.stop();
         }
         catch { }
         await this.session.shutdown();

@@ -17,7 +17,8 @@ npm start
 ## Commands
 
 Commands live in `src/commands/*.js` (one file per category) and use the same
-code on every platform:
+code on every platform. Drop-in plugins live in `src/plugins/*.js` — add a file
+there and it is loaded (and hot-reloaded) automatically:
 
 - `__PREFIX__ping` — replies "Pong!"
 - `__PREFIX__hello [name]` — unified markdown formatting

@@ -3,20 +3,62 @@ import path from "node:path";
 import { Connection } from "../lib/connection.js";
 import { freshRequire, need } from "../sdk/loader.js";
 import * as proxy from "../sdk/common/proxy.js";
+const PLUGIN_EXTENSIONS = new Set([".js", ".cjs"]);
+const MAX_PLUGIN_FILE_SIZE = 2 * 1024 * 1024;
+function isPluginFileName(name) {
+    if (!name || name.startsWith(".") || name.startsWith("#") || name.endsWith("~") || name.endsWith(".swp")) {
+        return false;
+    }
+    return PLUGIN_EXTENSIONS.has(path.extname(name).toLowerCase());
+}
+function isValidBotPlugin(pl) {
+    if (!pl || typeof pl !== "object" || Array.isArray(pl))
+        return false;
+    const plugin = pl;
+    const handlers = [plugin.whatsapp, plugin.wa, plugin.telegram, plugin.tg, plugin.discord, plugin.dc].filter((handler) => !!handler && typeof handler === "object");
+    const hasRun = typeof plugin.run === "function" || handlers.some((handler) => typeof handler.run === "function");
+    if (!hasRun)
+        return false;
+    return (namesOf(plugin).length > 0 || handlers.some((handler) => namesOf(handler).length > 0));
+}
 export function loadPlugins(dir) {
     const out = [];
+    const root = path.resolve(dir);
     let files;
     try {
-        files = fs.readdirSync(dir).filter((f) => f.endsWith(".js"));
+        files = fs
+            .readdirSync(root)
+            .filter((f) => isPluginFileName(f))
+            .sort();
     }
     catch {
         return out;
     }
     for (const f of files) {
         try {
-            const full = path.join(dir, f);
-            const pl = freshRequire(full);
-            if (pl && (pl.whatsapp || pl.telegram || pl.discord || pl.wa || pl.tg || pl.dc || pl.run))
+            const full = path.resolve(root, f);
+            const rel = path.relative(root, full);
+            if (rel.startsWith("..") || path.isAbsolute(rel))
+                continue;
+            const lstat = fs.lstatSync(full);
+            if (lstat.isSymbolicLink()) {
+                const realRoot = fs.realpathSync(root);
+                const realFile = fs.realpathSync(full);
+                const realRel = path.relative(realRoot, realFile);
+                if (realRel.startsWith("..") || path.isAbsolute(realRel))
+                    continue;
+            }
+            const stat = fs.statSync(full);
+            if (!stat.isFile() || stat.size > MAX_PLUGIN_FILE_SIZE)
+                continue;
+            const loaded = freshRequire(full);
+            let pl = loaded;
+            if (pl && typeof pl === "object" && !Array.isArray(pl) && "default" in pl) {
+                const others = Object.keys(pl).filter((key) => key !== "default" && key !== "__esModule");
+                if (!others.length)
+                    pl = pl.default;
+            }
+            if (isValidBotPlugin(pl))
                 out.push(pl);
         }
         catch { }

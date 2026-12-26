@@ -100,6 +100,8 @@ declare const sdk: {
     isValidTransition: typeof modern.isValidTransition;
     AkanoBot: typeof modern.AkanoBot;
     createBot: typeof modern.createBot;
+    PluginLoader: typeof modern.PluginLoader;
+    createPluginLoader: typeof modern.createPluginLoader;
     CommandRegistry: typeof modern.CommandRegistry;
     createCommandRegistry: typeof modern.createCommandRegistry;
     CommandLoader: typeof modern.CommandLoader;
@@ -407,6 +409,8 @@ declare const _default: {
         isValidTransition: typeof modern.isValidTransition;
         AkanoBot: typeof modern.AkanoBot;
         createBot: typeof modern.createBot;
+        PluginLoader: typeof modern.PluginLoader;
+        createPluginLoader: typeof modern.createPluginLoader;
         CommandRegistry: typeof modern.CommandRegistry;
         createCommandRegistry: typeof modern.createCommandRegistry;
         CommandLoader: typeof modern.CommandLoader;
@@ -619,6 +623,8 @@ declare const _default: {
     isValidTransition: typeof modern.isValidTransition;
     AkanoBot: typeof modern.AkanoBot;
     createBot: typeof modern.createBot;
+    PluginLoader: typeof modern.PluginLoader;
+    createPluginLoader: typeof modern.createPluginLoader;
     CommandRegistry: typeof modern.CommandRegistry;
     createCommandRegistry: typeof modern.createCommandRegistry;
     CommandLoader: typeof modern.CommandLoader;

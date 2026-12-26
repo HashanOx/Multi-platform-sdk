@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Drop-in plugins directory**: `createBot()` now auto-detects and loads a
+  `plugins/` folder (or `plugins: { dir, watch, autoLoad, extensions, maxFileSize }`),
+  hot-reloads added/changed/removed `.js`/`.cjs` files, and exposes
+  `bot.plugins` (`load`, `reload`, `list`, `stop`) plus `plugins:loaded` /
+  `plugins:error` events. `PluginLoader` / `createPluginLoader` are exported.
+  Supports modern commands, category files, arrays and v1 plugin shapes under
+  the `plugins` category by default; the scaffolded template now ships with
+  `src/plugins/hello.js`.
+- **Hardened plugin loading**: files are isolated (one bad plugin never stops
+  the rest), registration is atomic with rollback (including aliases), failed
+  edits keep the previous working plugin loaded, and hidden/temp files,
+  escaping symlinks and oversized files (default 2 MiB) are rejected. Watchers
+  are stopped during `bot.shutdown()`. Legacy `Platform` and `Connection`
+  `plugins_dir` loaders now apply the same file filtering/validation and error
+  reporting.
+
 - `auth.createFolderAuthState(folder)`: folder-backed Baileys auth state in the
   same multi-file JSON layout as existing `session_dir` folders (`creds.json`
   plus one file per key, atomic `.tmp`/`.bak` writes and corruption errors),

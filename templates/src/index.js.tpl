@@ -11,6 +11,8 @@ try {
 const bot = createBot({
   sessions: { dir: path.join(__dirname, "..", "sessions") },
   commands: { dir: path.join(__dirname, "commands") },
+  // Drop any .js file into src/plugins/ and it is loaded automatically.
+  plugins: { dir: path.join(__dirname, "plugins") },
   prefix: process.env.PREFIX || "__PREFIX__",
   owners: (process.env.OWNERS || "")
     .split(",")

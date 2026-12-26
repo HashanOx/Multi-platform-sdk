@@ -44,20 +44,62 @@ const node_path_1 = __importDefault(require("node:path"));
 const connection_js_1 = require("../lib/connection.js");
 const loader_js_1 = require("../sdk/loader.js");
 const proxy = __importStar(require("../sdk/common/proxy.js"));
+const PLUGIN_EXTENSIONS = new Set([".js", ".cjs"]);
+const MAX_PLUGIN_FILE_SIZE = 2 * 1024 * 1024;
+function isPluginFileName(name) {
+    if (!name || name.startsWith(".") || name.startsWith("#") || name.endsWith("~") || name.endsWith(".swp")) {
+        return false;
+    }
+    return PLUGIN_EXTENSIONS.has(node_path_1.default.extname(name).toLowerCase());
+}
+function isValidBotPlugin(pl) {
+    if (!pl || typeof pl !== "object" || Array.isArray(pl))
+        return false;
+    const plugin = pl;
+    const handlers = [plugin.whatsapp, plugin.wa, plugin.telegram, plugin.tg, plugin.discord, plugin.dc].filter((handler) => !!handler && typeof handler === "object");
+    const hasRun = typeof plugin.run === "function" || handlers.some((handler) => typeof handler.run === "function");
+    if (!hasRun)
+        return false;
+    return (namesOf(plugin).length > 0 || handlers.some((handler) => namesOf(handler).length > 0));
+}
 function loadPlugins(dir) {
     const out = [];
+    const root = node_path_1.default.resolve(dir);
     let files;
     try {
-        files = node_fs_1.default.readdirSync(dir).filter((f) => f.endsWith(".js"));
+        files = node_fs_1.default
+            .readdirSync(root)
+            .filter((f) => isPluginFileName(f))
+            .sort();
     }
     catch {
         return out;
     }
     for (const f of files) {
         try {
-            const full = node_path_1.default.join(dir, f);
-            const pl = (0, loader_js_1.freshRequire)(full);
-            if (pl && (pl.whatsapp || pl.telegram || pl.discord || pl.wa || pl.tg || pl.dc || pl.run))
+            const full = node_path_1.default.resolve(root, f);
+            const rel = node_path_1.default.relative(root, full);
+            if (rel.startsWith("..") || node_path_1.default.isAbsolute(rel))
+                continue;
+            const lstat = node_fs_1.default.lstatSync(full);
+            if (lstat.isSymbolicLink()) {
+                const realRoot = node_fs_1.default.realpathSync(root);
+                const realFile = node_fs_1.default.realpathSync(full);
+                const realRel = node_path_1.default.relative(realRoot, realFile);
+                if (realRel.startsWith("..") || node_path_1.default.isAbsolute(realRel))
+                    continue;
+            }
+            const stat = node_fs_1.default.statSync(full);
+            if (!stat.isFile() || stat.size > MAX_PLUGIN_FILE_SIZE)
+                continue;
+            const loaded = (0, loader_js_1.freshRequire)(full);
+            let pl = loaded;
+            if (pl && typeof pl === "object" && !Array.isArray(pl) && "default" in pl) {
+                const others = Object.keys(pl).filter((key) => key !== "default" && key !== "__esModule");
+                if (!others.length)
+                    pl = pl.default;
+            }
+            if (isValidBotPlugin(pl))
                 out.push(pl);
         }
         catch { }

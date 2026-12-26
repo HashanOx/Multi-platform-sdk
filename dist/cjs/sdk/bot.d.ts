@@ -2,6 +2,8 @@ import { EventEmitter } from "node:events";
 import { SessionManager } from "./session-manager.js";
 import { CommandRegistry } from "./commands/registry.js";
 import { CommandLoader } from "./commands/loader.js";
+import type { LoadedFileInfo } from "./commands/loader.js";
+import { PluginLoader } from "./plugins.js";
 import type { WebhookRequest, WebhookResponse, WebhookServerOptions } from "./webhook.js";
 import { BroadcastEngine } from "./broadcast.js";
 import type { BroadcastOptions } from "./broadcast.js";
@@ -14,6 +16,35 @@ import type { HelpOptions } from "./commands/registry.js";
 import type { IncomingMessage } from "./message.js";
 import type { Interaction } from "./interactions.js";
 import { InteractionRouter } from "./interactions.js";
+export interface PluginOptions {
+    /** Directory containing drop-in plugin files (default: `./plugins`). */
+    dir?: string;
+    /** Hot-reload added/changed/removed plugin files (default: true when enabled). */
+    watch?: boolean;
+    /** Load plugins during `createBot()` (default: true). */
+    autoLoad?: boolean;
+    /** File extensions to load (default: `[".js", ".cjs"]`). */
+    extensions?: string[];
+    /** Max size per plugin file in bytes (default: 2 MiB, 0 disables). */
+    maxFileSize?: number;
+}
+/** `true` loads `./plugins`, a string sets the directory, `false` disables plugins. */
+export type PluginsOption = PluginOptions | string | boolean;
+export interface BotPlugins {
+    dir: string | null;
+    enabled: boolean;
+    loader: PluginLoader | null;
+    load: () => {
+        categories: number;
+        commands: number;
+    };
+    reload: () => {
+        categories: number;
+        commands: number;
+    };
+    list: () => LoadedFileInfo[];
+    stop: () => void;
+}
 export interface BotOptions {
     /** `dir` (or `directory`) is where per-session auth data is stored. */
     sessions?: SessionManagerOptions & {
@@ -24,6 +55,8 @@ export interface BotOptions {
         watch?: boolean;
         syncOnStart?: boolean;
     };
+    /** Drop-in plugins directory. Defaults to auto-loading `./plugins` when it exists. */
+    plugins?: PluginsOption;
     /** Default command prefix (can also be set as `commands.prefix`). */
     prefix?: string;
     owners?: string[];
@@ -131,6 +164,14 @@ export interface BotEvents {
         file: string;
         error: string;
     };
+    "plugins:loaded": {
+        category: string;
+        count: number;
+    };
+    "plugins:error": {
+        file: string;
+        error: string;
+    };
     "webhook:listening": {
         port: number;
         host: string;
@@ -202,6 +243,7 @@ export interface BotHealth {
 export declare class AkanoBot extends EventEmitter {
     readonly session: SessionManager;
     readonly commands: BotCommands;
+    readonly plugins: BotPlugins;
     readonly whatsapp: PlatformHandle;
     readonly telegram: PlatformHandle;
     readonly discord: PlatformHandle;

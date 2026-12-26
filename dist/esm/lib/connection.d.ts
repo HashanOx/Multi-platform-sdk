@@ -49,6 +49,7 @@ export declare class Connection extends EventEmitter {
     constructor(opts?: ConnectionOptions, extra?: Record<string, unknown>);
     pluginDir(): string;
     matchCommand(plugin: ConnectionPlugin, command: string): boolean;
+    private safePluginPath;
     loadPluginFile(full: string): void;
     loadPlugins(): void;
     parseCommand(text: unknown): {

@@ -35,6 +35,22 @@ function loadConfigFile(): Record<string, any> {
   }
 }
 
+const PLUGIN_EXTENSIONS = new Set([".js", ".cjs"]);
+const MAX_PLUGIN_FILE_SIZE = 2 * 1024 * 1024;
+
+function isPluginFileName(name: string): boolean {
+  if (!name || name.startsWith(".") || name.startsWith("#") || name.endsWith("~") || name.endsWith(".swp")) {
+    return false;
+  }
+  return PLUGIN_EXTENSIONS.has(path.extname(name).toLowerCase());
+}
+
+function pluginHasName(pl: ConnectionPlugin): boolean {
+  const names = (pl.names as unknown) ?? pl.command ?? pl.name;
+  if (Array.isArray(names)) return names.some((n) => typeof n === "string" && n.trim().length > 0);
+  return typeof names === "string" && names.trim().length > 0;
+}
+
 const FORWARD_EVENTS = [
   "messages.update",
   "message-receipt.update",
@@ -133,19 +149,52 @@ export class Connection extends EventEmitter {
     return list.some((n) => String(n).toLowerCase() === String(command).toLowerCase());
   }
 
-  loadPluginFile(full: string): void {
+  private safePluginPath(full: string): string | null {
+    const root = path.resolve(this.pluginDir());
+    const target = path.resolve(full);
+    const rel = path.relative(root, target);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
     try {
-      const src = fs.readFileSync(full, "utf8");
-      const err = syntaxError(src, full);
+      const lstat = fs.lstatSync(target);
+      if (lstat.isSymbolicLink()) {
+        const realRoot = fs.realpathSync(root);
+        const realFile = fs.realpathSync(target);
+        const realRel = path.relative(realRoot, realFile);
+        if (realRel.startsWith("..") || path.isAbsolute(realRel)) return null;
+      }
+      const stat = fs.statSync(target);
+      if (!stat.isFile() || stat.size > MAX_PLUGIN_FILE_SIZE) return null;
+      return target;
+    } catch {
+      return null;
+    }
+  }
+
+  loadPluginFile(full: string): void {
+    if (!isPluginFileName(path.basename(full))) return;
+    const target = this.safePluginPath(full);
+    if (!target) {
+      this.emitError({ message: "Plugin rejected (invalid path, symlink or too large): " + path.basename(full) });
+      return;
+    }
+    try {
+      const src = fs.readFileSync(target, "utf8");
+      const err = syntaxError(src, target);
       if (err) {
-        this.emitError({ message: "Plugin syntax error " + path.basename(full) + ": " + err.message });
+        this.emitError({ message: "Plugin syntax error " + path.basename(target) + ": " + err.message });
         return;
       }
-      const loaded = freshRequire(full) as ConnectionPlugin;
+      const loaded = freshRequire(target) as ConnectionPlugin;
       const pl = ((loaded as any).whatsapp || (loaded as any).wa || loaded) as ConnectionPlugin;
-      if (pl && (pl.run || pl.command || (pl as any).names || pl.name)) this.plugins.set(full, pl);
+      if (!pl || typeof pl !== "object" || typeof pl.run !== "function" || !pluginHasName(pl)) {
+        this.emitError({
+          message: "Plugin invalid " + path.basename(target) + ": expected a run() handler and a command name"
+        });
+        return;
+      }
+      this.plugins.set(target, pl);
     } catch (e: any) {
-      this.emitError({ message: "Plugin load failed " + path.basename(full) + ": " + ((e && e.message) || e) });
+      this.emitError({ message: "Plugin load failed " + path.basename(target) + ": " + ((e && e.message) || e) });
     }
   }
 
@@ -153,21 +202,44 @@ export class Connection extends EventEmitter {
     const dir = this.pluginDir();
     let files: string[];
     try {
-      files = fs.readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => path.join(dir, f));
+      files = fs
+        .readdirSync(dir)
+        .filter((f) => isPluginFileName(f))
+        .sort()
+        .map((f) => path.join(dir, f));
     } catch {
       return;
     }
     for (const f of files) this.loadPluginFile(f);
+    const keep = new Set(files.map((f) => path.resolve(f)));
+    for (const key of [...this.plugins.keys()]) {
+      if (!keep.has(path.resolve(key))) this.plugins.delete(key);
+    }
     try {
       if (!this.watcher) {
-        this.watcher = chokidar.watch(dir, { ignoreInitial: true });
+        this.watcher = chokidar.watch(dir, {
+          ignoreInitial: true,
+          ignorePermissionErrors: true,
+          awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 20 }
+        });
         this.watcher.on("add", (f: string) => {
-          if (f.endsWith(".js")) this.loadPluginFile(f);
+          if (isPluginFileName(f)) this.loadPluginFile(f);
         });
         this.watcher.on("change", (f: string) => {
-          if (f.endsWith(".js")) this.loadPluginFile(f);
+          if (isPluginFileName(f)) this.loadPluginFile(f);
         });
-        this.watcher.on("unlink", (f: string) => this.plugins.delete(f));
+        this.watcher.on("unlink", (f: string) => this.plugins.delete(path.resolve(f)));
+        this.watcher.on("error", (error: unknown) =>
+          this.emitError({ message: "Plugin watcher error: " + String((error as any)?.message || error) })
+        );
+        this.watcher.on("ready", () => {
+          try {
+            const current = fs.readdirSync(dir).filter((f) => isPluginFileName(f)).map((f) => path.join(dir, f));
+            for (const f of current) {
+              if (!this.plugins.has(path.resolve(f))) this.loadPluginFile(f);
+            }
+          } catch {}
+        });
       }
     } catch {  }
   }

@@ -4,6 +4,7 @@
 export { SessionManager, createSessionManager, SESSION_LOCK_FILE } from "./session-manager.js";
 export { BUILTIN_PLATFORMS, PLATFORM_NAME_RE, isBuiltinPlatform, validatePlatformName, qualifySessionId, parseSessionId, validateAccountId, isValidTransition } from "./session-types.js";
 export { AkanoBot, createBot } from "./bot.js";
+export { PluginLoader, createPluginLoader } from "./plugins.js";
 export { CommandRegistry, createCommandRegistry, CommandLoader, createCommandLoader, defineCommand, buildNamedArgs, normalizeOption, normalizeOptionType, discordOptionType } from "./commands/index.js";
 export { toSyncCommands, toTelegramCommands, toDiscordCommands, toGenericCommands, isSyncableCommand } from "./commands/sync.js";
 export { textOf, chatTypeOf } from "./message.js";

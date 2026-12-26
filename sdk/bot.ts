@@ -1,7 +1,11 @@
 import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import path from "node:path";
 import { SessionManager } from "./session-manager.js";
 import { CommandRegistry } from "./commands/registry.js";
 import { CommandLoader } from "./commands/loader.js";
+import type { LoadedFileInfo } from "./commands/loader.js";
+import { PluginLoader } from "./plugins.js";
 import { qualifySessionId, parseSessionId } from "./session-types.js";
 import { WebhookServer } from "./webhook.js";
 import type { WebhookRequest, WebhookResponse, WebhookServerOptions } from "./webhook.js";
@@ -28,10 +32,38 @@ import type { Interaction } from "./interactions.js";
 import { InteractionRouter, createInteractionRouter } from "./interactions.js";
 import { buildNamedArgs } from "./commands/define.js";
 
+export interface PluginOptions {
+  /** Directory containing drop-in plugin files (default: `./plugins`). */
+  dir?: string;
+  /** Hot-reload added/changed/removed plugin files (default: true when enabled). */
+  watch?: boolean;
+  /** Load plugins during `createBot()` (default: true). */
+  autoLoad?: boolean;
+  /** File extensions to load (default: `[".js", ".cjs"]`). */
+  extensions?: string[];
+  /** Max size per plugin file in bytes (default: 2 MiB, 0 disables). */
+  maxFileSize?: number;
+}
+
+/** `true` loads `./plugins`, a string sets the directory, `false` disables plugins. */
+export type PluginsOption = PluginOptions | string | boolean;
+
+export interface BotPlugins {
+  dir: string | null;
+  enabled: boolean;
+  loader: PluginLoader | null;
+  load: () => { categories: number; commands: number };
+  reload: () => { categories: number; commands: number };
+  list: () => LoadedFileInfo[];
+  stop: () => void;
+}
+
 export interface BotOptions {
   /** `dir` (or `directory`) is where per-session auth data is stored. */
   sessions?: SessionManagerOptions & { directory?: string };
   commands?: CommandRegistryOptions & { dir?: string; watch?: boolean; syncOnStart?: boolean };
+  /** Drop-in plugins directory. Defaults to auto-loading `./plugins` when it exists. */
+  plugins?: PluginsOption;
   /** Default command prefix (can also be set as `commands.prefix`). */
   prefix?: string;
   owners?: string[];
@@ -123,6 +155,8 @@ export interface BotEvents {
   unknown: { command: string; ctx: CommandContext; durationMs: number };
   "commands:loaded": { category: string; count: number };
   "commands:error": { file: string; error: string };
+  "plugins:loaded": { category: string; count: number };
+  "plugins:error": { file: string; error: string };
   "webhook:listening": { port: number; host: string; basePath: string };
   "session:prepare": {
     sessionId: string;
@@ -175,9 +209,40 @@ export interface BotHealth {
   metrics: Omit<BotMetrics, "startedAt">;
 }
 
+function resolvePluginsOption(input: PluginsOption | undefined): {
+  dir: string | null;
+  watch: boolean;
+  autoLoad: boolean;
+  extensions?: string[];
+  maxFileSize?: number;
+} {
+  const defaultDir = path.join(process.cwd(), "plugins");
+  if (input === false) return { dir: null, watch: false, autoLoad: false };
+  if (typeof input === "string") {
+    return { dir: path.resolve(input || defaultDir), watch: true, autoLoad: true };
+  }
+  if (input === true) return { dir: path.resolve(defaultDir), watch: true, autoLoad: true };
+  if (input && typeof input === "object") {
+    return {
+      dir: path.resolve(input.dir || defaultDir),
+      watch: input.watch !== false,
+      autoLoad: input.autoLoad !== false,
+      extensions: input.extensions,
+      maxFileSize: input.maxFileSize
+    };
+  }
+  try {
+    if (fs.statSync(defaultDir).isDirectory()) {
+      return { dir: path.resolve(defaultDir), watch: true, autoLoad: true };
+    }
+  } catch {}
+  return { dir: null, watch: false, autoLoad: false };
+}
+
 export class AkanoBot extends EventEmitter {
   readonly session: SessionManager;
   readonly commands: BotCommands;
+  readonly plugins: BotPlugins;
   readonly whatsapp: PlatformHandle;
   readonly telegram: PlatformHandle;
   readonly discord: PlatformHandle;
@@ -270,6 +335,44 @@ export class AkanoBot extends EventEmitter {
       getPrefix: () => registry.getPrefix(),
       sync: (o?: SyncCommandsOptions) => this.syncCommands(o)
     };
+
+    const pluginOptions = resolvePluginsOption(opts.plugins);
+    let pluginLoader: PluginLoader | null = null;
+    if (pluginOptions.dir) {
+      pluginLoader = new PluginLoader({
+        dir: pluginOptions.dir,
+        registry,
+        watch: pluginOptions.watch,
+        ...(pluginOptions.extensions ? { extensions: pluginOptions.extensions } : {}),
+        ...(pluginOptions.maxFileSize !== undefined ? { maxFileSize: pluginOptions.maxFileSize } : {}),
+        onLoad: (category, count) => {
+          this.logger.debug("plugin loaded", { category, count });
+          this.emit("plugins:loaded", { category, count });
+        },
+        onError: (file, err) => {
+          this.logger.error("plugin error", { file, error: String(err.message) });
+          this.emit("plugins:error", { file, error: String(err.message) });
+        }
+      });
+    }
+    this.plugins = {
+      dir: pluginOptions.dir,
+      enabled: !!pluginLoader,
+      loader: pluginLoader,
+      load: () => (pluginLoader ? pluginLoader.load() : { categories: 0, commands: 0 }),
+      reload: () => (pluginLoader ? pluginLoader.reload() : { categories: 0, commands: 0 }),
+      list: () => (pluginLoader ? pluginLoader.listLoaded() : []),
+      stop: () => pluginLoader?.stopWatch()
+    };
+    if (pluginLoader && pluginOptions.autoLoad) {
+      try {
+        pluginLoader.load();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.error("plugin error", { file: pluginOptions.dir, error: message });
+        this.emit("plugins:error", { file: pluginOptions.dir || "", error: message });
+      }
+    }
 
     this.whatsapp = this.createPlatformHandle("whatsapp");
     this.telegram = this.createPlatformHandle("telegram");
@@ -672,6 +775,12 @@ export class AkanoBot extends EventEmitter {
     }
     try {
       this.emit("shutdown", { drained, activeDispatches: this.activeDispatches });
+    } catch {}
+    try {
+      this.commands.loader.stopWatch();
+    } catch {}
+    try {
+      this.plugins.stop();
     } catch {}
     await this.session.shutdown();
   }

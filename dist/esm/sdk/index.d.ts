@@ -2,9 +2,12 @@ export { SessionManager, createSessionManager, SESSION_LOCK_FILE } from "./sessi
 export { BUILTIN_PLATFORMS, PLATFORM_NAME_RE, isBuiltinPlatform, validatePlatformName, qualifySessionId, parseSessionId, validateAccountId, isValidTransition } from "./session-types.js";
 export type { BuiltinSessionPlatform, SessionPlatform, SessionStatus, SessionInfo, SessionOptions, SessionManagerOptions, SessionLockOptions, ReconnectPolicy, PlatformAdapter, PlatformAdapterFactory } from "./session-types.js";
 export { AkanoBot, createBot } from "./bot.js";
-export type { BotOptions, AddSessionOptions, PlatformHandle, BotCommands, BotEvents, BotMetrics, BotHealth, ShutdownInfo } from "./bot.js";
+export type { BotOptions, AddSessionOptions, PlatformHandle, BotCommands, BotPlugins, PluginOptions, PluginsOption, BotEvents, BotMetrics, BotHealth, ShutdownInfo } from "./bot.js";
+export { PluginLoader, createPluginLoader } from "./plugins.js";
+export type { PluginLoaderOptions } from "./plugins.js";
 export { CommandRegistry, createCommandRegistry, CommandLoader, createCommandLoader, defineCommand, buildNamedArgs, normalizeOption, normalizeOptionType, discordOptionType } from "./commands/index.js";
 export type { DefineCommandInput } from "./commands/index.js";
+export type { CommandLoaderOptions, LoadedFileInfo } from "./commands/loader.js";
 export { toSyncCommands, toTelegramCommands, toDiscordCommands, toGenericCommands, isSyncableCommand } from "./commands/sync.js";
 export type { SyncCommand, SyncCommandsOptions, DiscordSyncOptions, SyncResult } from "./commands/sync.js";
 export type { CommandContext, CommandDefinition, CommandCategory, CommandMiddleware, CommandRegistryOptions, CommandMatch, CommandPlatform, CommandOption } from "./commands/types.js";

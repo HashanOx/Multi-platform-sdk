@@ -32,12 +32,17 @@ export type {
   AddSessionOptions,
   PlatformHandle,
   BotCommands,
+  BotPlugins,
+  PluginOptions,
+  PluginsOption,
   BotEvents,
   BotMetrics,
   BotHealth,
   ShutdownInfo
 } from "./bot.js";
 
+export { PluginLoader, createPluginLoader } from "./plugins.js";
+export type { PluginLoaderOptions } from "./plugins.js";
 export {
   CommandRegistry,
   createCommandRegistry,
@@ -50,6 +55,7 @@ export {
   discordOptionType
 } from "./commands/index.js";
 export type { DefineCommandInput } from "./commands/index.js";
+export type { CommandLoaderOptions, LoadedFileInfo } from "./commands/loader.js";
 export {
   toSyncCommands,
   toTelegramCommands,

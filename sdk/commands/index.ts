@@ -11,6 +11,7 @@ export {
 export type { DefineCommandInput, ExportCommandResult } from "./define.js";
 export type { ParsedCommand, HelpOptions } from "./registry.js";
 export { CommandLoader, createCommandLoader } from "./loader.js";
+export type { CommandLoaderOptions, LoadedFileInfo } from "./loader.js";
 export type {
   CommandContext,
   CommandDefinition,

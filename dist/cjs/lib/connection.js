@@ -72,6 +72,20 @@ function loadConfigFile() {
         return {};
     }
 }
+const PLUGIN_EXTENSIONS = new Set([".js", ".cjs"]);
+const MAX_PLUGIN_FILE_SIZE = 2 * 1024 * 1024;
+function isPluginFileName(name) {
+    if (!name || name.startsWith(".") || name.startsWith("#") || name.endsWith("~") || name.endsWith(".swp")) {
+        return false;
+    }
+    return PLUGIN_EXTENSIONS.has(node_path_1.default.extname(name).toLowerCase());
+}
+function pluginHasName(pl) {
+    const names = pl.names ?? pl.command ?? pl.name;
+    if (Array.isArray(names))
+        return names.some((n) => typeof n === "string" && n.trim().length > 0);
+    return typeof names === "string" && names.trim().length > 0;
+}
 const FORWARD_EVENTS = [
     "messages.update",
     "message-receipt.update",
@@ -133,46 +147,106 @@ class Connection extends node_events_1.EventEmitter {
         const list = Array.isArray(names) ? names : [names];
         return list.some((n) => String(n).toLowerCase() === String(command).toLowerCase());
     }
-    loadPluginFile(full) {
+    safePluginPath(full) {
+        const root = node_path_1.default.resolve(this.pluginDir());
+        const target = node_path_1.default.resolve(full);
+        const rel = node_path_1.default.relative(root, target);
+        if (rel.startsWith("..") || node_path_1.default.isAbsolute(rel))
+            return null;
         try {
-            const src = node_fs_1.default.readFileSync(full, "utf8");
-            const err = (0, syntax_error_1.default)(src, full);
+            const lstat = node_fs_1.default.lstatSync(target);
+            if (lstat.isSymbolicLink()) {
+                const realRoot = node_fs_1.default.realpathSync(root);
+                const realFile = node_fs_1.default.realpathSync(target);
+                const realRel = node_path_1.default.relative(realRoot, realFile);
+                if (realRel.startsWith("..") || node_path_1.default.isAbsolute(realRel))
+                    return null;
+            }
+            const stat = node_fs_1.default.statSync(target);
+            if (!stat.isFile() || stat.size > MAX_PLUGIN_FILE_SIZE)
+                return null;
+            return target;
+        }
+        catch {
+            return null;
+        }
+    }
+    loadPluginFile(full) {
+        if (!isPluginFileName(node_path_1.default.basename(full)))
+            return;
+        const target = this.safePluginPath(full);
+        if (!target) {
+            this.emitError({ message: "Plugin rejected (invalid path, symlink or too large): " + node_path_1.default.basename(full) });
+            return;
+        }
+        try {
+            const src = node_fs_1.default.readFileSync(target, "utf8");
+            const err = (0, syntax_error_1.default)(src, target);
             if (err) {
-                this.emitError({ message: "Plugin syntax error " + node_path_1.default.basename(full) + ": " + err.message });
+                this.emitError({ message: "Plugin syntax error " + node_path_1.default.basename(target) + ": " + err.message });
                 return;
             }
-            const loaded = (0, loader_js_1.freshRequire)(full);
+            const loaded = (0, loader_js_1.freshRequire)(target);
             const pl = (loaded.whatsapp || loaded.wa || loaded);
-            if (pl && (pl.run || pl.command || pl.names || pl.name))
-                this.plugins.set(full, pl);
+            if (!pl || typeof pl !== "object" || typeof pl.run !== "function" || !pluginHasName(pl)) {
+                this.emitError({
+                    message: "Plugin invalid " + node_path_1.default.basename(target) + ": expected a run() handler and a command name"
+                });
+                return;
+            }
+            this.plugins.set(target, pl);
         }
         catch (e) {
-            this.emitError({ message: "Plugin load failed " + node_path_1.default.basename(full) + ": " + ((e && e.message) || e) });
+            this.emitError({ message: "Plugin load failed " + node_path_1.default.basename(target) + ": " + ((e && e.message) || e) });
         }
     }
     loadPlugins() {
         const dir = this.pluginDir();
         let files;
         try {
-            files = node_fs_1.default.readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => node_path_1.default.join(dir, f));
+            files = node_fs_1.default
+                .readdirSync(dir)
+                .filter((f) => isPluginFileName(f))
+                .sort()
+                .map((f) => node_path_1.default.join(dir, f));
         }
         catch {
             return;
         }
         for (const f of files)
             this.loadPluginFile(f);
+        const keep = new Set(files.map((f) => node_path_1.default.resolve(f)));
+        for (const key of [...this.plugins.keys()]) {
+            if (!keep.has(node_path_1.default.resolve(key)))
+                this.plugins.delete(key);
+        }
         try {
             if (!this.watcher) {
-                this.watcher = chokidar_1.default.watch(dir, { ignoreInitial: true });
+                this.watcher = chokidar_1.default.watch(dir, {
+                    ignoreInitial: true,
+                    ignorePermissionErrors: true,
+                    awaitWriteFinish: { stabilityThreshold: 100, pollInterval: 20 }
+                });
                 this.watcher.on("add", (f) => {
-                    if (f.endsWith(".js"))
+                    if (isPluginFileName(f))
                         this.loadPluginFile(f);
                 });
                 this.watcher.on("change", (f) => {
-                    if (f.endsWith(".js"))
+                    if (isPluginFileName(f))
                         this.loadPluginFile(f);
                 });
-                this.watcher.on("unlink", (f) => this.plugins.delete(f));
+                this.watcher.on("unlink", (f) => this.plugins.delete(node_path_1.default.resolve(f)));
+                this.watcher.on("error", (error) => this.emitError({ message: "Plugin watcher error: " + String(error?.message || error) }));
+                this.watcher.on("ready", () => {
+                    try {
+                        const current = node_fs_1.default.readdirSync(dir).filter((f) => isPluginFileName(f)).map((f) => node_path_1.default.join(dir, f));
+                        for (const f of current) {
+                            if (!this.plugins.has(node_path_1.default.resolve(f)))
+                                this.loadPluginFile(f);
+                        }
+                    }
+                    catch { }
+                });
             }
         }
         catch { }
