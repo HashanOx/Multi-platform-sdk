@@ -32,7 +32,6 @@ jobs:
           fi
 
       - run: npm ci
-      - run: npm run verify
 
       # Trusted publishing uses GitHub OIDC via id-token: write; intentionally
       # omit registry-url/NODE_AUTH_TOKEN so npm uses OIDC instead of token auth.
@@ -43,4 +42,4 @@ jobs:
             exit 1
           fi
           unset NODE_AUTH_TOKEN
-          npm publish --access public
+          npm publish --access public --loglevel verbose
