@@ -14,12 +14,10 @@ jobs:
     name: Publish to npm
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
-          cache: npm
 
       # npm trusted publishing (OIDC) requires npm CLI >= 11.5.1.
       - name: Install npm with trusted publishing support
@@ -36,7 +34,13 @@ jobs:
       - run: npm ci
       - run: npm run verify
 
-      # Trusted publishing uses GitHub OIDC via id-token: write; no NPM_TOKEN
-      # secret is needed and provenance is attached automatically.
+      # Trusted publishing uses GitHub OIDC via id-token: write; intentionally
+      # omit registry-url/NODE_AUTH_TOKEN so npm uses OIDC instead of token auth.
       - name: Publish to npm
-        run: npm publish --access public
+        run: |
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+            echo "Missing OIDC id-token permission for trusted publishing"
+            exit 1
+          fi
+          unset NODE_AUTH_TOKEN
+          npm publish --access public
