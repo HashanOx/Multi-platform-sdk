@@ -177,7 +177,7 @@ declare const sdk: {
     createTestBot: typeof modern.createTestBot;
     MemoryAdapter: typeof modern.MemoryAdapter;
     createMemoryAdapter: typeof modern.createMemoryAdapter;
-    SDK_VERSION: "2.2.0";
+    SDK_VERSION: "2.2.1";
     Logger: typeof modern.Logger;
     createLogger: typeof modern.createLogger;
     silentLogger: modern.Logger;
@@ -486,7 +486,7 @@ declare const _default: {
         createTestBot: typeof modern.createTestBot;
         MemoryAdapter: typeof modern.MemoryAdapter;
         createMemoryAdapter: typeof modern.createMemoryAdapter;
-        SDK_VERSION: "2.2.0";
+        SDK_VERSION: "2.2.1";
         Logger: typeof modern.Logger;
         createLogger: typeof modern.createLogger;
         silentLogger: modern.Logger;
@@ -700,7 +700,7 @@ declare const _default: {
     createTestBot: typeof modern.createTestBot;
     MemoryAdapter: typeof modern.MemoryAdapter;
     createMemoryAdapter: typeof modern.createMemoryAdapter;
-    SDK_VERSION: "2.2.0";
+    SDK_VERSION: "2.2.1";
     Logger: typeof modern.Logger;
     createLogger: typeof modern.createLogger;
     silentLogger: modern.Logger;
