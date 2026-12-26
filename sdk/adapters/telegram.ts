@@ -1,5 +1,6 @@
 import { Bot, InputFile } from "grammy";
 import { getProxyAgent, fetchViaProxy } from "../common/proxy.js";
+import { need } from "../loader.js";
 import type { SessionPlatform, SessionOptions } from "../session-types.js";
 import { BaseAdapter } from "./base.js";
 import type { IncomingMessageFields, IncomingMedia, IncomingMediaKind, DownloadedMedia } from "../message.js";
@@ -26,6 +27,18 @@ export interface TelegramWebhookOptions {
   autoSet?: boolean;
   allowedUpdates?: string[];
   dropPendingUpdates?: boolean;
+}
+
+/** Options passed to `@grammyjs/auto-retry` for Telegram API calls. */
+export interface TelegramAutoRetryOptions {
+  /** Maximum number of retries per request (default: unlimited). */
+  maxRetryAttempts?: number;
+  /** Do not wait longer than this many seconds for a retry (default: no limit). */
+  maxDelaySeconds?: number;
+  /** Rethrow HTTP/network errors instead of retrying them. */
+  rethrowHttpErrors?: boolean;
+  /** Rethrow 5xx API errors instead of retrying them. */
+  rethrowInternalServerErrors?: boolean;
 }
 
 const TG_MEDIA_FIELDS: Array<[string, IncomingMediaKind]> = [
@@ -77,6 +90,7 @@ export class TelegramAdapter extends BaseAdapter {
   private readonly webhook: TelegramWebhookOptions;
   private readonly botInfo?: Record<string, unknown>;
   private readonly proxy?: string;
+  private readonly autoRetry?: boolean | TelegramAutoRetryOptions;
   private readonly lastSent = new Map<string, number>();
   private meId: string | null = null;
 
@@ -100,6 +114,7 @@ export class TelegramAdapter extends BaseAdapter {
       this.botInfo = opts.botInfo as Record<string, unknown>;
     }
     if (typeof opts.proxy === "string" && opts.proxy) this.proxy = opts.proxy;
+    if (opts.autoRetry !== undefined) this.autoRetry = opts.autoRetry as boolean | TelegramAutoRetryOptions;
   }
 
   /** True when this adapter receives updates through HTTP webhooks instead of polling. */
@@ -120,6 +135,16 @@ export class TelegramAdapter extends BaseAdapter {
     if (this.botInfo) botConfig.botInfo = this.botInfo;
     if (proxyAgent) botConfig.client = { baseFetchConfig: { agent: proxyAgent } };
     const bot = new Bot(this.token, Object.keys(botConfig).length ? (botConfig as any) : undefined);
+    // Retry 429 (rate limit) and 5xx API responses automatically unless disabled.
+    if (this.autoRetry !== false) {
+      try {
+        const { autoRetry } = need("@grammyjs/auto-retry");
+        if (typeof autoRetry === "function" && bot.api && bot.api.config) {
+          const retryOptions = typeof this.autoRetry === "object" && this.autoRetry ? this.autoRetry : {};
+          bot.api.config.use(autoRetry(retryOptions));
+        }
+      } catch {}
+    }
     this.bot = bot;
 
     const onUpdate = (ctx: any) => {

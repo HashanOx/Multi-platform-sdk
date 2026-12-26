@@ -15,6 +15,17 @@ export interface TelegramWebhookOptions {
     allowedUpdates?: string[];
     dropPendingUpdates?: boolean;
 }
+/** Options passed to `@grammyjs/auto-retry` for Telegram API calls. */
+export interface TelegramAutoRetryOptions {
+    /** Maximum number of retries per request (default: unlimited). */
+    maxRetryAttempts?: number;
+    /** Do not wait longer than this many seconds for a retry (default: no limit). */
+    maxDelaySeconds?: number;
+    /** Rethrow HTTP/network errors instead of retrying them. */
+    rethrowHttpErrors?: boolean;
+    /** Rethrow 5xx API errors instead of retrying them. */
+    rethrowInternalServerErrors?: boolean;
+}
 /** Extract normalized media metadata from a Telegram update context. */
 export declare function extractTelegramMedia(ctx: any): IncomingMedia | undefined;
 export declare class TelegramAdapter extends BaseAdapter {
@@ -29,6 +40,7 @@ export declare class TelegramAdapter extends BaseAdapter {
     private readonly webhook;
     private readonly botInfo?;
     private readonly proxy?;
+    private readonly autoRetry?;
     private readonly lastSent;
     private meId;
     constructor(sessionId: string, accountId: string, opts?: Partial<SessionOptions>);

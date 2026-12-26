@@ -44,6 +44,13 @@ export interface SessionOptions {
      * Falls back to `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` and honors `NO_PROXY`.
      */
     proxy?: string;
+    /**
+     * Telegram: retry API calls that fail with 429 (rate limit) or 5xx responses
+     * (default `true`). Pass `false` to disable, or an object of
+     * `@grammyjs/auto-retry` options (`maxRetryAttempts`, `maxDelaySeconds`,
+     * `rethrowHttpErrors`, `rethrowInternalServerErrors`).
+     */
+    autoRetry?: boolean | Record<string, unknown>;
     /** Encrypt session data at rest (`true` → SDK_SESSION_KEY env, `{ key }` → explicit, `false` → off). */
     encryption?: EncryptionSetting;
     [key: string]: unknown;
