@@ -36,6 +36,7 @@ export declare class TelegramAdapter extends BaseAdapter {
     private rememberSent;
     initialize(): Promise<void>;
     private handleUpdate;
+    private handleCallbackQuery;
     connect(): Promise<void>;
     /**
      * Process one webhook POST (used by `WebhookServer` / `bot.handleWebhookRequest`).

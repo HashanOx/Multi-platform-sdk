@@ -7,7 +7,14 @@ import type { IncomingMessageFields, IncomingMedia, IncomingMediaKind, Downloade
 import { textOf } from "../message.js";
 import { scheduleTyping } from "../actions.js";
 import { resolveEncryptionKey } from "../crypto.js";
-import { isUnifiedContent, normalizeContent, buildWhatsAppContent } from "../content.js";
+import {
+  isUnifiedContent,
+  normalizeContent,
+  buildWhatsAppContent,
+  unifiedText,
+  encodeSelectCallback,
+  parseSelectCallback
+} from "../content.js";
 import * as WA from "../whatsapp.js";
 
 const WA_MEDIA_KINDS: Record<string, IncomingMediaKind> = {
@@ -179,10 +186,9 @@ export class WhatsAppAdapter extends BaseAdapter {
       }
     };
 
-    return {
-      chat: { id: chatId, type: chatType },
-      sender: { id: senderId, name: senderName },
-      message: { id: messageId, text, timestamp: timestampOf(m.messageTimestamp) },
+    const chat = { id: chatId, type: chatType };
+    const sender = { id: senderId, name: senderName };
+    const actions = {
       reply: async (content: unknown, opts?: unknown) => {
         if (isUnifiedContent(content)) {
           const r = await adapter.sendContent(chatId, content, opts);
@@ -214,7 +220,9 @@ export class WhatsAppAdapter extends BaseAdapter {
           targetKey = adapter.lastSent.get(chatId);
         }
         try {
-          const r = await adapter._conn.sendMessage(chatId, { text: textOf(content), edit: targetKey });
+          const normalized = normalizeContent(content, "whatsapp");
+          const editText = normalized.text || normalized.caption || textOf(content);
+          const r = await adapter._conn.sendMessage(chatId, { text: editText, edit: targetKey });
           adapter.rememberSent(chatId, r);
           return r;
         } catch {
@@ -263,7 +271,33 @@ export class WhatsAppAdapter extends BaseAdapter {
         } catch {
           return undefined;
         }
-      },
+      }
+    };
+    const tapId = typeof m.tapId === "string" && m.tapId ? m.tapId : "";
+    const selected = tapId ? parseSelectCallback(tapId) : null;
+    return {
+      chat,
+      sender,
+      message: { id: messageId, text, timestamp: timestampOf(m.messageTimestamp) },
+      ...actions,
+      ...(tapId
+        ? {
+            interaction: {
+              kind: selected ? ("select" as const) : ("button" as const),
+              id: selected ? selected.selectId : tapId,
+              value: selected ? selected.value : tapId,
+              ...(selected ? { values: [selected.value] } : {}),
+              messageId,
+              chat,
+              sender,
+              reply: actions.reply,
+              send: actions.send,
+              edit: actions.edit,
+              delete: actions.delete,
+              raw: m
+            }
+          }
+        : {}),
       ...(media ? { media } : {}),
       download,
       raw: m
@@ -301,10 +335,38 @@ export class WhatsAppAdapter extends BaseAdapter {
     this.removeAllListeners();
   }
 
-  /** Send unified rich content (text/media/poll/buttons) on WhatsApp. */
+  /** Send unified rich content (text/media/poll/buttons/selects) on WhatsApp. */
   async sendContent(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
     if (!this._conn) throw new Error("WhatsApp not connected");
     const c = normalizeContent(content, "whatsapp");
+    if (c.selects.length && !c.media && !c.poll) {
+      const list: WA.ButtonInput[] = [];
+      for (const row of c.buttons) {
+        for (const b of row) {
+          list.push(b.url ? { url: b.url, text: b.text } : { id: String(b.id ?? b.text), text: b.text });
+        }
+      }
+      for (const select of c.selects) {
+        list.push({
+          title: select.placeholder || "Choose an option",
+          sections: [
+            {
+              title: select.placeholder || "Options",
+              rows: select.options.map((option) => ({
+                id: encodeSelectCallback(select.id || "select", option.value),
+                title: option.label,
+                description: option.description || ""
+              }))
+            }
+          ]
+        });
+      }
+      const text = unifiedText(content, "whatsapp") || c.caption || c.text;
+      const quoted = opts && typeof opts === "object" ? (opts as any).quoted : undefined;
+      const result = await this._conn.sendButtons(chatId, text, list, "", quoted);
+      this.rememberSent(String(chatId), result);
+      return result;
+    }
     const payload = buildWhatsAppContent(c);
     const result = await this._conn.sendMessage(chatId, payload, opts);
     this.rememberSent(String(chatId), result);
@@ -339,7 +401,9 @@ export class WhatsAppAdapter extends BaseAdapter {
       "download",
       "groups",
       "calls",
-      "polls"
+      "polls",
+      "selects",
+      "interactions"
     ];
   }
 

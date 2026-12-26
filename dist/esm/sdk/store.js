@@ -1,5 +1,6 @@
 import path from "node:path";
 import { Database } from "../lib/database.js";
+import { createModel } from "./models.js";
 /**
  * Small namespaced key-value store backed by lib's `Database` drivers.
  *
@@ -67,6 +68,10 @@ export class PersistentStore {
     }
     snapshot() {
         return { ...this.data };
+    }
+    /** Create a typed model backed by this store. */
+    model(options) {
+        return createModel({ ...options, store: this });
     }
     /** Resolves when all queued writes have completed; rejects if the latest write failed. */
     async flush() {

@@ -12,6 +12,7 @@ const broadcast_js_1 = require("./broadcast.js");
 const logger_js_1 = require("./logger.js");
 const sync_js_1 = require("./commands/sync.js");
 const version_js_1 = require("./version.js");
+const interactions_js_1 = require("./interactions.js");
 const define_js_1 = require("./commands/define.js");
 class AkanoBot extends node_events_1.EventEmitter {
     session;
@@ -19,6 +20,7 @@ class AkanoBot extends node_events_1.EventEmitter {
     whatsapp;
     telegram;
     discord;
+    interactions;
     logger;
     startedAt;
     shuttingDown = false;
@@ -104,6 +106,7 @@ class AkanoBot extends node_events_1.EventEmitter {
         this.whatsapp = this.createPlatformHandle("whatsapp");
         this.telegram = this.createPlatformHandle("telegram");
         this.discord = this.createPlatformHandle("discord");
+        this.interactions = (0, interactions_js_1.createInteractionRouter)();
         for (const evt of [
             "status",
             "error",
@@ -138,6 +141,9 @@ class AkanoBot extends node_events_1.EventEmitter {
         // Incoming messages from any platform flow into the command registry.
         this.session.on("message", (msg) => {
             this.dispatch(msg).catch((err) => this.safeError(err));
+        });
+        this.session.on("interaction", (interaction) => {
+            this.dispatchInteraction(interaction).catch((err) => this.safeError(err));
         });
     }
     on(event, listener) {
@@ -217,6 +223,13 @@ class AkanoBot extends node_events_1.EventEmitter {
         if (list.length === 1)
             return list[0].sessionId;
         throw new Error(`Session id required for ${platform} (have ${list.length} sessions)`);
+    }
+    /** Dispatch a unified interaction to the interaction router and emit it to listeners. */
+    async dispatchInteraction(interaction) {
+        if (!interaction || this.shuttingDown)
+            return { matched: false };
+        this.emit("interaction", interaction);
+        return this.interactions.handle(interaction);
     }
     /** Dispatch a normalized incoming message through the command registry. */
     async dispatch(msg) {
@@ -336,6 +349,8 @@ class AkanoBot extends node_events_1.EventEmitter {
             forward: msg.forward,
             ...(msg.media ? { media: msg.media } : {}),
             ...(msg.download ? { download: msg.download } : {}),
+            ...(msg.interaction ? { interaction: msg.interaction } : {}),
+            ...(msg.showModal ? { showModal: msg.showModal } : {}),
             ...(botAdmin !== undefined ? { botAdmin } : {}),
             adapter,
             raw: msg.raw

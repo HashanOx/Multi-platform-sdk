@@ -26,6 +26,54 @@ export interface ContentButton {
   style?: "primary" | "secondary" | "success" | "danger";
 }
 
+export interface SelectOption {
+  label: string;
+  value: string;
+  description?: string;
+  emoji?: string;
+  default?: boolean;
+}
+
+export interface UnifiedSelect {
+  /** Stable component id (defaults to `select-<index>`). */
+  id?: string;
+  placeholder?: string;
+  options: Array<SelectOption | string>;
+  /** Minimum selected values (default 1). */
+  min?: number;
+  /** Maximum selected values (default 1). */
+  max?: number;
+  disabled?: boolean;
+}
+
+export interface NormalizedSelect {
+  id: string;
+  placeholder?: string;
+  options: SelectOption[];
+  min: number;
+  max: number;
+  disabled?: boolean;
+}
+
+export interface UnifiedModalField {
+  id: string;
+  label: string;
+  /** Input type: short text (default), paragraph, number, email or URL. */
+  type?: "short" | "paragraph" | "number" | "email" | "url";
+  required?: boolean;
+  placeholder?: string;
+  value?: string;
+  minLength?: number;
+  maxLength?: number;
+}
+
+/** Cross-platform form description (native on Discord, text fallback elsewhere). */
+export interface UnifiedModal {
+  id?: string;
+  title: string;
+  fields: UnifiedModalField[];
+}
+
 export interface UnifiedPoll {
   question: string;
   options: string[];
@@ -69,6 +117,8 @@ export interface UnifiedContent {
   sticker?: MediaSource;
   /** Buttons — flat array (one per row) or an array of rows. */
   buttons?: ContentButton[] | ContentButton[][];
+  /** Dropdown/select menus — native on Discord, inline option buttons on Telegram, text fallback on WhatsApp. */
+  selects?: UnifiedSelect | UnifiedSelect[];
   poll?: UnifiedPoll;
   /** Embed(s) — native Discord embeds, text fallback elsewhere. */
   embed?: UnifiedEmbed | UnifiedEmbed[];
@@ -89,6 +139,7 @@ const UNIFIED_KEYS = new Set([
   "audio",
   "sticker",
   "buttons",
+  "selects",
   "poll",
   "embed",
   "replyTo",
@@ -105,6 +156,7 @@ const CONTENT_KEYS = [
   "audio",
   "sticker",
   "buttons",
+  "selects",
   "poll",
   "embed"
 ];
@@ -124,6 +176,7 @@ export interface NormalizedContent {
   caption: string;
   media?: { kind: MediaKind; source: MediaSource; filename?: string };
   buttons: ContentButton[][];
+  selects: NormalizedSelect[];
   poll?: UnifiedPoll;
   embeds: UnifiedEmbed[];
   replyTo?: string;
@@ -171,6 +224,120 @@ function normalizeButtons(buttons: UnifiedContent["buttons"]): ContentButton[][]
     .filter((row) => row.length > 0);
 }
 
+function normalizeSelectOption(option: unknown): SelectOption | null {
+  if (typeof option === "string") return { label: option, value: option };
+  if (!option || typeof option !== "object") return null;
+  const raw = option as Record<string, unknown>;
+  const label = String(raw.label ?? raw.text ?? raw.value ?? "").trim();
+  const value = String(raw.value ?? raw.label ?? "").trim();
+  if (!label || !value) return null;
+  return {
+    label,
+    value,
+    ...(raw.description ? { description: String(raw.description) } : {}),
+    ...(raw.emoji ? { emoji: String(raw.emoji) } : {}),
+    ...(raw.default !== undefined ? { default: !!raw.default } : {})
+  };
+}
+
+/** Normalize a single select or an array of selects. */
+export function normalizeSelects(selects: UnifiedContent["selects"]): NormalizedSelect[] {
+  if (!selects) return [];
+  const list = Array.isArray(selects) ? selects : [selects];
+  const out: NormalizedSelect[] = [];
+  for (let index = 0; index < list.length && out.length < 5; index++) {
+    const raw = list[index] as UnifiedSelect | null;
+    if (!raw || typeof raw !== "object") continue;
+    const options = (Array.isArray(raw.options) ? raw.options : [])
+      .map(normalizeSelectOption)
+      .filter((o): o is SelectOption => !!o)
+      .slice(0, 25);
+    if (!options.length) continue;
+    const minRaw = Number(raw.min);
+    const min = Number.isFinite(minRaw) ? Math.max(1, Math.trunc(minRaw)) : 1;
+    const maxRaw = Number(raw.max);
+    const max = Number.isFinite(maxRaw) ? Math.max(min, Math.trunc(maxRaw)) : min;
+    out.push({
+      id: String(raw.id || `select-${index + 1}`),
+      ...(raw.placeholder ? { placeholder: String(raw.placeholder) } : {}),
+      options,
+      min: Math.min(min, options.length),
+      max: Math.min(max, options.length),
+      ...(raw.disabled ? { disabled: true } : {})
+    });
+  }
+  return out;
+}
+
+const SELECT_CALLBACK_PREFIX = "__s:";
+
+/** Encode a select option into a compact platform callback id. */
+export function encodeSelectCallback(selectId: string, value: string): string {
+  return (SELECT_CALLBACK_PREFIX + encodeURIComponent(selectId) + ":" + encodeURIComponent(value)).slice(
+    0,
+    64
+  );
+}
+
+/** Decode a callback id produced by `encodeSelectCallback`. */
+export function parseSelectCallback(data: string): { selectId: string; value: string } | null {
+  const raw = String(data || "");
+  if (!raw.startsWith(SELECT_CALLBACK_PREFIX)) return null;
+  const rest = raw.slice(SELECT_CALLBACK_PREFIX.length);
+  const index = rest.indexOf(":");
+  if (index < 0) return null;
+  try {
+    return {
+      selectId: decodeURIComponent(rest.slice(0, index)),
+      value: decodeURIComponent(rest.slice(index + 1))
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Select options rendered as plain text (for platforms without native selects). */
+export function selectFallbackText(selects: NormalizedSelect[]): string {
+  if (!selects.length) return "";
+  return selects
+    .map((select) => {
+      const label = select.placeholder || "Choose an option";
+      const rows = select.options.map((o) => `• ${o.emoji ? o.emoji + " " : ""}${o.label}`);
+      return `${label}\n${rows.join("\n")}`;
+    })
+    .join("\n\n");
+}
+
+/** Build a Discord modal payload (interaction response type 9). */
+export function buildDiscordModal(modal: UnifiedModal): Record<string, unknown> {
+  const styles: Record<string, number> = { short: 1, paragraph: 2, number: 1, email: 1, url: 1 };
+  const fields = (Array.isArray(modal.fields) ? modal.fields : []).slice(0, 5).filter((f) => f && f.id);
+  return {
+    custom_id: String(modal.id || "modal").slice(0, 100),
+    title: String(modal.title || "Form").slice(0, 45),
+    components: fields.map((field) => ({
+      type: 1,
+      components: [
+        {
+          type: 4,
+          custom_id: String(field.id).slice(0, 100),
+          label: String(field.label || field.id).slice(0, 45),
+          style: styles[String(field.type || "short")] || 1,
+          required: field.required !== false,
+          ...(field.placeholder ? { placeholder: String(field.placeholder).slice(0, 100) } : {}),
+          ...(field.value ? { value: String(field.value).slice(0, 4000) } : {}),
+          ...(Number.isFinite(Number(field.minLength))
+            ? { min_length: Math.max(0, Math.trunc(Number(field.minLength))) }
+            : {}),
+          ...(Number.isFinite(Number(field.maxLength))
+            ? { max_length: Math.min(4000, Math.max(1, Math.trunc(Number(field.maxLength)))) }
+            : {})
+        }
+      ]
+    }))
+  };
+}
+
 function filenameFromSource(source: MediaSource, fallback: string): string {
   if (typeof source === "string") {
     try {
@@ -215,7 +382,7 @@ export function unifiedText(content: unknown, platform: MarkdownFormat | string 
 /** Normalize legacy strings and unified objects into one internal shape. */
 export function normalizeContent(content: unknown, platform: string): NormalizedContent {
   if (content == null) {
-    return { text: "", caption: "", buttons: [], embeds: [], silent: false };
+    return { text: "", caption: "", buttons: [], selects: [], embeds: [], silent: false };
   }
   if (typeof content !== "object" || !isUnifiedContent(content)) {
     const c = content as Record<string, unknown> | null;
@@ -227,7 +394,7 @@ export function normalizeContent(content: unknown, platform: string): Normalized
           : typeof c?.caption === "string"
             ? c.caption
             : String(content);
-    return { text, caption: text, buttons: [], embeds: [], silent: false };
+    return { text, caption: text, buttons: [], selects: [], embeds: [], silent: false };
   }
   const fmt = platform as MarkdownFormat;
   let text = "";
@@ -269,6 +436,7 @@ export function normalizeContent(content: unknown, platform: string): Normalized
     caption,
     ...(media ? { media } : {}),
     buttons: normalizeButtons(content.buttons),
+    selects: normalizeSelects(content.selects),
     embeds: normalizeEmbeds(content.embed),
     ...(content.poll ? { poll: content.poll } : {}),
     ...(typeof content.replyTo === "string" ? { replyTo: content.replyTo } : {}),
@@ -312,17 +480,24 @@ export function buildTelegramContent(chatId: string, c: NormalizedContent): Tele
   if (c.parseMode && c.parseMode !== "none") extra.parse_mode = c.parseMode;
   if (c.silent) extra.disable_notification = true;
   if (c.replyTo) extra.reply_parameters = { message_id: Number(c.replyTo) };
-  if (c.buttons.length) {
-    extra.reply_markup = {
-      inline_keyboard: c.buttons.map((row) =>
-        row.map((b) =>
-          b.url
-            ? { text: b.text.slice(0, 64), url: b.url }
-            : { text: b.text.slice(0, 64), callback_data: String(b.id ?? b.text).slice(0, 64) }
-        )
-      )
-    };
+  const inlineKeyboard: Array<Array<Record<string, unknown>>> = c.buttons.map((row) =>
+    row.map((b) =>
+      b.url
+        ? { text: b.text.slice(0, 64), url: b.url }
+        : { text: b.text.slice(0, 64), callback_data: String(b.id ?? b.text).slice(0, 64) }
+    )
+  );
+  for (const select of c.selects) {
+    for (const option of select.options) {
+      inlineKeyboard.push([
+        {
+          text: `${option.emoji ? option.emoji + " " : ""}${option.label}`.slice(0, 64),
+          callback_data: encodeSelectCallback(select.id || "select", option.value)
+        }
+      ]);
+    }
   }
+  if (inlineKeyboard.length) extra.reply_markup = { inline_keyboard: inlineKeyboard };
   const fallback = c.embeds.length ? embedToText(c.embeds) : "";
   let messageText = c.text;
   if (fallback) {
@@ -440,22 +615,51 @@ export function buildDiscordContent(c: NormalizedContent): DiscordPayload {
   if (files.length) payload.files = files;
   if (c.silent) payload.flags = 1 << 12; // SUPPRESS_NOTIFICATIONS
 
+  const componentRows: Array<Record<string, unknown>> = [];
   if (c.buttons.length) {
     const styleMap: Record<string, number> = { primary: 1, secondary: 2, success: 3, danger: 4 };
-    payload.components = c.buttons.slice(0, 5).map((row) => ({
-      type: 1, // ACTION_ROW
-      components: row.slice(0, 5).map((b) =>
-        b.url
-          ? { type: 2, style: 5, label: b.text.slice(0, 80), url: b.url }
-          : {
-              type: 2,
-              style: styleMap[b.style || "primary"] || 1,
-              label: b.text.slice(0, 80),
-              custom_id: String(b.id ?? b.text).slice(0, 100)
-            }
-      )
-    }));
+    for (const row of c.buttons.slice(0, 5)) {
+      componentRows.push({
+        type: 1, // ACTION_ROW
+        components: row.slice(0, 5).map((b) =>
+          b.url
+            ? { type: 2, style: 5, label: b.text.slice(0, 80), url: b.url }
+            : {
+                type: 2,
+                style: styleMap[b.style || "primary"] || 1,
+                label: b.text.slice(0, 80),
+                custom_id: String(b.id ?? b.text).slice(0, 100)
+              }
+        )
+      });
+    }
   }
+  for (const select of c.selects) {
+    if (componentRows.length >= 5) break;
+    const min = Math.max(0, Math.min(select.min ?? 1, select.options.length));
+    const max = Math.max(min, Math.min(select.max ?? 1, select.options.length));
+    componentRows.push({
+      type: 1,
+      components: [
+        {
+          type: 3, // STRING_SELECT
+          custom_id: String(select.id || "select").slice(0, 100),
+          ...(select.placeholder ? { placeholder: String(select.placeholder).slice(0, 150) } : {}),
+          min_values: min,
+          max_values: max,
+          ...(select.disabled ? { disabled: true } : {}),
+          options: select.options.slice(0, 25).map((option) => ({
+            label: String(option.label).slice(0, 100),
+            value: String(option.value).slice(0, 100),
+            ...(option.description ? { description: String(option.description).slice(0, 100) } : {}),
+            ...(option.emoji ? { emoji: option.emoji } : {}),
+            ...(option.default ? { default: true } : {})
+          }))
+        }
+      ]
+    });
+  }
+  if (componentRows.length) payload.components = componentRows.slice(0, 5);
   return payload;
 }
 
@@ -472,8 +676,12 @@ function whatsappMedia(source: MediaSource): unknown {
 export function buildWhatsAppContent(c: NormalizedContent): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const embedFallback = c.embeds.length ? embedToText(c.embeds) : "";
-  const withEmbed = (text: string): string =>
-    embedFallback ? (text ? text + "\n\n" + embedFallback : embedFallback) : text;
+  const selectFallback = selectFallbackText(c.selects);
+  const fallbackParts = [embedFallback, selectFallback].filter(Boolean);
+  const withFallback = (text: string): string => {
+    if (!fallbackParts.length) return text;
+    return text ? text + "\n\n" + fallbackParts.join("\n\n") : fallbackParts.join("\n\n");
+  };
   if (c.poll) {
     return {
       poll: {
@@ -489,7 +697,7 @@ export function buildWhatsAppContent(c: NormalizedContent): Record<string, unkno
     if (c.media.kind === "document" && c.media.filename) {
       out.fileName = c.media.filename;
     }
-    const caption = withEmbed(c.caption || c.text);
+    const caption = withFallback(c.caption || c.text);
     if (caption) out.caption = caption;
     if (c.buttons.length) {
       // WhatsApp media messages cannot carry reply buttons — append them as text.
@@ -499,7 +707,7 @@ export function buildWhatsAppContent(c: NormalizedContent): Record<string, unkno
     return out;
   }
   if (c.buttons.length) {
-    out.text = withEmbed(c.text || c.caption || "");
+    out.text = withFallback(c.text || c.caption || "");
     out.footer = "";
     out.buttons = c.buttons
       .flat()
@@ -512,6 +720,6 @@ export function buildWhatsAppContent(c: NormalizedContent): Record<string, unkno
       }));
     return out;
   }
-  out.text = withEmbed(c.text || c.caption || "");
+  out.text = withFallback(c.text || c.caption || "");
   return out;
 }

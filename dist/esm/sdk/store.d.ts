@@ -1,4 +1,5 @@
 import type { DatabaseDriver } from "../lib/database.js";
+import type { ModelOptions, TypedModel } from "./models.js";
 export interface StoreOptions {
     /**
      * Storage target, resolved through lib's Database (JSON file path, bare path,
@@ -41,6 +42,8 @@ export declare class PersistentStore {
     keys(prefix?: string): string[];
     entries(prefix?: string): [string, unknown][];
     snapshot(): Record<string, unknown>;
+    /** Create a typed model backed by this store. */
+    model<T = Record<string, unknown>>(options: Omit<ModelOptions<T>, "store">): TypedModel<T>;
     /** Resolves when all queued writes have completed; rejects if the latest write failed. */
     flush(): Promise<void>;
     private persist;

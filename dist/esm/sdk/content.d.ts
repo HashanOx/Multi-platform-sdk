@@ -23,6 +23,49 @@ export interface ContentButton {
     url?: string;
     style?: "primary" | "secondary" | "success" | "danger";
 }
+export interface SelectOption {
+    label: string;
+    value: string;
+    description?: string;
+    emoji?: string;
+    default?: boolean;
+}
+export interface UnifiedSelect {
+    /** Stable component id (defaults to `select-<index>`). */
+    id?: string;
+    placeholder?: string;
+    options: Array<SelectOption | string>;
+    /** Minimum selected values (default 1). */
+    min?: number;
+    /** Maximum selected values (default 1). */
+    max?: number;
+    disabled?: boolean;
+}
+export interface NormalizedSelect {
+    id: string;
+    placeholder?: string;
+    options: SelectOption[];
+    min: number;
+    max: number;
+    disabled?: boolean;
+}
+export interface UnifiedModalField {
+    id: string;
+    label: string;
+    /** Input type: short text (default), paragraph, number, email or URL. */
+    type?: "short" | "paragraph" | "number" | "email" | "url";
+    required?: boolean;
+    placeholder?: string;
+    value?: string;
+    minLength?: number;
+    maxLength?: number;
+}
+/** Cross-platform form description (native on Discord, text fallback elsewhere). */
+export interface UnifiedModal {
+    id?: string;
+    title: string;
+    fields: UnifiedModalField[];
+}
 export interface UnifiedPoll {
     question: string;
     options: string[];
@@ -67,6 +110,8 @@ export interface UnifiedContent {
     sticker?: MediaSource;
     /** Buttons — flat array (one per row) or an array of rows. */
     buttons?: ContentButton[] | ContentButton[][];
+    /** Dropdown/select menus — native on Discord, inline option buttons on Telegram, text fallback on WhatsApp. */
+    selects?: UnifiedSelect | UnifiedSelect[];
     poll?: UnifiedPoll;
     /** Embed(s) — native Discord embeds, text fallback elsewhere. */
     embed?: UnifiedEmbed | UnifiedEmbed[];
@@ -86,12 +131,26 @@ export interface NormalizedContent {
         filename?: string;
     };
     buttons: ContentButton[][];
+    selects: NormalizedSelect[];
     poll?: UnifiedPoll;
     embeds: UnifiedEmbed[];
     replyTo?: string;
     silent: boolean;
     parseMode?: string;
 }
+/** Normalize a single select or an array of selects. */
+export declare function normalizeSelects(selects: UnifiedContent["selects"]): NormalizedSelect[];
+/** Encode a select option into a compact platform callback id. */
+export declare function encodeSelectCallback(selectId: string, value: string): string;
+/** Decode a callback id produced by `encodeSelectCallback`. */
+export declare function parseSelectCallback(data: string): {
+    selectId: string;
+    value: string;
+} | null;
+/** Select options rendered as plain text (for platforms without native selects). */
+export declare function selectFallbackText(selects: NormalizedSelect[]): string;
+/** Build a Discord modal payload (interaction response type 9). */
+export declare function buildDiscordModal(modal: UnifiedModal): Record<string, unknown>;
 /** Best-effort human text for logs, outboxes and previews. */
 export declare function unifiedText(content: unknown, platform?: MarkdownFormat | string): string;
 /** Normalize legacy strings and unified objects into one internal shape. */

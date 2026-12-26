@@ -5,7 +5,9 @@ import type { IncomingMessageFields, IncomingMedia, IncomingMediaKind, Downloade
 import { textOf } from "../message.js";
 import { scheduleTyping } from "../actions.js";
 import { headerOf, verifyDiscordSignature } from "../webhook.js";
-import { isUnifiedContent, normalizeContent, buildDiscordContent } from "../content.js";
+import { isUnifiedContent, normalizeContent, buildDiscordContent, buildDiscordModal } from "../content.js";
+import type { UnifiedModal } from "../content.js";
+import type { InteractionFields } from "../interactions.js";
 import type { SyncCommand, DiscordSyncOptions } from "../commands/sync.js";
 import type { WebhookRequest, WebhookResponse } from "../webhook.js";
 
@@ -38,6 +40,41 @@ function collectInteractionArgs(options: any[] | undefined): {
 function interactionUserName(user: any): string {
   if (!user) return "User";
   return String(user.globalName || user.global_name || user.username || "User");
+}
+
+function collectModalFieldsFromComponents(components: any[] | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (list: any[] | undefined) => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      if (!item || typeof item !== "object") continue;
+      if (Array.isArray(item.components)) walk(item.components);
+      else if (item.custom_id !== undefined || item.customId !== undefined) {
+        const id = String(item.custom_id ?? item.customId);
+        if (item.value !== undefined) out[id] = String(item.value);
+      }
+    }
+  };
+  walk(components);
+  return out;
+}
+
+function collectModalFields(interaction: any): Record<string, string> {
+  const fromComponents = collectModalFieldsFromComponents(interaction?.components);
+  if (Object.keys(fromComponents).length) return fromComponents;
+  const fields = interaction?.fields;
+  if (!fields) return {};
+  const out: Record<string, string> = {};
+  if (fields.fields && typeof fields.fields.forEach === "function") {
+    fields.fields.forEach((value: any, key: string) => {
+      out[String(key)] = String(value && typeof value === "object" && "value" in value ? value.value : value);
+    });
+    return out;
+  }
+  if (typeof fields.getTextInputValue === "function" && Array.isArray(interaction?.components)) {
+    return collectModalFieldsFromComponents(interaction.components);
+  }
+  return out;
 }
 
 function firstDiscordAttachment(raw: any): any {
@@ -259,11 +296,14 @@ export class DiscordAdapter extends BaseAdapter {
               : extra.messageId !== undefined
                 ? String(extra.messageId)
                 : undefined;
+          const editText = isUnifiedContent(content)
+            ? normalizeContent(content, "discord").text || normalizeContent(content, "discord").caption || ""
+            : textOf(content);
           if (!targetId) {
             const last = adapter.sentMessages.get(chatId);
             if (last && typeof last.edit === "function") {
               const { messageId: _m, ...rest } = extra;
-              return await last.edit({ content: textOf(content), ...rest });
+              return await last.edit({ content: editText, ...rest });
             }
           }
           const target =
@@ -272,7 +312,7 @@ export class DiscordAdapter extends BaseAdapter {
               : null;
           if (target && typeof target.edit === "function") {
             const { messageId: _m, ...rest } = extra;
-            return await target.edit({ content: textOf(content), ...rest });
+            return await target.edit({ content: editText, ...rest });
           }
         } catch {}
         return undefined;
@@ -377,7 +417,7 @@ export class DiscordAdapter extends BaseAdapter {
       return { status: 400, body: { ok: false, error: "invalid interaction" } };
     }
     if (payload.type === 1) return { status: 200, body: { type: 1 } }; // PING
-    if (payload.type === 2 || payload.type === 3) {
+    if (payload.type === 2 || payload.type === 3 || payload.type === 5) {
       // Acknowledge with DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE right away; the
       // normalized message is emitted and commands answer through followups.
       this.handleInteraction(payload);
@@ -388,9 +428,11 @@ export class DiscordAdapter extends BaseAdapter {
 
   private handleInteraction(payload: any): void {
     const data = payload.data || {};
-    const name = payload.type === 3 ? String(data.custom_id || "") : String(data.name || "");
+    const isModal = payload.type === 5;
+    const isComponent = payload.type === 3;
+    const name = isModal || isComponent ? String(data.custom_id || "") : String(data.name || "");
     if (!name) return;
-    const collected = payload.type === 3 ? { args: [], named: {} } : collectInteractionArgs(data.options);
+    const collected = isModal || isComponent ? { args: [], named: {} } : collectInteractionArgs(data.options);
     const args = collected.args;
     const chatId = String(payload.channel_id || payload.channel?.id || "interaction");
     const user = payload.member?.user || payload.user || {};
@@ -419,50 +461,82 @@ export class DiscordAdapter extends BaseAdapter {
       });
       return res.ok ? res.json().catch(() => undefined) : undefined;
     };
+    const replyAction = async (content: unknown, opts?: unknown) => {
+      try {
+        if (!replied) {
+          replied = true;
+          return await patchOriginal(content, opts);
+        }
+        return await followup(content, opts);
+      } catch {
+        return undefined;
+      }
+    };
+    const sendAction = async (content: unknown, opts?: unknown) => {
+      try {
+        return await followup(content, opts);
+      } catch {
+        return undefined;
+      }
+    };
+    const editAction = async (content: unknown, opts?: unknown) => {
+      try {
+        return await patchOriginal(content, opts);
+      } catch {
+        return undefined;
+      }
+    };
+    const values = Array.isArray(data.values) ? data.values.map(String) : undefined;
+    const fields = isModal ? collectModalFieldsFromComponents(data.components) : undefined;
+    const messageId = payload.message?.id !== undefined ? String(payload.message.id) : undefined;
+    const chatInfo: InteractionFields["chat"] = {
+      id: chatId,
+      type: payload.guild_id ? "group" : "private"
+    };
+    const senderInfo: InteractionFields["sender"] = {
+      id: senderId,
+      name: interactionUserName(user),
+      ...(user.username ? { username: String(user.username) } : {})
+    };
+    const interaction: InteractionFields = {
+      kind: isModal ? "submit" : isComponent ? (values ? "select" : "button") : "button",
+      id: name,
+      ...(values ? { values } : {}),
+      ...(values && values.length ? { value: values[0] } : isComponent ? { value: name } : {}),
+      ...(fields ? { fields } : {}),
+      ...(messageId ? { messageId } : {}),
+      chat: chatInfo,
+      sender: senderInfo,
+      reply: isModal ? sendAction : replyAction,
+      send: sendAction,
+      edit: editAction,
+      delete: async () => undefined,
+      raw: payload
+    };
+
+    if (isModal) {
+      this.emitInteraction(interaction);
+      return;
+    }
 
     const msg: IncomingMessageFields = {
-      chat: { id: chatId, type: payload.guild_id ? "group" : "private" },
-      sender: {
-        id: senderId,
-        name: interactionUserName(user),
-        ...(user.username ? { username: String(user.username) } : {})
-      },
+      chat: chatInfo,
+      sender: senderInfo,
       message: {
         id: String(payload.id || ""),
         text: "/" + name + (args.length ? " " + args.join(" ") : ""),
         timestamp: Date.now()
       },
       command: { name, args, named: collected.named },
-      reply: async (content: unknown, opts?: unknown) => {
-        try {
-          if (!replied) {
-            replied = true;
-            return await patchOriginal(content, opts);
-          }
-          return await followup(content, opts);
-        } catch {
-          return undefined;
-        }
-      },
-      send: async (content: unknown, opts?: unknown) => {
-        try {
-          return await followup(content, opts);
-        } catch {
-          return undefined;
-        }
-      },
-      edit: async (content: unknown, opts?: unknown) => {
-        try {
-          return await patchOriginal(content, opts);
-        } catch {
-          return undefined;
-        }
-      },
+      reply: replyAction,
+      send: sendAction,
+      edit: editAction,
       react: async () => undefined,
       delete: async () => undefined,
       typing: async () => undefined,
       read: async () => undefined,
       forward: async () => undefined,
+      ...(isComponent ? { interaction } : {}),
       raw: payload
     };
     this.emitMessage(msg);
@@ -560,7 +634,12 @@ export class DiscordAdapter extends BaseAdapter {
     const isSlash = typeof interaction.isChatInputCommand === "function" && interaction.isChatInputCommand();
     const isComponent =
       typeof interaction.isMessageComponent === "function" && interaction.isMessageComponent();
-    if (!isSlash && !isComponent) return;
+    const isSelect =
+      (typeof interaction.isStringSelectMenu === "function" && interaction.isStringSelectMenu()) ||
+      (typeof interaction.isAnySelectMenu === "function" && interaction.isAnySelectMenu()) ||
+      Array.isArray(interaction.values);
+    const isModal = typeof interaction.isModalSubmit === "function" && interaction.isModalSubmit();
+    if (!isSlash && !isComponent && !isModal) return;
     const name = isSlash ? String(interaction.commandName || "") : String(interaction.customId || "");
     if (!name) return;
     const collected = isSlash
@@ -594,14 +673,52 @@ export class DiscordAdapter extends BaseAdapter {
         return undefined;
       }
     };
+    const showModal = async (modal: UnifiedModal) => {
+      try {
+        if (typeof interaction.showModal === "function") {
+          return await interaction.showModal(buildDiscordModal(modal));
+        }
+      } catch {}
+      return undefined;
+    };
+
+    const values = Array.isArray(interaction.values) ? interaction.values.map(String) : undefined;
+    const fields = isModal ? collectModalFields(interaction) : undefined;
+    const messageId = interaction.message?.id !== undefined ? String(interaction.message.id) : undefined;
+    const chatInfo: InteractionFields["chat"] = {
+      id: chatId,
+      type: interaction.guildId ? "group" : "private"
+    };
+    const senderInfo: InteractionFields["sender"] = {
+      id: String(user.id || ""),
+      name: interactionUserName(user),
+      ...(user.username ? { username: String(user.username) } : {})
+    };
+    const interactionInfo: InteractionFields = {
+      kind: isModal ? "submit" : isComponent ? (isSelect || values ? "select" : "button") : "button",
+      id: name,
+      ...(values ? { values } : {}),
+      ...(values && values.length ? { value: values[0] } : isComponent ? { value: name } : {}),
+      ...(fields ? { fields } : {}),
+      ...(messageId ? { messageId } : {}),
+      chat: chatInfo,
+      sender: senderInfo,
+      reply: (content: unknown, opts?: unknown) => respond("reply", content, opts),
+      send: (content: unknown, opts?: unknown) => respond("followup", content, opts),
+      edit: (content: unknown, opts?: unknown) => respond("edit", content, opts),
+      delete: async () => undefined,
+      showModal,
+      raw: interaction
+    };
+
+    if (isModal) {
+      this.emitInteraction(interactionInfo);
+      return;
+    }
 
     const msg: IncomingMessageFields = {
-      chat: { id: chatId, type: interaction.guildId ? "group" : "private" },
-      sender: {
-        id: String(user.id || ""),
-        name: interactionUserName(user),
-        ...(user.username ? { username: String(user.username) } : {})
-      },
+      chat: chatInfo,
+      sender: senderInfo,
       message: {
         id: String(interaction.id || ""),
         text: "/" + name + (args.length ? " " + args.join(" ") : ""),
@@ -611,11 +728,13 @@ export class DiscordAdapter extends BaseAdapter {
       reply: (content: unknown, opts?: unknown) => respond("reply", content, opts),
       send: (content: unknown, opts?: unknown) => respond("followup", content, opts),
       edit: (content: unknown, opts?: unknown) => respond("edit", content, opts),
+      showModal,
       react: async () => undefined,
       delete: async () => undefined,
       typing: async () => undefined,
       read: async () => undefined,
       forward: async () => undefined,
+      ...(isComponent ? { interaction: interactionInfo } : {}),
       raw: interaction
     };
     this.emitMessage(msg);
@@ -699,13 +818,25 @@ export class DiscordAdapter extends BaseAdapter {
 
   getCapabilities(): string[] {
     if (this.webhookMode) {
-      return ["sendMessage", "sendContent", "webhook", "interactions", "syncCommands", "download"];
+      return [
+        "sendMessage",
+        "sendContent",
+        "webhook",
+        "interactions",
+        "buttons",
+        "selects",
+        "modals",
+        "syncCommands",
+        "download"
+      ];
     }
     return [
       "sendMessage",
       "sendContent",
       "slashCommands",
       "buttons",
+      "selects",
+      "modals",
       "embeds",
       "components",
       "syncCommands",

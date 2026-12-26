@@ -20,7 +20,7 @@ export declare class WhatsAppAdapter extends BaseAdapter {
     connect(): Promise<void>;
     disconnect(): Promise<void>;
     destroy(): Promise<void>;
-    /** Send unified rich content (text/media/poll/buttons) on WhatsApp. */
+    /** Send unified rich content (text/media/poll/buttons/selects) on WhatsApp. */
     sendContent(chatId: string, content: unknown, opts?: unknown): Promise<unknown>;
     sendMessage(chatId: string, content: unknown, opts?: unknown): Promise<unknown>;
     getCapabilities(): string[];

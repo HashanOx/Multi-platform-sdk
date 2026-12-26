@@ -46,13 +46,36 @@ class BaseAdapter extends node_events_1.EventEmitter {
     }
     /** Emit a normalized incoming message event (same shape on every platform). */
     emitMessage(msg) {
+        let interaction;
+        if (msg.interaction) {
+            interaction = {
+                ...msg.interaction,
+                platform: this.platform,
+                sessionId: this.sessionId,
+                accountId: this.accountId
+            };
+        }
+        const { interaction: _rawInteraction, ...rest } = msg;
         const full = {
-            ...msg,
+            ...rest,
+            ...(interaction ? { interaction } : {}),
             sessionId: this.sessionId,
             platform: this.platform,
             accountId: this.accountId
         };
         this.safeEmit("message", full);
+        if (interaction)
+            this.safeEmit("interaction", interaction);
+    }
+    /** Emit a unified interaction event (button, select menu or modal submit). */
+    emitInteraction(interaction) {
+        const full = {
+            ...interaction,
+            platform: this.platform,
+            sessionId: this.sessionId,
+            accountId: this.accountId
+        };
+        this.safeEmit("interaction", full);
     }
 }
 exports.BaseAdapter = BaseAdapter;

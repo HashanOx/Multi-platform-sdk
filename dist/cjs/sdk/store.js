@@ -7,6 +7,7 @@ exports.PersistentStore = void 0;
 exports.openStore = openStore;
 const node_path_1 = __importDefault(require("node:path"));
 const database_js_1 = require("../lib/database.js");
+const models_js_1 = require("./models.js");
 /**
  * Small namespaced key-value store backed by lib's `Database` drivers.
  *
@@ -74,6 +75,10 @@ class PersistentStore {
     }
     snapshot() {
         return { ...this.data };
+    }
+    /** Create a typed model backed by this store. */
+    model(options) {
+        return (0, models_js_1.createModel)({ ...options, store: this });
     }
     /** Resolves when all queued writes have completed; rejects if the latest write failed. */
     async flush() {

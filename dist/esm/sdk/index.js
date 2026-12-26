@@ -9,7 +9,11 @@ export { toSyncCommands, toTelegramCommands, toDiscordCommands, toGenericCommand
 export { textOf, chatTypeOf } from "./message.js";
 export { scheduleTyping } from "./actions.js";
 export { formatMarkdown, markdown, formatFor, escapeTelegramMarkdownV2, normalizeMarkdownFormat } from "./format.js";
-export { isUnifiedContent, normalizeContent, unifiedText, buildTelegramContent, buildDiscordContent, buildWhatsAppContent, resolveMediaBuffer } from "./content.js";
+export { isUnifiedContent, normalizeContent, normalizeSelects, selectFallbackText, encodeSelectCallback, parseSelectCallback, buildDiscordModal, unifiedText, buildTelegramContent, buildDiscordContent, buildWhatsAppContent, resolveMediaBuffer } from "./content.js";
+export { InteractionRouter, createInteractionRouter } from "./interactions.js";
+export { FakeClock, systemClock } from "./clock.js";
+export { TypedModel, defineModel, createModel, ModelValidationError } from "./models.js";
+export { ScenarioRecorder, createRecorder, replayScenario, replayScenarioFile, saveScenario, loadScenario, serializeScenario, WebhookSimulator, createWebhookSimulator, createDiscordKeyPair, signDiscordInteraction, telegramWebhookRequest, customWebhookRequest, createTelegramUpdate, snapshot, snapshotContent, assertSnapshot, SnapshotMismatchError, runAdapterContract, assertAdapterContract } from "./replay.js";
 export { WebhookServer, createWebhookServer, verifyDiscordSignature, headerOf, readRequestBody } from "./webhook.js";
 export { BroadcastEngine, createBroadcastEngine, isOptOutMessage, optOutKey } from "./broadcast.js";
 export { TestBot, createTestBot, MemoryAdapter, createMemoryAdapter } from "./testing.js";

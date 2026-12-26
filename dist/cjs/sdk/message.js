@@ -10,6 +10,8 @@ function textOf(content) {
         return "";
     if (typeof content === "object") {
         const c = content;
+        if (typeof c.markdown === "string")
+            return c.markdown;
         if (typeof c.text === "string")
             return c.text;
         if (typeof c.caption === "string")

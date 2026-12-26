@@ -12,6 +12,8 @@ import type { SessionPlatform, SessionStatus, SessionInfo, SessionOptions, Sessi
 import type { CommandContext, CommandRegistryOptions } from "./commands/types.js";
 import type { HelpOptions } from "./commands/registry.js";
 import type { IncomingMessage } from "./message.js";
+import type { Interaction } from "./interactions.js";
+import { InteractionRouter } from "./interactions.js";
 export interface BotOptions {
     /** `dir` (or `directory`) is where per-session auth data is stored. */
     sessions?: SessionManagerOptions & {
@@ -83,6 +85,7 @@ export interface BotCommands {
 /** Typed payloads for `bot.on(...)` events (unknown events stay untyped). */
 export interface BotEvents {
     message: IncomingMessage;
+    interaction: Interaction;
     command: {
         command: string;
         resolved: string;
@@ -202,6 +205,7 @@ export declare class AkanoBot extends EventEmitter {
     readonly whatsapp: PlatformHandle;
     readonly telegram: PlatformHandle;
     readonly discord: PlatformHandle;
+    readonly interactions: InteractionRouter;
     readonly logger: Logger;
     readonly startedAt: number;
     private shuttingDown;
@@ -232,6 +236,12 @@ export declare class AkanoBot extends EventEmitter {
     registerPlatform(name: string, factory: PlatformAdapterFactory): this;
     private addSession;
     private resolveRef;
+    /** Dispatch a unified interaction to the interaction router and emit it to listeners. */
+    dispatchInteraction(interaction: Interaction): Promise<{
+        matched: boolean;
+        result?: unknown;
+        error?: Error;
+    }>;
     /** Dispatch a normalized incoming message through the command registry. */
     dispatch(msg: IncomingMessage): Promise<{
         matched: boolean;

@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import type { SessionPlatform, SessionStatus, SessionInfo, PlatformAdapter } from "../session-types.js";
 import type { IncomingMessageFields } from "../message.js";
+import type { InteractionFields } from "../interactions.js";
 export declare abstract class BaseAdapter extends EventEmitter implements PlatformAdapter {
     abstract readonly platform: SessionPlatform;
     abstract readonly sessionId: string;
@@ -21,4 +22,6 @@ export declare abstract class BaseAdapter extends EventEmitter implements Platfo
     protected emitEvent(evt: string, data: unknown): void;
     /** Emit a normalized incoming message event (same shape on every platform). */
     protected emitMessage(msg: IncomingMessageFields): void;
+    /** Emit a unified interaction event (button, select menu or modal submit). */
+    protected emitInteraction(interaction: InteractionFields): void;
 }

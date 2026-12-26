@@ -5,6 +5,7 @@ import { BaseAdapter } from "./adapters/base.js";
 import type { SessionPlatform } from "./session-types.js";
 import type { IncomingMessage, IncomingMessageFields, PreParsedCommand } from "./message.js";
 import { textOf } from "./message.js";
+import type { Interaction, InteractionFields, InteractionKind } from "./interactions.js";
 import { scheduleTyping } from "./actions.js";
 import { isUnifiedContent, unifiedText } from "./content.js";
 import type { SyncCommand, SyncCommandsOptions } from "./commands/sync.js";
@@ -37,11 +38,31 @@ export interface TestIncomingInput {
   message?: Partial<IncomingMessage["message"]>;
   /** Pre-parsed command (simulates a Discord slash command). */
   command?: PreParsedCommand;
+  /** Attach a simulated interaction (button/select/modal) to the incoming message. */
+  interaction?: {
+    kind?: InteractionKind;
+    id?: string;
+    value?: string;
+    values?: string[];
+    fields?: Record<string, string>;
+    messageId?: string;
+  };
   /** Incoming media metadata for the simulated message. */
   media?: IncomingMessage["media"];
   /** Custom download implementation for the simulated media. */
   download?: IncomingMessage["download"];
   raw?: unknown;
+}
+
+export interface TestInteractionInput extends Pick<
+  TestIncomingInput,
+  "chatId" | "userId" | "userName" | "chatType" | "messageId" | "chat" | "sender" | "raw"
+> {
+  kind?: InteractionKind;
+  id?: string;
+  value?: string;
+  values?: string[];
+  fields?: Record<string, string>;
 }
 
 export interface MemoryAdapterOptions {
@@ -263,7 +284,42 @@ export class MemoryAdapter extends BaseAdapter {
         adapter.record("forward", chatId, { to: String(targetChatId), targetId: message.id }),
       raw: partial.raw ?? { simulated: true, platform: this.platform }
     };
-    return { ...fields, platform: this.platform, sessionId: this.sessionId, accountId: this.accountId };
+    let interactionFields: InteractionFields | undefined;
+    if (partial.interaction) {
+      const spec = partial.interaction;
+      interactionFields = {
+        kind: spec.kind || "button",
+        id: String(spec.id || "button"),
+        ...(spec.value !== undefined ? { value: String(spec.value) } : {}),
+        ...(spec.values ? { values: spec.values.map(String) } : {}),
+        ...(spec.fields ? { fields: { ...spec.fields } } : {}),
+        messageId: String(spec.messageId || message.id),
+        chat,
+        sender,
+        reply: fields.reply,
+        send: fields.send,
+        edit: fields.edit,
+        delete: fields.delete,
+        raw: fields.raw
+      };
+      fields.interaction = interactionFields;
+    }
+    const interaction = interactionFields
+      ? {
+          ...interactionFields,
+          platform: this.platform,
+          sessionId: this.sessionId,
+          accountId: this.accountId
+        }
+      : undefined;
+    const { interaction: _rawInteraction, ...fieldsWithoutInteraction } = fields;
+    return {
+      ...fieldsWithoutInteraction,
+      ...(interaction ? { interaction } : {}),
+      platform: this.platform,
+      sessionId: this.sessionId,
+      accountId: this.accountId
+    };
   }
 
   /** Build a normalized incoming message and emit it as a `message` event. */
@@ -271,6 +327,35 @@ export class MemoryAdapter extends BaseAdapter {
     const msg = this.buildIncoming(partial);
     this.emitMessage(msg);
     return msg;
+  }
+
+  /** Build a standalone interaction (button/select/modal submit). */
+  buildInteraction(input: TestInteractionInput = {}): Interaction {
+    const msg = this.buildIncoming({
+      ...(input.chatId !== undefined ? { chatId: input.chatId } : {}),
+      ...(input.userId !== undefined ? { userId: input.userId } : {}),
+      ...(input.userName !== undefined ? { userName: input.userName } : {}),
+      ...(input.chatType !== undefined ? { chatType: input.chatType } : {}),
+      ...(input.messageId !== undefined ? { messageId: input.messageId } : {}),
+      ...(input.chat ? { chat: input.chat } : {}),
+      ...(input.sender ? { sender: input.sender } : {}),
+      ...(input.raw !== undefined ? { raw: input.raw } : {}),
+      interaction: {
+        kind: input.kind || "button",
+        id: input.id || "button",
+        ...(input.value !== undefined ? { value: input.value } : {}),
+        ...(input.values ? { values: input.values } : {}),
+        ...(input.fields ? { fields: input.fields } : {})
+      }
+    });
+    return msg.interaction as Interaction;
+  }
+
+  /** Build and emit a standalone interaction event. */
+  injectInteraction(input: TestInteractionInput = {}): Interaction {
+    const interaction = this.buildInteraction(input);
+    this.emitInteraction(interaction);
+    return interaction;
   }
 }
 
@@ -389,6 +474,25 @@ export class TestBot {
       error: result ? result.error : undefined,
       message: msg
     };
+  }
+
+  /** Simulate a standalone interaction (button, select menu or modal submit). */
+  async interaction(input: TestInteractionInput & { platform?: SessionPlatform } = {}): Promise<{
+    matched: boolean;
+    result?: unknown;
+    error?: Error;
+    interaction: Interaction;
+  }> {
+    const platform = (input.platform || "telegram") as SessionPlatform;
+    const adapter = this.adapters[platform];
+    if (!adapter) {
+      throw new Error(
+        `Test platform "${platform}" is not enabled (enabled: ${Object.keys(this.adapters).join(", ") || "none"})`
+      );
+    }
+    const interaction = adapter.buildInteraction(input);
+    const result = await this.bot.dispatchInteraction(interaction);
+    return { ...result, interaction };
   }
 
   /** Outbox records, optionally filtered by chat id and/or kind. */

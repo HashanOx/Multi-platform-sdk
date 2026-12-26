@@ -8,6 +8,7 @@ import { BroadcastEngine } from "./broadcast.js";
 import { silentLogger, createLogger } from "./logger.js";
 import { toSyncCommands } from "./commands/sync.js";
 import { SDK_VERSION } from "./version.js";
+import { createInteractionRouter } from "./interactions.js";
 import { buildNamedArgs } from "./commands/define.js";
 export class AkanoBot extends EventEmitter {
     session;
@@ -15,6 +16,7 @@ export class AkanoBot extends EventEmitter {
     whatsapp;
     telegram;
     discord;
+    interactions;
     logger;
     startedAt;
     shuttingDown = false;
@@ -100,6 +102,7 @@ export class AkanoBot extends EventEmitter {
         this.whatsapp = this.createPlatformHandle("whatsapp");
         this.telegram = this.createPlatformHandle("telegram");
         this.discord = this.createPlatformHandle("discord");
+        this.interactions = createInteractionRouter();
         for (const evt of [
             "status",
             "error",
@@ -134,6 +137,9 @@ export class AkanoBot extends EventEmitter {
         // Incoming messages from any platform flow into the command registry.
         this.session.on("message", (msg) => {
             this.dispatch(msg).catch((err) => this.safeError(err));
+        });
+        this.session.on("interaction", (interaction) => {
+            this.dispatchInteraction(interaction).catch((err) => this.safeError(err));
         });
     }
     on(event, listener) {
@@ -213,6 +219,13 @@ export class AkanoBot extends EventEmitter {
         if (list.length === 1)
             return list[0].sessionId;
         throw new Error(`Session id required for ${platform} (have ${list.length} sessions)`);
+    }
+    /** Dispatch a unified interaction to the interaction router and emit it to listeners. */
+    async dispatchInteraction(interaction) {
+        if (!interaction || this.shuttingDown)
+            return { matched: false };
+        this.emit("interaction", interaction);
+        return this.interactions.handle(interaction);
     }
     /** Dispatch a normalized incoming message through the command registry. */
     async dispatch(msg) {
@@ -332,6 +345,8 @@ export class AkanoBot extends EventEmitter {
             forward: msg.forward,
             ...(msg.media ? { media: msg.media } : {}),
             ...(msg.download ? { download: msg.download } : {}),
+            ...(msg.interaction ? { interaction: msg.interaction } : {}),
+            ...(msg.showModal ? { showModal: msg.showModal } : {}),
             ...(botAdmin !== undefined ? { botAdmin } : {}),
             adapter,
             raw: msg.raw

@@ -1,6 +1,7 @@
 import { BaseAdapter } from "./adapters/base.js";
 import type { SessionPlatform } from "./session-types.js";
 import type { IncomingMessage, PreParsedCommand } from "./message.js";
+import type { Interaction, InteractionKind } from "./interactions.js";
 import type { SyncCommand, SyncCommandsOptions } from "./commands/sync.js";
 import { AkanoBot } from "./bot.js";
 import type { BotOptions } from "./bot.js";
@@ -29,11 +30,27 @@ export interface TestIncomingInput {
     message?: Partial<IncomingMessage["message"]>;
     /** Pre-parsed command (simulates a Discord slash command). */
     command?: PreParsedCommand;
+    /** Attach a simulated interaction (button/select/modal) to the incoming message. */
+    interaction?: {
+        kind?: InteractionKind;
+        id?: string;
+        value?: string;
+        values?: string[];
+        fields?: Record<string, string>;
+        messageId?: string;
+    };
     /** Incoming media metadata for the simulated message. */
     media?: IncomingMessage["media"];
     /** Custom download implementation for the simulated media. */
     download?: IncomingMessage["download"];
     raw?: unknown;
+}
+export interface TestInteractionInput extends Pick<TestIncomingInput, "chatId" | "userId" | "userName" | "chatType" | "messageId" | "chat" | "sender" | "raw"> {
+    kind?: InteractionKind;
+    id?: string;
+    value?: string;
+    values?: string[];
+    fields?: Record<string, string>;
 }
 export interface MemoryAdapterOptions {
     sessionId?: string;
@@ -79,6 +96,10 @@ export declare class MemoryAdapter extends BaseAdapter {
     buildIncoming(partial?: TestIncomingInput): IncomingMessage;
     /** Build a normalized incoming message and emit it as a `message` event. */
     inject(partial?: TestIncomingInput): IncomingMessage;
+    /** Build a standalone interaction (button/select/modal submit). */
+    buildInteraction(input?: TestInteractionInput): Interaction;
+    /** Build and emit a standalone interaction event. */
+    injectInteraction(input?: TestInteractionInput): Interaction;
 }
 export declare function createMemoryAdapter(platform: SessionPlatform, opts?: MemoryAdapterOptions): MemoryAdapter;
 export interface TestSendOptions extends TestIncomingInput {
@@ -125,6 +146,15 @@ export declare class TestBot {
     command(name: string, definition?: Record<string, unknown>, category?: string): this;
     /** Simulate an incoming message and run it through the bot's command dispatch. */
     send(textOrInput?: string | TestSendOptions, overrides?: TestSendOptions): Promise<TestSendResult>;
+    /** Simulate a standalone interaction (button, select menu or modal submit). */
+    interaction(input?: TestInteractionInput & {
+        platform?: SessionPlatform;
+    }): Promise<{
+        matched: boolean;
+        result?: unknown;
+        error?: Error;
+        interaction: Interaction;
+    }>;
     /** Outbox records, optionally filtered by chat id and/or kind. */
     outboxFor(filter?: {
         chatId?: string;

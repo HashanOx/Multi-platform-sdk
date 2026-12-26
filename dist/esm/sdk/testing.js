@@ -194,13 +194,75 @@ export class MemoryAdapter extends BaseAdapter {
             forward: async (targetChatId) => adapter.record("forward", chatId, { to: String(targetChatId), targetId: message.id }),
             raw: partial.raw ?? { simulated: true, platform: this.platform }
         };
-        return { ...fields, platform: this.platform, sessionId: this.sessionId, accountId: this.accountId };
+        let interactionFields;
+        if (partial.interaction) {
+            const spec = partial.interaction;
+            interactionFields = {
+                kind: spec.kind || "button",
+                id: String(spec.id || "button"),
+                ...(spec.value !== undefined ? { value: String(spec.value) } : {}),
+                ...(spec.values ? { values: spec.values.map(String) } : {}),
+                ...(spec.fields ? { fields: { ...spec.fields } } : {}),
+                messageId: String(spec.messageId || message.id),
+                chat,
+                sender,
+                reply: fields.reply,
+                send: fields.send,
+                edit: fields.edit,
+                delete: fields.delete,
+                raw: fields.raw
+            };
+            fields.interaction = interactionFields;
+        }
+        const interaction = interactionFields
+            ? {
+                ...interactionFields,
+                platform: this.platform,
+                sessionId: this.sessionId,
+                accountId: this.accountId
+            }
+            : undefined;
+        const { interaction: _rawInteraction, ...fieldsWithoutInteraction } = fields;
+        return {
+            ...fieldsWithoutInteraction,
+            ...(interaction ? { interaction } : {}),
+            platform: this.platform,
+            sessionId: this.sessionId,
+            accountId: this.accountId
+        };
     }
     /** Build a normalized incoming message and emit it as a `message` event. */
     inject(partial = {}) {
         const msg = this.buildIncoming(partial);
         this.emitMessage(msg);
         return msg;
+    }
+    /** Build a standalone interaction (button/select/modal submit). */
+    buildInteraction(input = {}) {
+        const msg = this.buildIncoming({
+            ...(input.chatId !== undefined ? { chatId: input.chatId } : {}),
+            ...(input.userId !== undefined ? { userId: input.userId } : {}),
+            ...(input.userName !== undefined ? { userName: input.userName } : {}),
+            ...(input.chatType !== undefined ? { chatType: input.chatType } : {}),
+            ...(input.messageId !== undefined ? { messageId: input.messageId } : {}),
+            ...(input.chat ? { chat: input.chat } : {}),
+            ...(input.sender ? { sender: input.sender } : {}),
+            ...(input.raw !== undefined ? { raw: input.raw } : {}),
+            interaction: {
+                kind: input.kind || "button",
+                id: input.id || "button",
+                ...(input.value !== undefined ? { value: input.value } : {}),
+                ...(input.values ? { values: input.values } : {}),
+                ...(input.fields ? { fields: input.fields } : {})
+            }
+        });
+        return msg.interaction;
+    }
+    /** Build and emit a standalone interaction event. */
+    injectInteraction(input = {}) {
+        const interaction = this.buildInteraction(input);
+        this.emitInteraction(interaction);
+        return interaction;
     }
 }
 export function createMemoryAdapter(platform, opts = {}) {
@@ -285,6 +347,17 @@ export class TestBot {
             error: result ? result.error : undefined,
             message: msg
         };
+    }
+    /** Simulate a standalone interaction (button, select menu or modal submit). */
+    async interaction(input = {}) {
+        const platform = (input.platform || "telegram");
+        const adapter = this.adapters[platform];
+        if (!adapter) {
+            throw new Error(`Test platform "${platform}" is not enabled (enabled: ${Object.keys(this.adapters).join(", ") || "none"})`);
+        }
+        const interaction = adapter.buildInteraction(input);
+        const result = await this.bot.dispatchInteraction(interaction);
+        return { ...result, interaction };
     }
     /** Outbox records, optionally filtered by chat id and/or kind. */
     outboxFor(filter = {}) {

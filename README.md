@@ -45,6 +45,7 @@ Forked from *kutashiakanocanzy*
 - [Rich Messages (Telegram)](#rich-messages-telegram)
 - [Runtime](#runtime)
 - [Database Auth and Sessions](#database-auth-and-sessions)
+- [Typed Models](#typed-models)
 - [Tools](#tools)
 - [Unified Actions & Markdown](#unified-actions--markdown)
 - [Webhooks (Telegram & Discord)](#webhooks-telegram--discord)
@@ -549,6 +550,64 @@ Rendering details per platform:
 Pure builders are exported for custom pipelines: `normalizeContent`, `unifiedText`,
 `buildTelegramContent`, `buildDiscordContent`, `buildWhatsAppContent`,
 `isUnifiedContent`.
+
+### Select menus, modals and interactions
+
+Unified content also supports `selects`, and every adapter emits a common
+`interaction` event for buttons, select menus, and modal submissions:
+
+```javascript
+await ctx.reply({
+  markdown: "**Pick a color**",
+  selects: {
+    id: "color",
+    placeholder: "Choose",
+    options: [
+      { label: "Red", value: "red" },
+      { label: "Blue", value: "blue", emoji: "🔵" }
+    ],
+    min: 1,
+    max: 1
+  }
+})
+
+// Discord only (gateway): open a modal/form
+await ctx.showModal({
+  id: "feedback",
+  title: "Feedback",
+  fields: [
+    { id: "name", label: "Name", required: true },
+    { id: "note", label: "Note", type: "paragraph" }
+  ]
+})
+
+bot.interactions
+  .onButton("confirm", (i) => i.edit("Confirmed"))
+  .onSelect("color", (i) => i.reply(`Picked: ${i.values.join(", ")}`))
+  .onSubmit("feedback", (i) => i.reply(`Thanks ${i.fields.name}!`))
+
+// Component collector
+const interaction = await bot.interactions.waitFor("button", "next", { timeoutMs: 30_000 })
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `selects` | `UnifiedSelect \| UnifiedSelect[]` | `{ id?, placeholder?, options, min?, max?, disabled? }`; options may be strings or `{ label, value, description?, emoji? }` |
+| `showModal` | `(modal: UnifiedModal) => Promise<unknown>` | `ctx.showModal(...)` (Discord gateway; webhook interactions are acknowledged before commands run) |
+
+Platform behavior:
+
+- **Telegram** — `selects` become inline option rows using callback data (`__s:<selectId>:<value>`); `callback_query` updates emit `interaction` events and auto-answer the callback. `i.reply`, `i.edit`, and `i.delete` work on the callback message.
+- **Discord** — `selects` become native string-select components (`type: 3`); buttons/selects and modal submits emit `interaction` events in gateway and webhook modes (modal submit payloads are interaction type `5`).
+- **WhatsApp** — button/list replies (`tapId`) emit `interaction` events; when `selects` are present (without media/poll), `sendContent()` uses the native WhatsApp list/interactive sender, with row ids encoded the same way. Media/fallback content renders options as text.
+
+Interaction object fields: `kind` (`"button" | "select" | "submit"`), `id`,
+`value`, `values`, `fields`, `messageId`, `chat`, `sender`, `platform`,
+`sessionId`, `accountId`, plus `reply`, `send`, `edit`, `delete`, and
+`showModal` when supported. Use `bot.on("interaction", handler)` for raw
+events, `bot.interactions.onButton/onSelect/onSubmit` for routing, and
+`waitFor()` for one-off collectors (waiters consume the interaction before
+routes run).
 
 ## Webhooks (Telegram & Discord)
 
@@ -1527,6 +1586,50 @@ const mgr = sessions.createSessions({ dir: './sessions' })
 await mgr.create('bot1', { platform: 'whatsapp', pairing: { state: true, number: '62812xxxxxxx' } })
 ```
 
+## Typed Models
+
+`defineModel()` / `createModel()` (or `store.model()`) adds typed records on
+top of `PersistentStore`:
+
+```javascript
+const { PersistentStore, defineModel, ModelValidationError } = require("@hashan/sdk")
+
+const store = await PersistentStore.open({ url: "./data/bot.json" })
+const Users = defineModel({
+  name: "users",
+  store,
+  defaults: { active: true },
+  schema: {
+    name: { type: "string", required: true },
+    xp: { type: "number", default: 0, min: 0 },
+    role: { type: "string", default: "user", enum: ["user", "admin"] },
+    born: { type: "date" }
+  }
+})
+
+Users.set("42", { name: "Ada", born: "2000-01-01" }) // validates + applies defaults
+Users.patch("42", { xp: 10 })
+Users.update("42", (u) => ({ ...u, xp: u.xp + 5 }))
+Users.get("42")                    // clone of the record
+Users.find((u) => u.role === "admin")
+Users.filter((u) => u.xp >= 10)
+Users.count() / Users.entries() / Users.list()
+```
+
+| Option / method | Notes |
+|---|---|
+| `schema` fields | `type` (`string`, `number`, `boolean`, `object`, `array`, `date`, `any`), `required`, `default`, `min`/`max` (number or string/array length), `enum`, `validate` |
+| `defaults` / `validate` | Default object/factory and an optional whole-object validator |
+| `ttlMs` / `set(id, value, { ttlMs })` | Per-record expiry; expired records are dropped lazily and by `prune()` |
+| `version` / `migrate(value, from, to)` | Automatic in-place migration when reading older records |
+| `scope(namespace)` | Separate namespace view (`Users.scope("group:123")`) that does not appear in the parent model's listings |
+| `get/set/patch/update/delete/has/ttl/list/entries/find/filter/count/clear/prune` | Full record API; validation failures throw `ModelValidationError` with an `issues` array |
+| `clock` | Optional `Clock` (e.g. `new FakeClock()`) used for TTL and timestamps |
+
+Records are stored under `model:<name>:` with `{ __sdkModel: 1, version, value, createdAt, updatedAt, expiresAt? }`.
+Scoped prefixes use `model:<name>[<namespace>]:`. Returned values are
+defensive clones, so mutating them never mutates store state.
+
 ## Tools
 
 ### Text and menu
@@ -1835,7 +1938,61 @@ await tb.close()
 Options: `{ prefix, owners, commands: { dir }, platforms: ["telegram"], accountId: "test", ... }`
 — `platforms` defaults to all three. Lower-level `MemoryAdapter` /
 `createMemoryAdapter(platform)` expose `buildIncoming()`, `inject()` (emits a
-`message` event) and `connect()` for custom tests.
+`message` event) and `connect()` for custom tests. `MemoryAdapter` also has
+`buildInteraction()` / `injectInteraction()`, and `tb.interaction({ kind, id, values?, fields? })`
+dispatches a simulated interaction through `bot.interactions`.
+
+### Record/replay, fake clock, webhooks and snapshots
+
+```javascript
+const {
+  createRecorder, replayScenario, saveScenario,
+  FakeClock, WebhookSimulator, createDiscordKeyPair,
+  snapshot, assertSnapshot, runAdapterContract
+} = require("@hashan/sdk")
+
+// Record normalized incoming messages + interactions from a live bot/adapter
+const recorder = createRecorder(bot, { name: "checkout-flow" })
+// ... bot receives messages/interactions ...
+const scenario = recorder.stop()          // or await recorder.save("./fixtures/flow.json")
+const replayed = await replayScenario(scenario, {
+  setup: (tb) => { tb.command("ping", { execute: () => "pong" }) }
+})
+replayed.steps                            // [{ event, matched, result, error }, ...]
+replayed.bot.replies()                    // inspect the replay outbox
+
+// Deterministic time for cooldowns, wizard expiry, scheduler ticks and model TTL
+const clock = new FakeClock(1_700_000_000_000)
+const restore = clock.install()
+clock.tick(60_000)
+restore()                                  // always restore
+
+// Simulate signed Discord interactions / Telegram updates against a bot or adapter
+const keys = createDiscordKeyPair()
+const sim = new WebhookSimulator(bot, { keys })
+await sim.telegram("main", { update_id: 1, message: { /* ... */ } }, { secret: "s3cret" })
+await sim.discord("main", { type: 1 })
+
+// Deterministic snapshots (sorted keys, dates, hashed buffers)
+const snap = snapshot({ b: 1, a: new Date("2026-01-01T00:00:00Z") })
+assertSnapshot({ b: 1, a: new Date("2026-01-01T00:00:00Z") }, snap)
+snapshotContent({ markdown: "**hi**", buttons: [{ text: "Go", id: "go" }] }, "telegram")
+
+// Structural/action checks usable across adapters
+const report = await runAdapterContract(createMemoryAdapter("telegram"))
+assert.equal(report.ok, true)
+```
+
+| Helper | Purpose |
+|---|---|
+| `ScenarioRecorder` / `createRecorder(source, opts)` | Record `message` + `interaction` events from `AkanoBot`, `TestBot` or an adapter into a JSON-safe `Scenario` (`{ version: 1, recordedAt, durationMs, events }`) |
+| `replayScenario` / `replayScenarioFile` | Replay a scenario into a fresh or supplied `TestBot`; `setup(tb)` registers commands/routes first |
+| `saveScenario` / `loadScenario` / `serializeScenario` | Persist/load scenario fixtures |
+| `FakeClock` / `systemClock` | Virtual time with `tick()`, `runAll()`, and `install()/uninstall()` global timer + `Date.now` replacement |
+| `WebhookSimulator` / `createWebhookSimulator` | Dispatch Telegram, Discord (Ed25519-signed, fresh timestamp) and custom webhook requests to `handleWebhookRequest()`, `handleRequest()` or `handleWebhook()` |
+| `createDiscordKeyPair` / `signDiscordInteraction` / `telegramWebhookRequest` / `customWebhookRequest` / `createTelegramUpdate` | Low-level request builders |
+| `snapshot` / `snapshotContent` / `assertSnapshot` | Deterministic snapshots for cards, menus, formatted messages and outbox data |
+| `runAdapterContract` / `assertAdapterContract` | Contract checks for adapter shape/capabilities and unified message actions |
 
 ## Scaffolding CLI
 

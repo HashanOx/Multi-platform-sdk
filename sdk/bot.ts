@@ -24,6 +24,8 @@ import type {
 import type { CommandContext, CommandRegistryOptions } from "./commands/types.js";
 import type { HelpOptions } from "./commands/registry.js";
 import type { IncomingMessage } from "./message.js";
+import type { Interaction } from "./interactions.js";
+import { InteractionRouter, createInteractionRouter } from "./interactions.js";
 import { buildNamedArgs } from "./commands/define.js";
 
 export interface BotOptions {
@@ -89,6 +91,7 @@ export interface BotCommands {
 /** Typed payloads for `bot.on(...)` events (unknown events stay untyped). */
 export interface BotEvents {
   message: IncomingMessage;
+  interaction: Interaction;
   command: {
     command: string;
     resolved: string;
@@ -178,6 +181,7 @@ export class AkanoBot extends EventEmitter {
   readonly whatsapp: PlatformHandle;
   readonly telegram: PlatformHandle;
   readonly discord: PlatformHandle;
+  readonly interactions: InteractionRouter;
   readonly logger: Logger;
   readonly startedAt: number;
   private shuttingDown = false;
@@ -270,6 +274,7 @@ export class AkanoBot extends EventEmitter {
     this.whatsapp = this.createPlatformHandle("whatsapp");
     this.telegram = this.createPlatformHandle("telegram");
     this.discord = this.createPlatformHandle("discord");
+    this.interactions = createInteractionRouter();
 
     for (const evt of [
       "status",
@@ -304,6 +309,9 @@ export class AkanoBot extends EventEmitter {
     // Incoming messages from any platform flow into the command registry.
     this.session.on("message", (msg: IncomingMessage) => {
       this.dispatch(msg).catch((err) => this.safeError(err));
+    });
+    this.session.on("interaction", (interaction: Interaction) => {
+      this.dispatchInteraction(interaction).catch((err) => this.safeError(err));
     });
   }
 
@@ -396,6 +404,15 @@ export class AkanoBot extends EventEmitter {
     const list = this.session.listSessions().filter((s) => s.platform === platform);
     if (list.length === 1) return list[0].sessionId;
     throw new Error(`Session id required for ${platform} (have ${list.length} sessions)`);
+  }
+
+  /** Dispatch a unified interaction to the interaction router and emit it to listeners. */
+  async dispatchInteraction(
+    interaction: Interaction
+  ): Promise<{ matched: boolean; result?: unknown; error?: Error }> {
+    if (!interaction || this.shuttingDown) return { matched: false };
+    this.emit("interaction", interaction);
+    return this.interactions.handle(interaction);
   }
 
   /** Dispatch a normalized incoming message through the command registry. */
@@ -518,6 +535,8 @@ export class AkanoBot extends EventEmitter {
       forward: msg.forward,
       ...(msg.media ? { media: msg.media } : {}),
       ...(msg.download ? { download: msg.download } : {}),
+      ...(msg.interaction ? { interaction: msg.interaction } : {}),
+      ...(msg.showModal ? { showModal: msg.showModal } : {}),
       ...(botAdmin !== undefined ? { botAdmin } : {}),
       adapter,
       raw: msg.raw

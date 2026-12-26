@@ -5,7 +5,13 @@ import type { IncomingMessageFields, IncomingMedia, IncomingMediaKind, Downloade
 import { chatTypeOf, textOf } from "../message.js";
 import { scheduleTyping } from "../actions.js";
 import { headerOf } from "../webhook.js";
-import { isUnifiedContent, normalizeContent, buildTelegramContent, resolveMediaBuffer } from "../content.js";
+import {
+  isUnifiedContent,
+  normalizeContent,
+  buildTelegramContent,
+  resolveMediaBuffer,
+  parseSelectCallback
+} from "../content.js";
 import type { MediaSource } from "../content.js";
 import type { SyncCommand } from "../commands/sync.js";
 import type { WebhookRequest, WebhookResponse } from "../webhook.js";
@@ -118,6 +124,13 @@ export class TelegramAdapter extends BaseAdapter {
     };
     bot.on("message", onUpdate);
     bot.on("channel_post", onUpdate);
+    bot.on("callback_query", (ctx: any) => {
+      try {
+        this.handleCallbackQuery(ctx);
+      } catch (e: any) {
+        this.emitEvent("error", { message: "callback: " + String(e?.message || e) });
+      }
+    });
     bot.on("edited_message", (ctx: any) => this.emitEvent("message_update", ctx));
     bot.catch((err: unknown) => {
       const message = String((err as Error)?.message || err);
@@ -190,7 +203,17 @@ export class TelegramAdapter extends BaseAdapter {
       edit: async (content: unknown, opts?: unknown) => {
         if (!api) return undefined;
         try {
-          return await api.editMessageText(chatId, editTarget(opts), textOf(content), editExtra(opts));
+          const normalized = normalizeContent(content, "telegram");
+          const editOpts = {
+            ...editExtra(opts),
+            ...(normalized.parseMode ? { parse_mode: normalized.parseMode } : {})
+          };
+          return await api.editMessageText(
+            chatId,
+            editTarget(opts),
+            normalized.text || normalized.caption || textOf(content),
+            editOpts
+          );
         } catch {
           return undefined;
         }
@@ -243,6 +266,86 @@ export class TelegramAdapter extends BaseAdapter {
       raw: ctx
     };
     this.emitMessage(msg);
+  }
+
+  private handleCallbackQuery(ctx: any): void {
+    const query = ctx.callbackQuery || {};
+    const data = String(query.data || "");
+    if (!data) return;
+    const from = ctx.from || query.from || {};
+    if (from.is_bot) return;
+    const message = query.message || {};
+    const chat = ctx.chat || message.chat || {};
+    const chatId = String(chat.id ?? "");
+    const rawMessageId = message.message_id;
+    const messageId = rawMessageId !== undefined && rawMessageId !== null ? String(rawMessageId) : undefined;
+    const api = this.bot?.api || ctx.api;
+    const adapter = this;
+
+    try {
+      if (api && typeof api.answerCallbackQuery === "function" && query.id !== undefined) {
+        const answer = api.answerCallbackQuery(String(query.id));
+        if (answer && typeof answer.catch === "function") answer.catch(() => {});
+      } else {
+        const answer = ctx.answerCallbackQuery?.(undefined);
+        if (answer && typeof answer.catch === "function") answer.catch(() => {});
+      }
+    } catch {}
+
+    const selected = parseSelectCallback(data);
+    const send = (content: unknown, opts?: unknown) => adapter.sendMessage(chatId, content, opts);
+    const edit = async (content: unknown, opts?: unknown) => {
+      if (!api || messageId === undefined) return undefined;
+      try {
+        const normalized = normalizeContent(content, "telegram");
+        const extra = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
+        return await api.editMessageText(
+          chatId,
+          Number(messageId),
+          normalized.text || normalized.caption || textOf(content),
+          { ...extra, ...(normalized.parseMode ? { parse_mode: normalized.parseMode } : {}) }
+        );
+      } catch {
+        return undefined;
+      }
+    };
+    const remove = async (override?: string) => {
+      if (!api || (messageId === undefined && !override)) return undefined;
+      try {
+        return await api.deleteMessage(chatId, Number(override || messageId));
+      } catch {
+        return undefined;
+      }
+    };
+    const chatInfo = {
+      id: chatId,
+      type: chatTypeOf(chat.type),
+      ...(chat.title
+        ? { name: String(chat.title) }
+        : chat.first_name
+          ? { name: String(chat.first_name) }
+          : {})
+    };
+    const sender = {
+      id: String(from.id ?? ""),
+      name: String(from.first_name || from.username || "User"),
+      ...(from.username ? { username: String(from.username) } : {})
+    };
+
+    this.emitInteraction({
+      kind: selected ? "select" : "button",
+      id: selected ? selected.selectId : data,
+      value: selected ? selected.value : data,
+      ...(selected ? { values: [selected.value] } : {}),
+      ...(messageId !== undefined ? { messageId } : {}),
+      chat: chatInfo,
+      sender,
+      reply: send,
+      send,
+      edit,
+      delete: remove,
+      raw: ctx
+    });
   }
 
   async connect(): Promise<void> {
@@ -438,6 +541,8 @@ export class TelegramAdapter extends BaseAdapter {
       "download",
       "polls",
       "callbacks",
+      "selects",
+      "interactions",
       this.webhookMode ? "webhook" : "polling"
     ];
   }

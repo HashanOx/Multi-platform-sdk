@@ -92,6 +92,11 @@ export type { MarkdownFormat } from "./format.js";
 export {
   isUnifiedContent,
   normalizeContent,
+  normalizeSelects,
+  selectFallbackText,
+  encodeSelectCallback,
+  parseSelectCallback,
+  buildDiscordModal,
   unifiedText,
   buildTelegramContent,
   buildDiscordContent,
@@ -101,6 +106,11 @@ export {
 export type {
   UnifiedContent,
   ContentButton,
+  SelectOption,
+  UnifiedSelect,
+  NormalizedSelect,
+  UnifiedModal,
+  UnifiedModalField,
   UnifiedPoll,
   MediaSource,
   MediaKind,
@@ -108,6 +118,68 @@ export type {
   TelegramPayload,
   DiscordPayload
 } from "./content.js";
+
+export { InteractionRouter, createInteractionRouter } from "./interactions.js";
+export type {
+  Interaction,
+  InteractionFields,
+  InteractionKind,
+  InteractionChat,
+  InteractionSender,
+  InteractionHandler,
+  InteractionRoute,
+  InteractionWaitOptions,
+  InteractionHandleResult
+} from "./interactions.js";
+
+export { FakeClock, systemClock } from "./clock.js";
+export type { Clock } from "./clock.js";
+
+export { TypedModel, defineModel, createModel, ModelValidationError } from "./models.js";
+export type { ModelOptions, ModelSetOptions, ModelSchema, ModelFieldSpec, ModelFieldType } from "./models.js";
+
+export {
+  ScenarioRecorder,
+  createRecorder,
+  replayScenario,
+  replayScenarioFile,
+  saveScenario,
+  loadScenario,
+  serializeScenario,
+  WebhookSimulator,
+  createWebhookSimulator,
+  createDiscordKeyPair,
+  signDiscordInteraction,
+  telegramWebhookRequest,
+  customWebhookRequest,
+  createTelegramUpdate,
+  snapshot,
+  snapshotContent,
+  assertSnapshot,
+  SnapshotMismatchError,
+  runAdapterContract,
+  assertAdapterContract
+} from "./replay.js";
+export type {
+  RecordedEvent,
+  RecordedMessageEvent,
+  RecordedInteractionEvent,
+  Scenario,
+  RecorderOptions,
+  ReplayOptions,
+  ReplayResult,
+  ReplayStepResult,
+  DiscordKeyPair,
+  DiscordInteractionRequestOptions,
+  TelegramRequestOptions,
+  TelegramUpdateOptions,
+  CustomWebhookRequestOptions,
+  WebhookSimulatorOptions,
+  WebhookTarget,
+  SnapshotOptions,
+  AdapterContractCheck,
+  AdapterContractReport
+} from "./replay.js";
 
 export {
   WebhookServer,
@@ -142,6 +214,7 @@ export type {
   TestSendOptions,
   TestSendResult,
   TestIncomingInput,
+  TestInteractionInput,
   OutboxRecord,
   MemoryAdapterOptions
 } from "./testing.js";
@@ -153,6 +226,7 @@ export type { LoggerOptions, LogLevel, LogRecord } from "./logger.js";
 
 export { PersistentStore, openStore } from "./store.js";
 export type { StoreOptions } from "./store.js";
+export type { TypedModel as StoreModel } from "./models.js";
 
 export {
   isEncrypted,

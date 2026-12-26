@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import type { SessionPlatform, SessionStatus, SessionInfo, PlatformAdapter } from "../session-types.js";
 import { isValidTransition } from "../session-types.js";
 import type { IncomingMessage, IncomingMessageFields } from "../message.js";
+import type { Interaction, InteractionFields } from "../interactions.js";
 
 export abstract class BaseAdapter extends EventEmitter implements PlatformAdapter {
   abstract readonly platform: SessionPlatform;
@@ -60,12 +61,35 @@ export abstract class BaseAdapter extends EventEmitter implements PlatformAdapte
 
   /** Emit a normalized incoming message event (same shape on every platform). */
   protected emitMessage(msg: IncomingMessageFields): void {
-    const full: IncomingMessage & { sessionId: string; platform: SessionPlatform } = {
-      ...msg,
+    let interaction: Interaction | undefined;
+    if (msg.interaction) {
+      interaction = {
+        ...msg.interaction,
+        platform: this.platform,
+        sessionId: this.sessionId,
+        accountId: this.accountId
+      };
+    }
+    const { interaction: _rawInteraction, ...rest } = msg;
+    const full: IncomingMessage = {
+      ...rest,
+      ...(interaction ? { interaction } : {}),
       sessionId: this.sessionId,
       platform: this.platform,
       accountId: this.accountId
     };
     this.safeEmit("message", full);
+    if (interaction) this.safeEmit("interaction", interaction);
+  }
+
+  /** Emit a unified interaction event (button, select menu or modal submit). */
+  protected emitInteraction(interaction: InteractionFields): void {
+    const full: Interaction = {
+      ...interaction,
+      platform: this.platform,
+      sessionId: this.sessionId,
+      accountId: this.accountId
+    };
+    this.safeEmit("interaction", full);
   }
 }

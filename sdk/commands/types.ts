@@ -1,5 +1,7 @@
 import type { PlatformAdapter, SessionPlatform } from "../session-types.js";
 import type { IncomingMedia, DownloadedMedia } from "../message.js";
+import type { Interaction } from "../interactions.js";
+import type { UnifiedModal } from "../content.js";
 
 /** `"all"` restricts nothing; any registered platform name is also accepted. */
 export type CommandPlatform = "all" | SessionPlatform | (string & {});
@@ -43,6 +45,10 @@ export interface CommandContext {
   download?: () => Promise<DownloadedMedia | null>;
   /** True when the bot itself has admin rights in the chat (set when `botAdminOnly` is checked). */
   botAdmin?: boolean;
+  /** Unified interaction carried by this message (buttons/selects/modals). */
+  interaction?: Interaction;
+  /** Open a modal/form when the platform supports it (Discord gateway). */
+  showModal?: (modal: UnifiedModal) => Promise<unknown>;
   /** Pre-computed registration flag used by `registeredOnly` commands. */
   registered?: boolean;
   /** Session adapter handling this message (for platform-specific helpers). */

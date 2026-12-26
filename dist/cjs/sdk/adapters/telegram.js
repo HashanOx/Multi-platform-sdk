@@ -102,6 +102,14 @@ class TelegramAdapter extends base_js_1.BaseAdapter {
         };
         bot.on("message", onUpdate);
         bot.on("channel_post", onUpdate);
+        bot.on("callback_query", (ctx) => {
+            try {
+                this.handleCallbackQuery(ctx);
+            }
+            catch (e) {
+                this.emitEvent("error", { message: "callback: " + String(e?.message || e) });
+            }
+        });
         bot.on("edited_message", (ctx) => this.emitEvent("message_update", ctx));
         bot.catch((err) => {
             const message = String(err?.message || err);
@@ -176,7 +184,12 @@ class TelegramAdapter extends base_js_1.BaseAdapter {
                 if (!api)
                     return undefined;
                 try {
-                    return await api.editMessageText(chatId, editTarget(opts), (0, message_js_1.textOf)(content), editExtra(opts));
+                    const normalized = (0, content_js_1.normalizeContent)(content, "telegram");
+                    const editOpts = {
+                        ...editExtra(opts),
+                        ...(normalized.parseMode ? { parse_mode: normalized.parseMode } : {})
+                    };
+                    return await api.editMessageText(chatId, editTarget(opts), normalized.text || normalized.caption || (0, message_js_1.textOf)(content), editOpts);
                 }
                 catch {
                     return undefined;
@@ -240,6 +253,87 @@ class TelegramAdapter extends base_js_1.BaseAdapter {
             raw: ctx
         };
         this.emitMessage(msg);
+    }
+    handleCallbackQuery(ctx) {
+        const query = ctx.callbackQuery || {};
+        const data = String(query.data || "");
+        if (!data)
+            return;
+        const from = ctx.from || query.from || {};
+        if (from.is_bot)
+            return;
+        const message = query.message || {};
+        const chat = ctx.chat || message.chat || {};
+        const chatId = String(chat.id ?? "");
+        const rawMessageId = message.message_id;
+        const messageId = rawMessageId !== undefined && rawMessageId !== null ? String(rawMessageId) : undefined;
+        const api = this.bot?.api || ctx.api;
+        const adapter = this;
+        try {
+            if (api && typeof api.answerCallbackQuery === "function" && query.id !== undefined) {
+                const answer = api.answerCallbackQuery(String(query.id));
+                if (answer && typeof answer.catch === "function")
+                    answer.catch(() => { });
+            }
+            else {
+                const answer = ctx.answerCallbackQuery?.(undefined);
+                if (answer && typeof answer.catch === "function")
+                    answer.catch(() => { });
+            }
+        }
+        catch { }
+        const selected = (0, content_js_1.parseSelectCallback)(data);
+        const send = (content, opts) => adapter.sendMessage(chatId, content, opts);
+        const edit = async (content, opts) => {
+            if (!api || messageId === undefined)
+                return undefined;
+            try {
+                const normalized = (0, content_js_1.normalizeContent)(content, "telegram");
+                const extra = opts && typeof opts === "object" ? opts : {};
+                return await api.editMessageText(chatId, Number(messageId), normalized.text || normalized.caption || (0, message_js_1.textOf)(content), { ...extra, ...(normalized.parseMode ? { parse_mode: normalized.parseMode } : {}) });
+            }
+            catch {
+                return undefined;
+            }
+        };
+        const remove = async (override) => {
+            if (!api || (messageId === undefined && !override))
+                return undefined;
+            try {
+                return await api.deleteMessage(chatId, Number(override || messageId));
+            }
+            catch {
+                return undefined;
+            }
+        };
+        const chatInfo = {
+            id: chatId,
+            type: (0, message_js_1.chatTypeOf)(chat.type),
+            ...(chat.title
+                ? { name: String(chat.title) }
+                : chat.first_name
+                    ? { name: String(chat.first_name) }
+                    : {})
+        };
+        const sender = {
+            id: String(from.id ?? ""),
+            name: String(from.first_name || from.username || "User"),
+            ...(from.username ? { username: String(from.username) } : {})
+        };
+        this.emitInteraction({
+            kind: selected ? "select" : "button",
+            id: selected ? selected.selectId : data,
+            value: selected ? selected.value : data,
+            ...(selected ? { values: [selected.value] } : {}),
+            ...(messageId !== undefined ? { messageId } : {}),
+            chat: chatInfo,
+            sender,
+            reply: send,
+            send,
+            edit,
+            delete: remove,
+            raw: ctx
+        });
     }
     async connect() {
         if (this.status === "online")
@@ -440,6 +534,8 @@ class TelegramAdapter extends base_js_1.BaseAdapter {
             "download",
             "polls",
             "callbacks",
+            "selects",
+            "interactions",
             this.webhookMode ? "webhook" : "polling"
         ];
     }

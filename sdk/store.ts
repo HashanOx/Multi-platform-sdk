@@ -1,6 +1,8 @@
 import path from "node:path";
 import { Database } from "../lib/database.js";
 import type { DatabaseDriver } from "../lib/database.js";
+import { createModel } from "./models.js";
+import type { ModelOptions, TypedModel } from "./models.js";
 
 export interface StoreOptions {
   /**
@@ -97,6 +99,11 @@ export class PersistentStore {
 
   snapshot(): Record<string, unknown> {
     return { ...this.data };
+  }
+
+  /** Create a typed model backed by this store. */
+  model<T = Record<string, unknown>>(options: Omit<ModelOptions<T>, "store">): TypedModel<T> {
+    return createModel<T>({ ...options, store: this });
   }
 
   /** Resolves when all queued writes have completed; rejects if the latest write failed. */
