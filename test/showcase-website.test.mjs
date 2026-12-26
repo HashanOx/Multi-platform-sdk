@@ -96,7 +96,8 @@ describe("showcase website dashboard", () => {
     cookie = setCookie.split(";")[0];
     const state = await request("/api/state", { cookie: true });
     assert.equal(state.status, 200);
-    assert.equal(state.json.version, "2.1.0");
+    const pkg = require("../package.json");
+    assert.equal(state.json.version, pkg.version);
     assert.ok(state.json.commands.length >= 9);
     const names = state.json.commands.map((command) => command.name);
     for (const name of ["help", "ping", "echo", "embed", "poll", "whoami", "download", "card", "legacy"]) {

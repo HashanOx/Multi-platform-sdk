@@ -30,7 +30,8 @@ describe("root / legacy / tools boundaries", () => {
       assert.notEqual(root[name], undefined, `missing ${name}`);
     }
     assert.equal(typeof root.createBot, "function");
-    assert.equal(root.SDK_VERSION, "2.1.0");
+    const pkg = require("../package.json");
+    assert.equal(root.SDK_VERSION, pkg.version);
     assert.equal(typeof root.default.createBot, "function");
     for (const name of [
       "Platform",
