@@ -139,7 +139,9 @@ class Buttons {
     }
     async sendTelegram(ctx) {
         const payload = this.build("telegram");
-        return ctx.reply(payload.text, { reply_markup: payload.reply_markup, parse_mode: "Markdown" });
+        const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        const text = this.titleText ? `<b>${esc(this.titleText)}</b>\n${esc(this.bodyText)}` : esc(this.bodyText);
+        return ctx.reply(text, { reply_markup: payload.reply_markup, parse_mode: "HTML" });
     }
     async sendDiscord(target) {
         const payload = this.build("discord");

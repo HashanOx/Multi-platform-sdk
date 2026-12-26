@@ -48,6 +48,7 @@ const serialize_js_1 = require("./serialize.js");
 const WA = __importStar(require("../sdk/whatsapp.js"));
 const loader_js_1 = require("../sdk/loader.js");
 const proxy_js_1 = require("../sdk/common/proxy.js");
+const auth_js_1 = require("./auth.js");
 let cachedBaileys = null;
 let downloadCounter = 0;
 async function baileys() {
@@ -91,6 +92,7 @@ class Connection extends node_events_1.EventEmitter {
     config;
     prefix;
     sock = null;
+    /** Kept for compatibility; Baileys no longer ships an in-memory store. */
     store = null;
     messageCache = new Map();
     plugins = new Map();
@@ -248,7 +250,7 @@ class Connection extends node_events_1.EventEmitter {
         let state;
         let saveCreds;
         if (typeof sessionDir === "string") {
-            const auth = await B.useMultiFileAuthState(sessionDir);
+            const auth = await (0, auth_js_1.createFolderAuthState)(sessionDir, B);
             state = auth.state;
             saveCreds = auth.saveCreds;
         }
@@ -307,7 +309,10 @@ class Connection extends node_events_1.EventEmitter {
             catch { }
         };
         const proxyAgent = (0, proxy_js_1.getProxyAgent)("https://web.whatsapp.com", this.opts.proxy ? { proxy: String(this.opts.proxy) } : {});
-        const sock = B.default(Object.assign({
+        const makeSocket = typeof B.makeWASocket === "function" ? B.makeWASocket : B.default;
+        if (typeof makeSocket !== "function")
+            throw new Error("Baileys makeWASocket is not available.");
+        const sock = makeSocket(Object.assign({
             version,
             logger: pino({ level: this.waLogLevel() }),
             browser: this.opts.browser || (B.Browsers ? B.Browsers.macOS("Chrome") : ["macOS", "Chrome", "1.0"]),
@@ -340,9 +345,6 @@ class Connection extends node_events_1.EventEmitter {
                     const id = key && key.id;
                     if (id && messageCache.has(id))
                         return messageCache.get(id);
-                    if (this.store && this.store.loadMessage && key && key.remoteJid) {
-                        return await this.store.loadMessage(key.remoteJid, id).catch(() => undefined);
-                    }
                 }
                 catch { }
                 return undefined;
@@ -357,14 +359,7 @@ class Connection extends node_events_1.EventEmitter {
             return;
         }
         this.sock = sock;
-        try {
-            this.store = B.makeInMemoryStore ? B.makeInMemoryStore({}) : null;
-            if (this.store && this.store.bind)
-                this.store.bind(sock.ev);
-        }
-        catch {
-            this.store = null;
-        }
+        this.store = null;
         this.extendSock(sock, B);
         sock.ev.on("creds.update", saveCreds);
         sock.ev.on("creds.update", (update) => {
@@ -702,6 +697,10 @@ class Connection extends node_events_1.EventEmitter {
         return ran;
     }
     extendSock(sock, B) {
+        // Expose the configured proxy to v1 senders/helpers so media they fetch
+        // directly uses the same proxy as the Baileys socket.
+        if (typeof this.opts.proxy === "string" && this.opts.proxy)
+            sock.proxy = this.opts.proxy;
         sock.decodeJid = (jid) => {
             try {
                 if (!jid)
@@ -718,16 +717,8 @@ class Connection extends node_events_1.EventEmitter {
             return jid;
         };
         sock.getName = (jid) => {
-            try {
-                if (!jid)
-                    return "";
-                if (this.store?.contacts?.[jid]) {
-                    const c = this.store.contacts[jid];
-                    const bare = (B.jidDecode && B.jidDecode(jid)?.user) || String(jid).split("@")[0];
-                    return c.name || c.notify || bare;
-                }
-            }
-            catch { }
+            if (!jid)
+                return "";
             return (B.jidDecode && B.jidDecode(jid)?.user) || String(jid).split("@")[0];
         };
         sock.downloadM = async (msg, type, save) => {

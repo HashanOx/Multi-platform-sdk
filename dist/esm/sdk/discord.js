@@ -175,14 +175,15 @@ export async function typing(target) {
 export async function thinking(interaction, ephemeral) {
     if (!ephemeral)
         return interaction.deferReply({});
+    let flags = 1 << 6; // MessageFlags.Ephemeral
     try {
         const b = engine();
-        const flags = b && b.MessageFlags ? b.MessageFlags.Ephemeral : undefined;
-        if (flags !== undefined)
-            return interaction.deferReply({ flags });
+        const flag = b && b.MessageFlags ? b.MessageFlags.Ephemeral : undefined;
+        if (typeof flag === "number")
+            flags = flag;
     }
     catch { }
-    return interaction.deferReply({ ephemeral: true });
+    return interaction.deferReply({ flags });
 }
 export async function editReply(target, content) {
     return target.editReply(content);

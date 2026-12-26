@@ -84,14 +84,22 @@ describe("buttons builder", () => {
   });
 
   it("sends via platform targets", async () => {
-    const b = sdk.buttons.buttons().setBody("Hi").addReply("a", "A");
+    const b = sdk.buttons.buttons().setBody("Hi & <there>").addReply("a", "A");
     let tgSent = null;
     await b.sendTelegram({
       reply: async (t, ex) => {
         tgSent = [t, ex];
       }
     });
-    assert.equal(tgSent[0], "Hi");
+    assert.equal(tgSent[0], "Hi &amp; &lt;there&gt;");
+    assert.equal(tgSent[1].parse_mode, "HTML");
+    const withTitle = sdk.buttons.buttons().setTitle("Pick").setBody("Body").addReply("a", "A");
+    await withTitle.sendTelegram({
+      reply: async (t, ex) => {
+        tgSent = [t, ex];
+      }
+    });
+    assert.equal(tgSent[0], "<b>Pick</b>\nBody");
     let dcSent = null;
     await b.sendDiscord({
       send: async (p) => {

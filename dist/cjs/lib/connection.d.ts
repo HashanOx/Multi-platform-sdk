@@ -34,6 +34,7 @@ export declare class Connection extends EventEmitter {
     config: Record<string, any>;
     prefix: string;
     sock: any;
+    /** Kept for compatibility; Baileys no longer ships an in-memory store. */
     store: any;
     messageCache: Map<string, unknown>;
     plugins: Map<string, ConnectionPlugin>;

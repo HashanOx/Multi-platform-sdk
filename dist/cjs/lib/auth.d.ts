@@ -18,4 +18,16 @@ export interface CreateAuthStateOptions {
     key?: string | boolean;
 }
 export declare function createAuthState(databaseUrl?: string | null, name?: string, opts?: CreateAuthStateOptions): Promise<AuthHandle>;
+export declare class AuthFileCorruptError extends Error {
+    path: string;
+    cause?: unknown;
+    constructor(filePath: string, cause?: unknown);
+}
+/**
+ * Folder-backed auth state in Baileys' multi-file layout (`creds.json` plus one
+ * file per Signal key, `.tmp`/`.bak` companions for atomic writes). Byte
+ * compatible with existing session folders, without relying on Baileys'
+ * deprecated `useMultiFileAuthState()`.
+ */
+export declare function createFolderAuthState(folder: string, B?: any): Promise<AuthHandle>;
 export declare function authUrl(protocol: AuthProtocol, target: string): string;

@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { Database } from "./database.js";
 import { need } from "../sdk/loader.js";
 import { decryptString, encryptString, resolveEncryptionKey } from "../sdk/crypto.js";
@@ -159,6 +161,200 @@ export async function createAuthState(
     },
     get keys() {
       return keys;
+    }
+  };
+}
+
+export class AuthFileCorruptError extends Error {
+  path: string;
+  cause?: unknown;
+
+  constructor(filePath: string, cause?: unknown) {
+    super(`Auth file is corrupt or unreadable: ${filePath}`);
+    this.name = "AuthFileCorruptError";
+    this.path = filePath;
+    this.cause = cause;
+  }
+}
+
+function fixAuthFileName(file: string): string {
+  return String(file).replace(/\//g, "__").replace(/\\/g, "__").replace(/:/g, "-");
+}
+
+/**
+ * Folder-backed auth state in Baileys' multi-file layout (`creds.json` plus one
+ * file per Signal key, `.tmp`/`.bak` companions for atomic writes). Byte
+ * compatible with existing session folders, without relying on Baileys'
+ * deprecated `useMultiFileAuthState()`.
+ */
+export async function createFolderAuthState(folder: string, B?: any): Promise<AuthHandle> {
+  const b = B || baileys();
+  if (typeof b.initAuthCreds !== "function" || !b.BufferJSON) {
+    throw new Error("Baileys auth helpers are not available.");
+  }
+  const { initAuthCreds, BufferJSON } = b;
+  const AppStateSyncKeyData = b.proto?.Message?.AppStateSyncKeyData;
+
+  const info = await fs.promises.stat(folder).catch(() => null);
+  if (info && !info.isDirectory()) {
+    throw new Error(
+      `found something that is not a directory at ${folder}, either delete it or specify a different location`
+    );
+  }
+  if (!info) await fs.promises.mkdir(folder, { recursive: true });
+
+  const locks = new Map<string, Promise<void>>();
+
+  async function withFileLock<T>(filePath: string, fn: () => Promise<T>): Promise<T> {
+    const previous = locks.get(filePath) || Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => current);
+    locks.set(filePath, tail);
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (locks.get(filePath) === tail) locks.delete(filePath);
+    }
+  }
+
+  const errorCode = (error: unknown): string | undefined =>
+    error && typeof error === "object" && "code" in error && typeof (error as any).code === "string"
+      ? (error as any).code
+      : undefined;
+
+  type ReadResult = { kind: "ok"; value: any } | { kind: "missing" } | { kind: "corrupt"; cause: unknown };
+
+  async function tryRead(filePath: string): Promise<ReadResult> {
+    let raw: string;
+    try {
+      raw = await fs.promises.readFile(filePath, "utf8");
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") return { kind: "missing" };
+      throw error;
+    }
+    try {
+      return { kind: "ok", value: JSON.parse(raw, BufferJSON.reviver) };
+    } catch (error) {
+      return { kind: "corrupt", cause: error };
+    }
+  }
+
+  async function readData(file: string): Promise<any> {
+    const filePath = path.join(folder, fixAuthFileName(file));
+    const bakPath = `${filePath}.bak`;
+    return withFileLock(filePath, async () => {
+      const primary = await tryRead(filePath);
+      if (primary.kind === "ok") return primary.value;
+      if (primary.kind === "missing") {
+        const backup = await tryRead(bakPath);
+        if (backup.kind === "ok") return backup.value;
+        if (backup.kind === "missing") return null;
+        throw new AuthFileCorruptError(bakPath, backup.cause);
+      }
+      const backup = await tryRead(bakPath);
+      if (backup.kind === "ok") return backup.value;
+      throw new AuthFileCorruptError(filePath, primary.cause);
+    });
+  }
+
+  async function writeData(data: unknown, file: string): Promise<void> {
+    const filePath = path.join(folder, fixAuthFileName(file));
+    const tmpPath = `${filePath}.tmp`;
+    const bakPath = `${filePath}.bak`;
+    await withFileLock(filePath, async () => {
+      await fs.promises.writeFile(tmpPath, JSON.stringify(data, BufferJSON.replacer), {
+        encoding: "utf8",
+        mode: 0o600
+      });
+      await fs.promises.rename(filePath, bakPath).catch((error) => {
+        if (errorCode(error) !== "ENOENT") throw error;
+      });
+      await fs.promises.rename(tmpPath, filePath);
+    });
+  }
+
+  async function unlinkIgnoreMissing(filePath: string): Promise<void> {
+    try {
+      await fs.promises.unlink(filePath);
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") throw error;
+    }
+  }
+
+  async function removeData(file: string): Promise<void> {
+    const filePath = path.join(folder, fixAuthFileName(file));
+    await withFileLock(filePath, async () => {
+      await Promise.all([
+        unlinkIgnoreMissing(filePath),
+        unlinkIgnoreMissing(`${filePath}.tmp`),
+        unlinkIgnoreMissing(`${filePath}.bak`)
+      ]);
+    });
+  }
+
+  function decodeKey(value: any, type: string): any {
+    if (type === "app-state-sync-key" && value && typeof AppStateSyncKeyData?.fromObject === "function") {
+      return AppStateSyncKeyData.fromObject(value);
+    }
+    return value;
+  }
+
+  const creds = (await readData("creds.json")) || initAuthCreds();
+  const state: any = {
+    creds,
+    keys: {
+      get: async (type: string, ids: string[]) => {
+        const data: Record<string, unknown> = {};
+        await Promise.all(
+          ids.map(async (id) => {
+            const value = decodeKey(await readData(`${type}-${id}.json`), type);
+            if (value !== null && value !== undefined) data[id] = value;
+          })
+        );
+        return data;
+      },
+      set: async (data: Record<string, Record<string, unknown>>) => {
+        const writes: Array<{ file: string; value: unknown }> = [];
+        const deletions: string[] = [];
+        for (const type of Object.keys(data || {})) {
+          for (const id of Object.keys(data[type] || {})) {
+            const value = data[type][id];
+            const file = `${type}-${id}.json`;
+            if (value) writes.push({ file, value });
+            else deletions.push(file);
+          }
+        }
+        for (const w of writes) await writeData(w.value, w.file);
+        await Promise.all(deletions.map((file) => removeData(file)));
+      }
+    }
+  };
+
+  return {
+    state,
+    saveCreds: async () => writeData(state.creds, "creds.json"),
+    clear: async () => {
+      const entries = await fs.promises.readdir(folder).catch(() => [] as string[]);
+      await Promise.all(
+        entries
+          .filter(
+            (f) => f !== "creds.json" && (f.endsWith(".json") || f.endsWith(".json.tmp") || f.endsWith(".json.bak"))
+          )
+          .map((f) => unlinkIgnoreMissing(path.join(folder, f)))
+      );
+      state.creds = initAuthCreds();
+      await writeData(state.creds, "creds.json");
+    },
+    get creds() {
+      return state.creds;
+    },
+    get keys() {
+      return state.keys;
     }
   };
 }

@@ -382,16 +382,14 @@ describe("WhatsApp and session proxy wiring", () => {
   };
   let captured = null;
   const fakeBaileys = {
-    default(opts) {
+    makeWASocket(opts) {
       captured = opts;
       return fakeSock;
     },
-    useMultiFileAuthState: async () => ({
-      state: { creds: { registered: true }, keys: {} },
-      saveCreds: async () => {}
-    }),
+    initAuthCreds: () => ({ registered: true }),
+    BufferJSON: { replacer: (_k, v) => v, reviver: (_k, v) => v },
+    proto: { Message: { AppStateSyncKeyData: { fromObject: (v) => v } } },
     fetchLatestBaileysVersion: async () => ({ version: [2, 3000, 0] }),
-    makeInMemoryStore: () => ({ bind() {} }),
     DisconnectReason: { loggedOut: 401 },
     Browsers: { macOS: () => ["macOS", "Chrome", "1.0"] },
     jidNormalizedUser: (j) => j,

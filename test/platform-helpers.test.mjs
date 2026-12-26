@@ -188,6 +188,11 @@ describe("telegram helpers", () => {
         "f2"
       );
       assert.match(viaUrl.toString(), /via-https:\/\/x\.test\/f/);
+      const viaPath = await Telegram.fetchFile(
+        { api: { token: "123:ABC", getFile: async () => ({ file_path: "photos/p.jpg" }) } },
+        "f3"
+      );
+      assert.equal(viaPath.toString(), "via-https://api.telegram.org/file/bot123:ABC/photos/p.jpg");
       const msg = Telegram.readMsg({
         chat: { id: 10 },
         from: { id: 20, first_name: "A", last_name: "B" },
@@ -317,7 +322,8 @@ describe("discord helpers", () => {
     await Discord.thinking(interaction, true);
     await Discord.thinking(interaction);
     assert.deepEqual(interaction.edits[0], {});
-    assert.equal(interaction.edits[1].flags !== undefined || interaction.edits[1].ephemeral === true, true);
+    assert.equal(interaction.edits[1].flags, 64);
+    assert.equal("ephemeral" in interaction.edits[1], false);
     assert.deepEqual(interaction.edits[2], {});
     assert.deepEqual(await Discord.editReply(interaction, "x"), { edited: "x" });
     assert.deepEqual(await Discord.followUp(interaction, "y"), { followed: "y" });

@@ -347,10 +347,11 @@ class Platform {
             throw new Error("set telegram_token in config");
         const { Bot } = (0, loader_js_1.need)("grammy");
         const botOpts = Object.assign({}, this.extra.botOptions || {});
-        if (!(botOpts.client || {}).baseFetch && proxy.getProxyUrl(this.opts)) {
-            botOpts.client = Object.assign({}, botOpts.client, {
-                baseFetch: (url, init) => proxy.proxyFetch(url, (init || {}))
-            });
+        const proxyAgent = proxy.getProxyAgent("https://api.telegram.org", this.opts);
+        if (proxyAgent) {
+            const client = Object.assign({}, botOpts.client);
+            client.baseFetchConfig = Object.assign({}, client.baseFetchConfig, { agent: proxyAgent });
+            botOpts.client = client;
         }
         const bot = new Bot(token, botOpts);
         this.client = bot;

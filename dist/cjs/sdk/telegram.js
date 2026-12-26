@@ -33,6 +33,7 @@ exports.sendRichMessageDraft = sendRichMessageDraft;
 exports.sendRichMessage = sendRichMessage;
 const node_fs_1 = __importDefault(require("node:fs"));
 const loader_js_1 = require("./loader.js");
+const proxy_js_1 = require("./common/proxy.js");
 function engine() {
     return (0, loader_js_1.need)("grammy");
 }
@@ -149,13 +150,22 @@ async function fetchFile(ctx, fileId) {
         catch { }
         return buf;
     }
+    let url;
     if (typeof file.getUrl === "function") {
-        const res = await fetch(file.getUrl(), { headers: { "User-Agent": "Mozilla/5.0" } });
-        if (!res.ok)
-            throw new Error("Fetch failed: HTTP " + res.status);
-        return Buffer.from(await res.arrayBuffer());
+        url = file.getUrl();
     }
-    throw new Error("Download unavailable");
+    else if (file.file_path) {
+        // grammY's core File only exposes file_path; @grammyjs/files adds getUrl().
+        const token = ctx.api?.token || ctx.api?.options?.token;
+        if (token)
+            url = `https://api.telegram.org/file/bot${token}/${file.file_path}`;
+    }
+    if (!url)
+        throw new Error("Download unavailable");
+    const res = await (0, proxy_js_1.proxyFetch)(url, { headers: { "User-Agent": "Mozilla/5.0" } });
+    if (!res.ok)
+        throw new Error("Fetch failed: HTTP " + res.status);
+    return Buffer.from(await res.arrayBuffer());
 }
 async function answerTap(ctx, text) {
     const msg = String(text == null ? "" : text).slice(0, 200);

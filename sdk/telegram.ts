@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { need } from "./loader.js";
+import { proxyFetch } from "./common/proxy.js";
 
 export function engine(): any {
   return need("grammy");
@@ -137,12 +138,18 @@ export async function fetchFile(ctx: any, fileId: string): Promise<Buffer> {
     } catch {}
     return buf;
   }
+  let url: string | undefined;
   if (typeof file.getUrl === "function") {
-    const res = await fetch(file.getUrl(), { headers: { "User-Agent": "Mozilla/5.0" } });
-    if (!res.ok) throw new Error("Fetch failed: HTTP " + res.status);
-    return Buffer.from(await res.arrayBuffer());
+    url = file.getUrl();
+  } else if (file.file_path) {
+    // grammY's core File only exposes file_path; @grammyjs/files adds getUrl().
+    const token = ctx.api?.token || ctx.api?.options?.token;
+    if (token) url = `https://api.telegram.org/file/bot${token}/${file.file_path}`;
   }
-  throw new Error("Download unavailable");
+  if (!url) throw new Error("Download unavailable");
+  const res = await proxyFetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
+  if (!res.ok) throw new Error("Fetch failed: HTTP " + res.status);
+  return Buffer.from(await res.arrayBuffer());
 }
 
 export async function answerTap(ctx: any, text: unknown): Promise<unknown> {

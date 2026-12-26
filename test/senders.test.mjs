@@ -358,15 +358,21 @@ describe("senders: rich text helpers", () => {
     assert.equal(two.s.calls[0][2].contacts.displayName, "2 contacts");
     assert.equal(two.s.calls[0][2].contacts.contacts[1].displayName, "Carol");
 
-    patch(proxy, "proxyFetch", async () => ({ ok: true, arrayBuffer: async () => Buffer.from("pic") }));
+    const proxyCalls = [];
+    patch(proxy, "proxyFetch", async (...args) => {
+      proxyCalls.push(args);
+      return { ok: true, arrayBuffer: async () => Buffer.from("pic") };
+    });
     const withPic = makeSock({
       getBusinessProfile: async () => {
         throw new Error("no biz");
       },
-      profilePictureUrl: async () => "https://pic.test/a.png"
+      profilePictureUrl: async () => "https://pic.test/a.png",
+      proxy: "http://127.0.0.1:8080"
     });
     await senders.sendContact(withPic, "jid", [{ number: "15550004444", name: "Dan" }], {});
     assert.match(withPic.calls[0][2].contacts.contacts[0].vcard, /PHOTO;BASE64:/);
+    assert.deepEqual(proxyCalls.at(-1)[1], { proxy: "http://127.0.0.1:8080" });
     await assert.rejects(
       senders.sendContact(makeSock(), "jid", [{ name: "No Number" }], {}),
       /No valid contacts/

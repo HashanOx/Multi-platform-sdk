@@ -176,3 +176,12 @@ TypeScript SDK; build: `npm run build`; tests: `node --test "test/*.test.mjs"` a
 - `sdk/common/converter.ts` — fixed ffmpeg URL-argument guard (`/^[a-z][a-z0-9+.-]*:\/\//i` instead of dead `startsWith("-") && includes("://")`).
 - Tests: `test/db-incremental.test.mjs` (8), `test/telegram-retry.test.mjs` (2), `test/discord-proxy.test.mjs` (4), `test/converter.test.mjs` (10), `test/whatsapp-helpers.test.mjs` (19), `test/small-fixes.test.mjs` (3), lazy-perf node-cron probes.
 - Bug review follow-up: Telegram auto-retry now applies bounded defaults (`DEFAULT_TELEGRAM_AUTO_RETRY = { maxRetryAttempts: 3, maxDelaySeconds: 60 }`, user options override) because grammY's defaults are unlimited; `WebhookServer.handleRequest()` normalizes absolute URLs to their pathname before the `basePath` check. Tests added in telegram-retry (4 calls max) and small-fixes (absolute URLs). 420 tests.
+
+## Deprecated API cleanup pass
+- `lib/auth.ts`: added `createFolderAuthState(folder, B?)` implementing Baileys' multi-file JSON auth layout (atomic `.tmp`/`.bak` writes, corruption recovery/errors, `fixAuthFileName`, app-state-sync-key decoding) without calling deprecated `useMultiFileAuthState`.
+- `lib/connection.ts`: string `session_dir` now uses `createFolderAuthState`; socket creation prefers named `makeWASocket` with `default` fallback; removed dead `makeInMemoryStore` wiring/cache branches; exposes configured `proxy` on the socket for v1 senders.
+- `sdk/discord.ts` + `legacy/define.ts`: replaced deprecated `ephemeral: true` / magic `64` with `flags: MessageFlags.Ephemeral` (numeric fallback `1 << 6`).
+- `sdk/telegram.ts`: `fetchFile()` falls back to `file_path` + `api.token` URL and uses `proxyFetch`; `legacy/platform-class.ts` uses `baseFetchConfig.agent` via `getProxyAgent`.
+- `sdk/senders.ts`: `proxyOf(sock)` forwards explicit proxy to `fetchBuf`/`sdkResize`; legacy `ephemeral` param renamed `sendOptions`.
+- `tools/buttons.ts`: `sendTelegram()` sends escaped HTML (`parse_mode: "HTML"`).
+- Tests: new `test/auth-folder.test.mjs` (3), updated proxy/platform-helpers/addons/senders tests. 423 tests pass; build/typecheck/lint/format green; CHANGELOG/README updated.

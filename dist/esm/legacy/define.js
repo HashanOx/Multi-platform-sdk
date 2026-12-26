@@ -1,6 +1,7 @@
 import * as text from "./text.js";
 import { texted, status } from "./core.js";
 import { engine } from "./discord.js";
+const EPHEMERAL_FLAG = 1 << 6; // discord.js MessageFlags.Ephemeral
 const cooldowns = new Map();
 function namesOf(m) {
     const raw = m.names || m.name || m.command;
@@ -393,7 +394,10 @@ export function defineBot(m = {}, host = {}) {
                 })(),
                 reply: (content, extra = {}) => new Promise((resolve) => {
                     try {
-                        const result = interaction.reply({ content, flags: extra.ephemeral ? 64 : undefined });
+                        const result = interaction.reply({
+                            content,
+                            flags: extra.ephemeral ? EPHEMERAL_FLAG : undefined
+                        });
                         (result && typeof result.then === "function" ? result : Promise.resolve())
                             .then(resolve)
                             .catch(() => resolve());

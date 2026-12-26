@@ -1,13 +1,13 @@
 export declare function sendMessageModify(sock: any, jid: string, text: string, msg: any, options?: any): Promise<any>;
-export declare function sendMessageVerify(sock: any, jid: string, text: string, fakeName?: any, options?: any, useAdReply?: boolean, extra?: any, ephemeral?: any): Promise<any>;
+export declare function sendMessageVerify(sock: any, jid: string, text: string, fakeName?: any, options?: any, useAdReply?: boolean, extra?: any, sendOptions?: any): Promise<any>;
 export declare function sendMessageModifyV2(sock: any, jid: string, text: string, fakeTitle: any, options?: any, extra?: any): Promise<any>;
 export declare function sendMessageVerifyV2(sock: any, jid: string, text: string, fakeName?: any, options?: any): Promise<any>;
 export declare function sendProgress(sock: any, jid: string, text: string, quoted: any, _options?: any): Promise<any>;
 export declare function sndAlb(sock: any, jid: string, medias: any[], options?: any): Promise<any>;
 export { sndAlb as sendAlbumMessage };
 export { sndAlb as sendAlbum };
-export declare function sendVideoAsSticker(sock: any, jid: string, pathData: any, quoted: any, options?: any, ephemeral?: any): Promise<any>;
-export declare function sendContact(sock: any, jid: string, data: any, quoted: any, options?: any, ephemeral?: any): Promise<any>;
+export declare function sendVideoAsSticker(sock: any, jid: string, pathData: any, quoted: any, options?: any, sendOptions?: any): Promise<any>;
+export declare function sendContact(sock: any, jid: string, data: any, quoted: any, options?: any, sendOptions?: any): Promise<any>;
 export declare function pollResult(sock: any, jid: string, pollData: any, quoted: any, options?: any): Promise<any>;
 export declare function sendPtv(sock: any, jid: string, media: any, quoted: any, options?: any): Promise<any>;
 export declare function copyNForward(sock: any, jid: string, msg: any, forceForward?: boolean, options?: any): Promise<any>;

@@ -2,6 +2,8 @@ import * as text from "./text.js";
 import { texted, status } from "./core.js";
 import { engine } from "./discord.js";
 
+const EPHEMERAL_FLAG = 1 << 6; // discord.js MessageFlags.Ephemeral
+
 export interface DefineUser {
   id: string;
   name: string;
@@ -490,7 +492,10 @@ export function defineBot(m: BotDefineInput = {}, host: BotHost = {}): Record<st
         reply: (content: unknown, extra: any = {}) =>
           new Promise<void>((resolve) => {
             try {
-              const result = interaction.reply({ content, flags: extra.ephemeral ? 64 : undefined });
+              const result = interaction.reply({
+                content,
+                flags: extra.ephemeral ? EPHEMERAL_FLAG : undefined
+              });
               (result && typeof (result as any).then === "function" ? result : Promise.resolve())
                 .then(resolve)
                 .catch(() => resolve());

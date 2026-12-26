@@ -1577,6 +1577,7 @@ the JSON driver, incremental saves assume a single writer per store/table.
 | Helper | Function |
 |---|---|
 | `auth.createAuthState(url, name)` | `{ state, saveCreds }` on any DB |
+| `auth.createFolderAuthState(folder)` | `{ state, saveCreds }` in Baileys' multi-file JSON layout (used by `session_dir` folders) |
 | `auth.authUrl(protocol, target)` | build a DB URL from parts |
 
 ```javascript

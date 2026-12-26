@@ -173,12 +173,13 @@ export async function typing(target: any): Promise<unknown> {
 
 export async function thinking(interaction: any, ephemeral?: boolean): Promise<unknown> {
   if (!ephemeral) return interaction.deferReply({});
+  let flags = 1 << 6; // MessageFlags.Ephemeral
   try {
     const b = engine();
-    const flags = b && b.MessageFlags ? b.MessageFlags.Ephemeral : undefined;
-    if (flags !== undefined) return interaction.deferReply({ flags });
+    const flag = b && b.MessageFlags ? b.MessageFlags.Ephemeral : undefined;
+    if (typeof flag === "number") flags = flag;
   } catch {}
-  return interaction.deferReply({ ephemeral: true });
+  return interaction.deferReply({ flags });
 }
 
 export async function editReply(target: any, content: unknown): Promise<unknown> {

@@ -35,9 +35,14 @@ function stickerMeta(): { packname: string; author: string } {
   };
 }
 
-async function fetchBuf(url: string): Promise<Buffer> {
+function proxyOf(sock: any): { proxy?: string } {
+  const raw = sock?.proxy ?? sock?.agent?.proxy?.href ?? sock?.agent?.proxy;
+  return typeof raw === "string" && raw ? { proxy: raw } : {};
+}
+
+async function fetchBuf(url: string, sock?: any): Promise<Buffer> {
   try {
-    const res = await proxyFetch(url);
+    const res = await proxyFetch(url, proxyOf(sock));
     if (!res.ok) return Buffer.alloc(0);
     return Buffer.from(await res.arrayBuffer());
   } catch {
@@ -49,13 +54,13 @@ async function thumbOf(sock: any, source: any): Promise<any> {
   try {
     if (!source) return null;
     if (sock && typeof sock.resize === "function") return await sock.resize(source, 300, 300);
-    return await sdkResize(source, 300, 300);
+    return await sdkResize(source, 300, 300, proxyOf(sock));
   } catch {
     return null;
   }
 }
 
-async function mediaBuf(input: any): Promise<Buffer> {
+async function mediaBuf(input: any, sock?: any): Promise<Buffer> {
   if (Buffer.isBuffer(input)) return input;
   if (typeof input === "string" && new RegExp("^data:.*?/.*?;base64,", "i").test(input)) {
     try {
@@ -64,7 +69,7 @@ async function mediaBuf(input: any): Promise<Buffer> {
       return Buffer.alloc(0);
     }
   }
-  if (typeof input === "string" && isUrl(input)) return await fetchBuf(input);
+  if (typeof input === "string" && isUrl(input)) return await fetchBuf(input, sock);
   if (typeof input === "string") {
     try {
       if (fs.existsSync(input)) return fs.readFileSync(input);
@@ -144,7 +149,7 @@ export async function sendMessageVerify(
   options: any = {},
   useAdReply = false,
   extra: any = {},
-  ephemeral: any = {}
+  sendOptions: any = {}
 ): Promise<any> {
   let jpegThumb: any = null;
   try {
@@ -212,7 +217,7 @@ export async function sendMessageVerify(
     },
     {
       quoted: quotedFake,
-      ...ephemeral
+      ...sendOptions
     }
   );
 }
@@ -388,9 +393,9 @@ export async function sendVideoAsSticker(
   pathData: any,
   quoted: any,
   options: any = {},
-  ephemeral: any = {}
+  sendOptions: any = {}
 ): Promise<any> {
-  const buff = await mediaBuf(pathData);
+  const buff = await mediaBuf(pathData, sock);
   if (!buff || buff.length === 0) throw new Error("Invalid media for sendVideoAsSticker");
   const meta = stickerMeta();
   const buffer = await sticker(buff, {
@@ -402,7 +407,7 @@ export async function sendVideoAsSticker(
   delete sendOpts.packname;
   delete sendOpts.author;
   delete sendOpts.categories;
-  await sock.sendMessage(jid, { sticker: buffer, ...sendOpts }, { quoted, ...ephemeral });
+  await sock.sendMessage(jid, { sticker: buffer, ...sendOpts }, { quoted, ...sendOptions });
   return buffer;
 }
 
@@ -412,7 +417,7 @@ export async function sendContact(
   data: any,
   quoted: any,
   options: any = {},
-  ephemeral: any = {}
+  sendOptions: any = {}
 ): Promise<any> {
   const normalizeContact = (c: any) =>
     Array.isArray(c)
@@ -477,7 +482,7 @@ export async function sendContact(
     try {
       const ppUrl = await sock.profilePictureUrl(njid, "image").catch(() => null);
       if (ppUrl) {
-        const imgBuf = await fetchBuf(ppUrl);
+        const imgBuf = await fetchBuf(ppUrl, sock);
         if (imgBuf && imgBuf.length > 0) {
           vcard = vcard.replace("END:VCARD", "PHOTO;BASE64:" + imgBuf.toString("base64") + "\nEND:VCARD");
         }
@@ -504,7 +509,7 @@ export async function sendContact(
     },
     {
       quoted,
-      ...ephemeral
+      ...sendOptions
     }
   );
 }
@@ -551,7 +556,7 @@ export async function sendPtv(
   quoted: any,
   options: any = {}
 ): Promise<any> {
-  const buffer = await mediaBuf(media);
+  const buffer = await mediaBuf(media, sock);
   return await sock.sendMessage(jid, { video: buffer, ptv: true, ...options }, { quoted });
 }
 
@@ -646,7 +651,7 @@ export async function groupStatus(sock: any, jid: string, content: any, options:
     const caption = content.caption || "";
     let buffer: Buffer;
     if (Buffer.isBuffer(media)) buffer = media;
-    else if (isUrl(media)) buffer = await fetchBuf(media);
+    else if (isUrl(media)) buffer = await fetchBuf(media, sock);
     else {
       try {
         buffer = fs.existsSync(media) ? fs.readFileSync(media) : Buffer.alloc(0);

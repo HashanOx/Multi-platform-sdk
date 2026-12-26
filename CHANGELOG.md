@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `auth.createFolderAuthState(folder)`: folder-backed Baileys auth state in the
+  same multi-file JSON layout as existing `session_dir` folders (`creds.json`
+  plus one file per key, atomic `.tmp`/`.bak` writes and corruption errors),
+  without Baileys' deprecated `useMultiFileAuthState()`.
+
 - **Incremental database saves**: `Database` drivers for SQLite, MongoDB,
   Redis, MySQL and PostgreSQL now track the last persisted snapshot and write
   only changed keys plus removed keys (upserts/deletes) after a `fetch()`
@@ -143,6 +148,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Deprecated/legacy API cleanup**:
+  - WhatsApp `Connection` now calls the named `makeWASocket` export (falling
+    back to the default export on older Baileys) and loads folder sessions
+    through `createFolderAuthState()` instead of the deprecated
+    `useMultiFileAuthState`; the dead `makeInMemoryStore` branch was removed
+    (Baileys no longer exports it) while existing `session_dir` folders remain
+    compatible.
+  - `discord.thinking()` and legacy Discord reply wrappers use
+    `flags: MessageFlags.Ephemeral` (or its numeric value) instead of the
+    deprecated `ephemeral: true` option.
+  - `telegram.fetchFile()` now builds the file URL from `file_path` + API token
+    when `@grammyjs/files` is not hydrated, and fetches through `proxyFetch()`;
+    legacy `Platform.startTelegram()` uses grammY's `baseFetchConfig.agent`
+    instead of a custom `baseFetch`.
+  - v1 WhatsApp senders pass the socket's configured `proxy` to media,
+    thumbnail and contact-photo fetches, and rename their legacy `ephemeral`
+    options-bag parameter to `sendOptions` (same positional behaviour).
+  - `buttons.sendTelegram()` uses Telegram HTML parse mode with escaped text
+    instead of legacy Markdown.
 - Upgraded `@whiskeysockets/baileys` from `v7.0.0-rc14` to `7.3.0`. The release
   includes the pairing-code fixes (waiting for the `companion_hello` reply,
   checking the `primary_hello` notification stage, fixing the pairing nonce and

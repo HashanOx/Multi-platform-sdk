@@ -30,9 +30,13 @@ function stickerMeta() {
         author: g.settings?.media?.sticker?.author || "Bot"
     };
 }
-async function fetchBuf(url) {
+function proxyOf(sock) {
+    const raw = sock?.proxy ?? sock?.agent?.proxy?.href ?? sock?.agent?.proxy;
+    return typeof raw === "string" && raw ? { proxy: raw } : {};
+}
+async function fetchBuf(url, sock) {
     try {
-        const res = await proxyFetch(url);
+        const res = await proxyFetch(url, proxyOf(sock));
         if (!res.ok)
             return Buffer.alloc(0);
         return Buffer.from(await res.arrayBuffer());
@@ -47,13 +51,13 @@ async function thumbOf(sock, source) {
             return null;
         if (sock && typeof sock.resize === "function")
             return await sock.resize(source, 300, 300);
-        return await sdkResize(source, 300, 300);
+        return await sdkResize(source, 300, 300, proxyOf(sock));
     }
     catch {
         return null;
     }
 }
-async function mediaBuf(input) {
+async function mediaBuf(input, sock) {
     if (Buffer.isBuffer(input))
         return input;
     if (typeof input === "string" && new RegExp("^data:.*?/.*?;base64,", "i").test(input)) {
@@ -65,7 +69,7 @@ async function mediaBuf(input) {
         }
     }
     if (typeof input === "string" && isUrl(input))
-        return await fetchBuf(input);
+        return await fetchBuf(input, sock);
     if (typeof input === "string") {
         try {
             if (fs.existsSync(input))
@@ -122,7 +126,7 @@ export async function sendMessageModify(sock, jid, text, msg, options = {}) {
     };
     return await sock.sendMessage(jid, messageOptions, { quoted: msg });
 }
-export async function sendMessageVerify(sock, jid, text, fakeName = "© Akano-Bot", options = {}, useAdReply = false, extra = {}, ephemeral = {}) {
+export async function sendMessageVerify(sock, jid, text, fakeName = "© Akano-Bot", options = {}, useAdReply = false, extra = {}, sendOptions = {}) {
     let jpegThumb = null;
     try {
         if (options && options.thumbnail)
@@ -182,7 +186,7 @@ export async function sendMessageVerify(sock, jid, text, fakeName = "© Akano-Bo
         ...options
     }, {
         quoted: quotedFake,
-        ...ephemeral
+        ...sendOptions
     });
 }
 export async function sendMessageModifyV2(sock, jid, text, fakeTitle, options = {}, extra = {}) {
@@ -321,8 +325,8 @@ export async function sndAlb(sock, jid, medias, options = {}) {
 }
 export { sndAlb as sendAlbumMessage };
 export { sndAlb as sendAlbum };
-export async function sendVideoAsSticker(sock, jid, pathData, quoted, options = {}, ephemeral = {}) {
-    const buff = await mediaBuf(pathData);
+export async function sendVideoAsSticker(sock, jid, pathData, quoted, options = {}, sendOptions = {}) {
+    const buff = await mediaBuf(pathData, sock);
     if (!buff || buff.length === 0)
         throw new Error("Invalid media for sendVideoAsSticker");
     const meta = stickerMeta();
@@ -335,10 +339,10 @@ export async function sendVideoAsSticker(sock, jid, pathData, quoted, options = 
     delete sendOpts.packname;
     delete sendOpts.author;
     delete sendOpts.categories;
-    await sock.sendMessage(jid, { sticker: buffer, ...sendOpts }, { quoted, ...ephemeral });
+    await sock.sendMessage(jid, { sticker: buffer, ...sendOpts }, { quoted, ...sendOptions });
     return buffer;
 }
-export async function sendContact(sock, jid, data, quoted, options = {}, ephemeral = {}) {
+export async function sendContact(sock, jid, data, quoted, options = {}, sendOptions = {}) {
     const normalizeContact = (c) => Array.isArray(c)
         ? c
         : [c?.number || c?.phone || c?.id, c?.name || c?.displayName, c?.about || c?.status || ""];
@@ -408,7 +412,7 @@ export async function sendContact(sock, jid, data, quoted, options = {}, ephemer
         try {
             const ppUrl = await sock.profilePictureUrl(njid, "image").catch(() => null);
             if (ppUrl) {
-                const imgBuf = await fetchBuf(ppUrl);
+                const imgBuf = await fetchBuf(ppUrl, sock);
                 if (imgBuf && imgBuf.length > 0) {
                     vcard = vcard.replace("END:VCARD", "PHOTO;BASE64:" + imgBuf.toString("base64") + "\nEND:VCARD");
                 }
@@ -431,7 +435,7 @@ export async function sendContact(sock, jid, data, quoted, options = {}, ephemer
         }
     }, {
         quoted,
-        ...ephemeral
+        ...sendOptions
     });
 }
 export async function pollResult(sock, jid, pollData, quoted, options = {}) {
@@ -464,7 +468,7 @@ export async function pollResult(sock, jid, pollData, quoted, options = {}) {
     }
 }
 export async function sendPtv(sock, jid, media, quoted, options = {}) {
-    const buffer = await mediaBuf(media);
+    const buffer = await mediaBuf(media, sock);
     return await sock.sendMessage(jid, { video: buffer, ptv: true, ...options }, { quoted });
 }
 export async function copyNForward(sock, jid, msg, forceForward = false, options = {}) {
@@ -548,7 +552,7 @@ export async function groupStatus(sock, jid, content, options = {}) {
         if (Buffer.isBuffer(media))
             buffer = media;
         else if (isUrl(media))
-            buffer = await fetchBuf(media);
+            buffer = await fetchBuf(media, sock);
         else {
             try {
                 buffer = fs.existsSync(media) ? fs.readFileSync(media) : Buffer.alloc(0);
