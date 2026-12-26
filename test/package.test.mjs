@@ -109,6 +109,8 @@ describe("package integrity", () => {
       "eslint.config.mjs",
       ".github/workflows/ci.yml",
       ".github/workflows/publish.yml",
+      ".github/workflows/codeql.yml",
+      ".github/workflows/dependency-review.yml",
       ".github/dependabot.yml"
     ]) {
       assert.ok(fs.existsSync(file), `missing ${file}`);

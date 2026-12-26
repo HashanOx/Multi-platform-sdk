@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repository secret is configured it publishes with a temporary `.npmrc`
   (token never passed on the command line), otherwise it falls back to npm
   trusted publishing (GitHub OIDC).
+- Added CodeQL code scanning (JavaScript/TypeScript, on push/PR/weekly/manual)
+  and Dependency Review workflows (blocks PRs introducing high-severity
+  vulnerabilities).
 
 ### Fixed
 

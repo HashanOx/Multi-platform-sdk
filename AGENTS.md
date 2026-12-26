@@ -200,3 +200,8 @@ TypeScript SDK; build: `npm run build`; tests: `node --test "test/*.test.mjs"` a
 - Network: `fetchWithRetry` added to `common/proxy` (timeouts/retries/Retry-After); `proxyFetch`/`fetchViaProxy` default 30s timeout; Discord webhook/attachment fetches, Telegram downloads and v1 sender fetches use retries/timeouts.
 - Package: removed unused `moment`/`moment-timezone`; moved `@types/node` to devDependencies; coverage gate now includes `dist/cjs/lib/**`; package test asserts clean runtime deps and lib coverage include.
 - Tests: new `test/hardening.test.mjs` (9) + proxy retry/timeout tests + updated Discord fixture tests; 444 tests pass; verify EXIT 0 (coverage 89.22 lines / 74.20 branches / 82.85 funcs); `npm pack --dry-run` 426 files; `npm audit --omit=dev` 0 vulnerabilities.
+
+## CI security workflows
+- Added `.github/workflows/codeql.yml` (CodeQL v4, javascript-typescript build-mode none; push/PR main, weekly schedule, manual dispatch; security-events write) and `.github/workflows/dependency-review.yml` (actions/dependency-review-action v5.0.1 on PRs to main, fails on high severity).
+- Publish workflow now prefers `NPM_TOKEN` repo secret via temporary 0600 npmrc and falls back to OIDC trusted publishing.
+- package test asserts both new workflow files exist; README/CONTRIBUTING/CHANGELOG updated.

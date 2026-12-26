@@ -2379,7 +2379,9 @@ check, typecheck, build and tests on Node 22 and 24, plus the coverage gate on
 Node 22. Releases are tag-driven (`v*`) via
 [`.github/workflows/publish.yml`](./.github/workflows/publish.yml), which
 publishes with the `NPM_TOKEN` repository secret when configured or falls back
-to npm trusted publishing (OIDC). Dependabot watches npm and GitHub Actions. See
+to npm trusted publishing (OIDC). CodeQL scanning runs on pushes, pull requests
+and weekly, and Dependency Review checks dependency changes on pull requests.
+Dependabot watches npm and GitHub Actions. See
 [CHANGELOG.md](./CHANGELOG.md) for release history and
 [SECURITY.md](./SECURITY.md) for vulnerability reporting and security notes.
 
