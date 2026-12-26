@@ -138,9 +138,41 @@ export function normalizeSelects(selects) {
     return out;
 }
 const SELECT_CALLBACK_PREFIX = "__s:";
-/** Encode a select option into a compact platform callback id. */
+const SELECT_CALLBACK_MAX = 64;
+/** `encodeURIComponent` that stays within `maxLen` without splitting an escape or character. */
+function encodeWithin(text, maxLen) {
+    const full = encodeURIComponent(text);
+    if (full.length <= maxLen)
+        return full;
+    if (maxLen <= 0)
+        return "";
+    let out = "";
+    for (const ch of text) {
+        const enc = encodeURIComponent(ch);
+        if (out.length + enc.length > maxLen)
+            break;
+        out += enc;
+    }
+    return out;
+}
+/**
+ * Encode a select option into a compact platform callback id (≤ 64 bytes of
+ * encoded data). Long ids/values are truncated at a character boundary so the
+ * result always decodes instead of cutting an escape sequence in half.
+ */
 export function encodeSelectCallback(selectId, value) {
-    return (SELECT_CALLBACK_PREFIX + encodeURIComponent(selectId) + ":" + encodeURIComponent(value)).slice(0, 64);
+    const idText = String(selectId ?? "");
+    const valText = String(value ?? "");
+    const budget = SELECT_CALLBACK_MAX - SELECT_CALLBACK_PREFIX.length - 1;
+    const idFull = encodeURIComponent(idText);
+    const valFull = encodeURIComponent(valText);
+    if (idFull.length + valFull.length <= budget) {
+        return SELECT_CALLBACK_PREFIX + idFull + ":" + valFull;
+    }
+    // Split the budget, keeping at least half of it for the value when the id is long.
+    const id = encodeWithin(idText, Math.min(idFull.length, Math.floor(budget / 2)));
+    const val = encodeWithin(valText, Math.max(0, budget - id.length));
+    return SELECT_CALLBACK_PREFIX + id + ":" + val;
 }
 /** Decode a callback id produced by `encodeSelectCallback`. */
 export function parseSelectCallback(data) {

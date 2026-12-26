@@ -116,7 +116,8 @@ export class AkanoBot extends EventEmitter {
             "stopped",
             "started",
             "reconnect",
-            "message_update"
+            "message_update",
+            "storage:error"
         ]) {
             this.session.on(evt, (data) => {
                 if (evt === "error" || evt === "failed") {

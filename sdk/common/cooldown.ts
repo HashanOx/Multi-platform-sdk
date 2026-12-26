@@ -18,24 +18,48 @@ export interface SpamRecord {
 export class Cooldown {
   private cooldowns = new Map<string, number>();
   private ms: number;
+  private writes = 0;
 
   constructor(ms = 5000) {
     this.ms = ms;
   }
 
   get(userId: string, command: string): number {
-    const cd = this.cooldowns.get(`${userId}:${command}`);
+    const key = `${userId}:${command}`;
+    const cd = this.cooldowns.get(key);
     if (!cd) return 0;
     const remaining = cd - Date.now();
-    return remaining > 0 ? remaining : 0;
+    if (remaining > 0) return remaining;
+    this.cooldowns.delete(key);
+    return 0;
   }
 
   set(userId: string, command: string, ms?: number): void {
     this.cooldowns.set(`${userId}:${command}`, Date.now() + (ms || this.ms));
+    // Expired entries for users who never send another command would otherwise
+    // stay in the map forever; prune periodically as entries are written.
+    if (++this.writes % 256 === 0) this.prune();
   }
 
   has(userId: string, command: string): boolean {
     return this.get(userId, command) > 0;
+  }
+
+  /** Remove expired entries. Returns the number removed. */
+  prune(now = Date.now()): number {
+    let removed = 0;
+    for (const [key, expires] of this.cooldowns) {
+      if (expires <= now) {
+        this.cooldowns.delete(key);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  /** Number of entries currently tracked (live and expired). */
+  get size(): number {
+    return this.cooldowns.size;
   }
 }
 

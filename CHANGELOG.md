@@ -64,6 +64,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Silent failures**:
+  - `SessionManager` error events were lost (and `onEvent` was skipped) when no
+    `error` listener was attached, because `EventEmitter` throws on unhandled
+    `error` events; `emitSession` now guards the emit and always notifies
+    `onEvent`. `session.json` read/write failures are reported as `storage:error`
+    session events (forwarded by bots as `session:storage:error`).
+  - `scheduler`: a handler throwing synchronously could escape as an uncaught
+    exception and async rejections were swallowed. Failures are now caught
+    (including sync throws) and reported via the new per-job `onError` option,
+    `scheduler.setErrorHandler(fn)`, or stderr logging by default.
+  - `BroadcastEngine` opt-out/checkpoint read/write failures were swallowed;
+    they now emit `storage:error`, call the new `onStorageError` option and
+    `logger.warn`, while the broadcast still completes.
+- `Cooldown` now removes expired entries (on read and periodically as entries
+  are written) instead of growing the map forever in long-running bots.
+- `encodeSelectCallback` truncates long ids/values at character boundaries
+  within 64 bytes so callback data always decodes (previously a mid-escape cut
+  made `parseSelectCallback` return `null` and dropped the selection).
+- `kindOf()` derives the media type from the URL pathname only, ignoring dots
+  in hosts and query strings (`pic.jpg?token=a.b` is now `image`).
+- `getPermission()` falls back to the bare user id when looking up `db.users`,
+  matching how owner/admin lists are normalized.
 - `SessionStatus` transitions now allow `offline -> reconnecting` so adapters
   that report offline before reconnecting (e.g. Discord shard events) reflect
   the real state.

@@ -3,6 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.setErrorHandler = setErrorHandler;
 exports.registerHandler = registerHandler;
 exports.attachStore = attachStore;
 exports.detachStore = detachStore;
@@ -19,7 +20,31 @@ const store_js_1 = require("./store.js");
 const jobs = new Map();
 const handlers = new Map();
 let store = null;
+let errorHandler = null;
 const JOB_PREFIX = "job:";
+/**
+ * Default reporter for job failures when no per-job `onError` is given.
+ * Without one, failures are logged to stderr instead of being swallowed.
+ * Pass `null` to restore the default logging behavior.
+ */
+function setErrorHandler(fn) {
+    errorHandler = typeof fn === "function" ? fn : null;
+}
+function reportJobError(error, name, opts) {
+    const handler = opts.onError || errorHandler;
+    if (handler) {
+        try {
+            handler(error, name);
+            return;
+        }
+        catch { }
+    }
+    try {
+        const detail = error instanceof Error ? error.stack || error.message : String(error);
+        console.error(`[SDK] schedule "${name}" failed: ${detail}`);
+    }
+    catch { }
+}
 /** Register a named handler so persisted schedules can be restored after a restart. */
 function registerHandler(name, fn) {
     const id = String(name);
@@ -51,7 +76,11 @@ function schedule(name, expr, fn, opts = {}) {
     const replacingLiveJob = jobs.has(id);
     stop(id, { persist: false });
     const job = node_cron_1.default.schedule(expr, () => {
-        void Promise.resolve(handler()).catch(() => { });
+        // `Promise.resolve().then(handler)` also catches synchronous throws from
+        // the handler; failures are reported instead of silently swallowed.
+        void Promise.resolve()
+            .then(() => handler())
+            .catch((error) => reportJobError(error, id, opts));
     }, opts.timezone ? { timezone: opts.timezone } : undefined);
     jobs.set(id, job);
     handlers.set(id, handler);

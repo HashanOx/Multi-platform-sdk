@@ -140,7 +140,11 @@ export interface NormalizedContent {
 }
 /** Normalize a single select or an array of selects. */
 export declare function normalizeSelects(selects: UnifiedContent["selects"]): NormalizedSelect[];
-/** Encode a select option into a compact platform callback id. */
+/**
+ * Encode a select option into a compact platform callback id (≤ 64 bytes of
+ * encoded data). Long ids/values are truncated at a character boundary so the
+ * result always decodes instead of cutting an escape sequence in half.
+ */
 export declare function encodeSelectCallback(selectId: string, value: string): string;
 /** Decode a callback id produced by `encodeSelectCallback`. */
 export declare function parseSelectCallback(data: string): {

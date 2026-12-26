@@ -154,3 +154,13 @@ TypeScript SDK; build: `npm run build`; tests: `node --test "test/*.test.mjs"` a
 - `sdk/adapters/telegram.ts` — `TelegramAdapter` stores `opts.proxy`, passes `getProxyAgent("https://api.telegram.org", ...)` into grammY `client.baseFetchConfig.agent`, and `downloadFile()` uses `fetchViaProxy()` only when a proxy agent resolves (plain `fetch` otherwise).
 - Discord connections intentionally not proxied (discord.js gateway/REST own agents); documented in README Limitations.
 - Tests: new `test/proxy.test.mjs` (14 tests): helper/env/NO_PROXY/IPv6/port edge cases, lazy loading probe, `fetchViaProxy` + `proxyFetch` against a local HTTP CONNECT proxy (redirects, 404, maxRedirects, NO_PROXY), Telegram grammY config + download routing, WhatsApp Connection `agent`/`fetchAgent` wiring with a stubbed Baileys, adapter -> Connection forwarding, session.json persistence + recover.
+
+## Silent-error audit pass
+- `sdk/session-manager.ts` — `emitSession()` guarded `emit("error")` with `listenerCount` so unhandled error events no longer throw/skip `onEvent`; `saveMeta()` failures emit `storage:error` (bot forwarding list includes it); `emitSession` calls `onEvent` in its own try/catch.
+- `sdk/scheduler.ts` — `Promise.resolve().then(handler).catch(reportJobError)` catches sync throws + rejections; `ScheduleOptions.onError`, new `setErrorHandler(fn)` module default, stderr fallback. Exported `ScheduleOptions` type from root.
+- `sdk/common/cooldown.ts` — `get()` deletes expired keys, `set()` prunes every 256 writes, `prune(now)` + `size` getter.
+- `sdk/content.ts` — `encodeSelectCallback()` keeps ≤64 bytes via `encodeWithin()` (character-boundary truncation, budget split between id/value) so escapes/UTF-8 never split.
+- `sdk/broadcast.ts` — opt-out/checkpoint load+save failures call `storageError()` → emits `storage:error`, `logger.warn`, new `BroadcastOptions.onStorageError`; corrupt `loadCheckpoint` only errors when `resume` is set.
+- `sdk/whatsapp.ts kindOf()` — URL pathname-only extension detection; `sdk/common/permission.ts getPermission()` falls back to bare id in `db.users`.
+- Tests: `test/silent-errors.test.mjs` (13 tests). README/CHANGELOG updated.
+- Not fixed (reported): `sdk/webhook.ts` route regex ignores `basePath`; Discord webhook reply `patchOriginal`/`followUp` swallow non-2xx; `sdk/common/permission.ts` `Notifier` 1s timer not unref'd.

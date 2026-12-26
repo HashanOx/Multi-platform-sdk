@@ -115,11 +115,15 @@ async function sendAd(sock, chat, text, ad, quoted) {
     }, quoted);
 }
 function kindOf(name) {
-    const ext = String(name || "")
-        .split(".")
-        .pop()
-        ?.toLowerCase()
-        .split("?")[0] || "";
+    let path = String(name || "").split(/[?#]/)[0];
+    // For URLs only the pathname extension matters (dots can appear in hosts/queries).
+    if (/^https?:\/\//i.test(path)) {
+        try {
+            path = new URL(path).pathname;
+        }
+        catch { }
+    }
+    const ext = path.includes(".") ? path.split(".").pop().toLowerCase() : "";
     if (["jpg", "jpeg", "png", "gif", "webp"].includes(ext))
         return "image";
     if (["mp4", "mov", "mkv", "webm", "3gp"].includes(ext))

@@ -35,6 +35,7 @@ export declare class SessionManager extends EventEmitter {
     private loadAdapter;
     private createAdapter;
     private saveMeta;
+    private reportStorageError;
     private readMeta;
     private lockFilePath;
     private isPidAlive;

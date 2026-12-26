@@ -5,11 +5,19 @@ export interface ScheduleOptions {
     timezone?: string;
     /** Persist this job's schedule (requires an attached store; default true). */
     persist?: boolean;
+    /** Called when the job handler throws or rejects (default: {@link setErrorHandler}). */
+    onError?: (error: unknown, name: string) => void;
 }
 export interface SchedulerRestoreResult {
     restored: string[];
     missing: string[];
 }
+/**
+ * Default reporter for job failures when no per-job `onError` is given.
+ * Without one, failures are logged to stderr instead of being swallowed.
+ * Pass `null` to restore the default logging behavior.
+ */
+export declare function setErrorHandler(fn: ((error: unknown, name: string) => void) | null): void;
 /** Register a named handler so persisted schedules can be restored after a restart. */
 export declare function registerHandler(name: string, fn: () => void | Promise<unknown>): () => void;
 export declare function attachStore(target: PersistentStore): void;

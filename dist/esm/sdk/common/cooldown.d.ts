@@ -16,10 +16,15 @@ export interface SpamRecord {
 export declare class Cooldown {
     private cooldowns;
     private ms;
+    private writes;
     constructor(ms?: number);
     get(userId: string, command: string): number;
     set(userId: string, command: string, ms?: number): void;
     has(userId: string, command: string): boolean;
+    /** Remove expired entries. Returns the number removed. */
+    prune(now?: number): number;
+    /** Number of entries currently tracked (live and expired). */
+    get size(): number;
 }
 export declare class SpamDetection {
     private records;

@@ -241,7 +241,7 @@ export type { EncryptionSetting } from "./crypto.js";
 export * as wizard from "./wizard.js";
 export type { WizardState } from "./wizard.js";
 export * as scheduler from "./scheduler.js";
-export type { SchedulerRestoreResult, CreateSchedulerOptions } from "./scheduler.js";
+export type { ScheduleOptions, SchedulerRestoreResult, CreateSchedulerOptions } from "./scheduler.js";
 
 // ---------------------------------------------------------------------------
 // Modern equivalents for v1 utilities (flat + namespace exports)

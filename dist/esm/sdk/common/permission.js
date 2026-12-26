@@ -46,7 +46,8 @@ export function getPermission(sender, opts = {}) {
         return "premium";
     if (normList(opts.admins).map(bareId).includes(num))
         return "admin";
-    const rec = opts.db && opts.db.users ? opts.db.users[String(sender)] : undefined;
+    const users = opts.db && opts.db.users;
+    const rec = users ? users[String(sender)] || users[num] : undefined;
     if (rec && rec.premium)
         return "premium";
     if (rec && rec.admin)

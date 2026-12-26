@@ -469,6 +469,10 @@ During `shutdown()` (or `drain()`), in-flight command dispatches are allowed to
 finish (replies still go out before sessions stop) up to `shutdownTimeoutMs`
 (default `5000`).
 
+Session `session.json` read/write failures are reported as `storage:error`
+session events (forwarded by the bot as `session:storage:error`) instead of
+being ignored.
+
 ## Unified Actions & Markdown
 
 Every normalized incoming message — and every command context — has the same
@@ -1898,6 +1902,10 @@ console.log(result.sent, result.failed, result.skipped)
   `render: (recipient) => ({ image, caption: "Hi " + recipient.name })`) for
   media/button broadcasts — see [Unified rich content](#unified-rich-content).
   String templates still work: `"Hi {name}"`, `{chatId}`, `{platform}`, `{key}`.
+- **Storage errors**: unreadable or unwritable opt-out/checkpoint files emit
+  `storage:error`, call the `onStorageError(error, { kind, action, file })`
+  option and `logger.warn` instead of failing silently; the broadcast still
+  completes.
 
 ```javascript
 const result = await broadcast.broadcast(recipients, "Hi {name}!", {
@@ -2131,6 +2139,10 @@ Persisted jobs whose handler is not registered are reported in `missing` and
 kept in the store so you can register the handler and restore later. Module
 helpers (`attachStore`, `detachStore`, `useStore`, `restore`, `persisted`,
 `list`, `stopAll`) are exported for manual control.
+
+Job failures (including synchronous throws) are never silently dropped: pass
+`onError: (error, name) => ...` to `schedule()`, or a module-wide reporter with
+`scheduler.setErrorHandler(fn)`. Without one, failures are logged to stderr.
 
 ## Observability & Health
 

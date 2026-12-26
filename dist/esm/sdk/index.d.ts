@@ -41,7 +41,7 @@ export type { EncryptionSetting } from "./crypto.js";
 export * as wizard from "./wizard.js";
 export type { WizardState } from "./wizard.js";
 export * as scheduler from "./scheduler.js";
-export type { SchedulerRestoreResult, CreateSchedulerOptions } from "./scheduler.js";
+export type { ScheduleOptions, SchedulerRestoreResult, CreateSchedulerOptions } from "./scheduler.js";
 export * from "./core.js";
 export * as core from "./core.js";
 export * from "./text.js";

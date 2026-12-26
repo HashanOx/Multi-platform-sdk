@@ -92,6 +92,11 @@ export interface BroadcastOptions {
   jobId?: string;
   /** Optional structured logger. */
   logger?: Logger;
+  /** Called when an opt-out or checkpoint file cannot be read or written. */
+  onStorageError?: (
+    error: unknown,
+    info: { kind: "optout" | "checkpoint"; action: "load" | "save"; file: string }
+  ) => void;
 }
 
 /** Anything bot-shaped: `AkanoBot`, or a stub with `getSession` / `listSessions`. */
@@ -196,13 +201,40 @@ export class BroadcastEngine extends EventEmitter {
     if (this.opts.optOutFile) this.loadOptOuts(this.opts.optOutFile);
   }
 
-  private loadOptOuts(file: string): void {
+  private storageError(
+    kind: "optout" | "checkpoint",
+    action: "load" | "save",
+    file: string,
+    error: unknown
+  ): void {
+    const detail = String((error as Error)?.message || error);
     try {
-      const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (Array.isArray(raw)) {
-        for (const key of raw) if (typeof key === "string" && key) this.optOuts.add(key);
-      }
+      this.opts.logger?.warn?.("broadcast storage error", { kind, action, file, error: detail });
     } catch {}
+    try {
+      this.opts.onStorageError?.(error, { kind, action, file });
+    } catch {}
+    try {
+      this.emit("storage:error", { kind, action, file, error: detail });
+    } catch {}
+  }
+
+  private loadOptOuts(file: string): void {
+    let raw: string;
+    try {
+      raw = fs.readFileSync(file, "utf8");
+    } catch (error: any) {
+      if (error && error.code === "ENOENT") return;
+      this.storageError("optout", "load", file, error);
+      return;
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) throw new Error("opt-out file must contain a JSON array");
+      for (const key of parsed) if (typeof key === "string" && key) this.optOuts.add(key);
+    } catch (error) {
+      this.storageError("optout", "load", file, error);
+    }
   }
 
   private saveOptOuts(): void {
@@ -213,7 +245,9 @@ export class BroadcastEngine extends EventEmitter {
       const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify([...this.optOuts], null, 2));
       fs.renameSync(tmp, file);
-    } catch {}
+    } catch (error) {
+      this.storageError("optout", "save", file, error);
+    }
   }
 
   /** Record an opt-out for a chat. Persisted immediately when `optOutFile` is set. */
@@ -313,22 +347,30 @@ export class BroadcastEngine extends EventEmitter {
   }
 
   private loadCheckpoint(file: string, resume: boolean): Checkpoint | null {
+    if (!resume) return null;
+    let raw: string;
     try {
-      if (!fs.existsSync(file)) return null;
-      const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Checkpoint;
+      raw = fs.readFileSync(file, "utf8");
+    } catch (error: any) {
+      if (error && error.code === "ENOENT") return null;
+      this.storageError("checkpoint", "load", file, error);
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(raw) as Checkpoint;
       if (
-        !raw ||
-        typeof raw !== "object" ||
-        Array.isArray(raw) ||
-        !raw.completed ||
-        typeof raw.completed !== "object" ||
-        Array.isArray(raw.completed)
+        !parsed ||
+        typeof parsed !== "object" ||
+        Array.isArray(parsed) ||
+        !parsed.completed ||
+        typeof parsed.completed !== "object" ||
+        Array.isArray(parsed.completed)
       ) {
-        return null;
+        throw new Error("invalid checkpoint file");
       }
-      if (!resume) return null;
-      return raw;
-    } catch {
+      return parsed;
+    } catch (error) {
+      this.storageError("checkpoint", "load", file, error);
       return null;
     }
   }
@@ -342,7 +384,9 @@ export class BroadcastEngine extends EventEmitter {
       const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(cp, null, 2));
       fs.renameSync(tmp, file);
-    } catch {}
+    } catch (error) {
+      this.storageError("checkpoint", "save", file, error);
+    }
     return now;
   }
 
@@ -392,7 +436,9 @@ export class BroadcastEngine extends EventEmitter {
         try {
           fs.mkdirSync(path.dirname(path.resolve(stateFile)), { recursive: true });
           fs.writeFileSync(stateFile, JSON.stringify(checkpoint, null, 2));
-        } catch {}
+        } catch (error) {
+          this.storageError("checkpoint", "save", stateFile, error);
+        }
       }
     }
     let lastCheckpointSave = 0;

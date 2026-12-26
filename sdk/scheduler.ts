@@ -6,6 +6,8 @@ export interface ScheduleOptions {
   timezone?: string;
   /** Persist this job's schedule (requires an attached store; default true). */
   persist?: boolean;
+  /** Called when the job handler throws or rejects (default: {@link setErrorHandler}). */
+  onError?: (error: unknown, name: string) => void;
 }
 
 export interface SchedulerRestoreResult {
@@ -22,7 +24,31 @@ interface PersistedJob {
 const jobs = new Map<string, ReturnType<typeof cron.schedule>>();
 const handlers = new Map<string, () => void | Promise<unknown>>();
 let store: PersistentStore | null = null;
+let errorHandler: ((error: unknown, name: string) => void) | null = null;
 const JOB_PREFIX = "job:";
+
+/**
+ * Default reporter for job failures when no per-job `onError` is given.
+ * Without one, failures are logged to stderr instead of being swallowed.
+ * Pass `null` to restore the default logging behavior.
+ */
+export function setErrorHandler(fn: ((error: unknown, name: string) => void) | null): void {
+  errorHandler = typeof fn === "function" ? fn : null;
+}
+
+function reportJobError(error: unknown, name: string, opts: ScheduleOptions): void {
+  const handler = opts.onError || errorHandler;
+  if (handler) {
+    try {
+      handler(error, name);
+      return;
+    } catch {}
+  }
+  try {
+    const detail = error instanceof Error ? error.stack || error.message : String(error);
+    console.error(`[SDK] schedule "${name}" failed: ${detail}`);
+  } catch {}
+}
 
 /** Register a named handler so persisted schedules can be restored after a restart. */
 export function registerHandler(name: string, fn: () => void | Promise<unknown>): () => void {
@@ -66,7 +92,11 @@ export function schedule(
   const job = cron.schedule(
     expr,
     () => {
-      void Promise.resolve(handler()).catch(() => {});
+      // `Promise.resolve().then(handler)` also catches synchronous throws from
+      // the handler; failures are reported instead of silently swallowed.
+      void Promise.resolve()
+        .then(() => handler())
+        .catch((error) => reportJobError(error, id, opts));
     },
     opts.timezone ? { timezone: opts.timezone } : undefined
   );

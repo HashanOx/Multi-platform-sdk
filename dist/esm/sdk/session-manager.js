@@ -205,14 +205,22 @@ export class SessionManager extends EventEmitter {
             }
             catch { }
         }
-        catch {
+        catch (error) {
             if (tempFile) {
                 try {
                     fs.unlinkSync(tempFile);
                 }
                 catch { }
             }
+            this.reportStorageError(platform, accountId, "write", error);
         }
+    }
+    reportStorageError(platform, accountId, action, error) {
+        this.emitSession(qualifySessionId(platform, accountId), "storage:error", {
+            file: META_FILE,
+            action,
+            error: String(error?.message || error)
+        });
     }
     readMeta(platform, accountId) {
         try {
@@ -458,8 +466,15 @@ export class SessionManager extends EventEmitter {
         return run;
     }
     emitSession(sessionId, evt, data) {
+        const payload = { sessionId, ...data };
         try {
-            this.emit(evt, { sessionId, ...data });
+            // EventEmitter throws on an unhandled "error" event. Only emit when a
+            // listener exists so error events do not get lost (and `onEvent` still runs).
+            if (evt !== "error" || this.listenerCount("error") > 0)
+                this.emit(evt, payload);
+        }
+        catch { }
+        try {
             this.onEvent?.(sessionId, evt, data);
         }
         catch { }

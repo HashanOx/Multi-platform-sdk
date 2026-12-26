@@ -83,6 +83,12 @@ export interface BroadcastOptions {
     jobId?: string;
     /** Optional structured logger. */
     logger?: Logger;
+    /** Called when an opt-out or checkpoint file cannot be read or written. */
+    onStorageError?: (error: unknown, info: {
+        kind: "optout" | "checkpoint";
+        action: "load" | "save";
+        file: string;
+    }) => void;
 }
 /** Anything bot-shaped: `AkanoBot`, or a stub with `getSession` / `listSessions`. */
 export interface BroadcastBotLike {
@@ -105,6 +111,7 @@ export declare class BroadcastEngine extends EventEmitter {
     private readonly opts;
     private optOuts;
     constructor(bot: BroadcastBotLike, opts?: BroadcastOptions);
+    private storageError;
     private loadOptOuts;
     private saveOptOuts;
     /** Record an opt-out for a chat. Persisted immediately when `optOutFile` is set. */
