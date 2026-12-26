@@ -57,6 +57,27 @@ describe("WebhookServer basePath routing", () => {
     assert.deepEqual(seen, ["/hooks/telegram/main"]);
   });
 
+  it("accepts absolute request URLs and matches their pathname", async () => {
+    const { bot, seen } = makeWebhookBot();
+    const server = new WebhookServer(bot, { basePath: "/hooks" });
+    const ok = await server.handleRequest({
+      method: "POST",
+      url: "https://example.test/hooks/telegram/main?x=1",
+      headers: {},
+      body: "{}"
+    });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.url, "/hooks/telegram/main");
+    const outside = await server.handleRequest({
+      method: "POST",
+      url: "https://example.test/other/telegram/main",
+      headers: {},
+      body: "{}"
+    });
+    assert.equal(outside.status, 404);
+    assert.deepEqual(seen, ["/hooks/telegram/main"]);
+  });
+
   it("defaults to /webhooks and supports the root basePath", async () => {
     const { bot, seen } = makeWebhookBot();
     const defaults = new WebhookServer(bot);

@@ -18,9 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a single follow-up snapshot instead of queueing one full save per `set()`.
 - **Telegram auto-retry**: the modern `TelegramAdapter` installs
   `@grammyjs/auto-retry` by default so 429 rate limits and 5xx API responses
-  are retried automatically. New session option `autoRetry: false` disables
-  it; an object is passed through to `autoRetry()` (`maxRetryAttempts`,
-  `maxDelaySeconds`, `rethrowHttpErrors`, `rethrowInternalServerErrors`).
+  are retried automatically, with bounded adapter defaults (3 retries, max 60s
+  wait) so an outage cannot hang API calls forever. New session option
+  `autoRetry: false` disables it; an object overrides the defaults and is
+  passed through to `autoRetry()` (`maxRetryAttempts`, `maxDelaySeconds`,
+  `rethrowHttpErrors`, `rethrowInternalServerErrors`).
 - **Discord proxy support**: `proxy` now covers Discord REST and fetch traffic
   (messages, webhook interaction replies, command sync, attachment downloads)
   through an undici `ProxyAgent` (`common/proxy` gained
@@ -85,7 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `WebhookServer.handleRequest()` now only routes paths under its configured
   `basePath` (default `/webhooks`); paths like `/other/telegram/main` return
-  404 instead of being matched by suffix.
+  404 instead of being matched by suffix. Absolute URLs are reduced to their
+  pathname first, so full-URL requests keep working.
 - Discord interaction replies that receive a non-2xx webhook response now emit
   an `error` event instead of silently returning `undefined` (covers the
   webhook-mode reply/send/edit paths and gateway interaction responses).

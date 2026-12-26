@@ -131,7 +131,14 @@ export class WebhookServer {
     }
     /** Handle a parsed webhook request (no live HTTP server required). */
     async handleRequest(req) {
-        const pathname = String(req.url || "/").split("?")[0];
+        let pathname = String(req.url || "/").split("?")[0];
+        // Accept both path-only and absolute URLs (e.g. from a proxy or framework).
+        if (/^[a-z][a-z0-9+.-]*:\/\//i.test(pathname)) {
+            try {
+                pathname = new URL(pathname).pathname;
+            }
+            catch { }
+        }
         // Only routes under the configured basePath are accepted (default /webhooks).
         const base = this.basePath === "/" ? "" : this.basePath;
         if (base && pathname !== base && !pathname.startsWith(base + "/")) {

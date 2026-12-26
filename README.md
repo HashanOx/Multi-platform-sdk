@@ -415,7 +415,7 @@ from a webhook). `bot.commands.parse(text)` uses the same parser the bot uses.
 | `online` | boolean | Mark online on connect |
 | `presence` | boolean \| object | Presence/activity status |
 | `proxy` | string | Proxy URL for this connection (`http://`, `https://`, or `socks5://` with `socks-proxy-agent`). Applies to WhatsApp (socket, media, previews), Telegram (Bot API, file downloads) and Discord REST/fetch (messages, interactions, command sync, downloads); falls back to `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` and honors `NO_PROXY` |
-| `autoRetry` | boolean \| object | Telegram: retry 429/5xx API responses via `@grammyjs/auto-retry` (default `true`). `false` disables; an object sets `maxRetryAttempts`, `maxDelaySeconds`, etc. |
+| `autoRetry` | boolean \| object | Telegram: retry 429/5xx API responses via `@grammyjs/auto-retry` (default `true`: 3 retries, max 60s wait). `false` disables; an object sets `maxRetryAttempts`, `maxDelaySeconds`, etc. |
 
 Session metadata (`platform`, `accountId`, `token`, `prefix`, `pairing`, ...) is
 saved atomically to `<sessions dir>/<platform>/<accountId>/session.json` (mode
@@ -1569,7 +1569,8 @@ const data = await database.fetch()
 For SQLite, MongoDB, Redis, MySQL and Postgres, `save()` is incremental after a
 `fetch()`: only keys that changed or were removed are written (upserts/deletes)
 instead of replacing the whole store. `PersistentStore` additionally coalesces
-writes made while a save is in flight into a single follow-up snapshot.
+writes made while a save is in flight into a single follow-up snapshot. Like
+the JSON driver, incremental saves assume a single writer per store/table.
 
 ### Auth state on any backend
 

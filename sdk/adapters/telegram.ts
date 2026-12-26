@@ -31,15 +31,21 @@ export interface TelegramWebhookOptions {
 
 /** Options passed to `@grammyjs/auto-retry` for Telegram API calls. */
 export interface TelegramAutoRetryOptions {
-  /** Maximum number of retries per request (default: unlimited). */
+  /** Maximum number of retries per request (adapter default: `3`; grammY's own default is unlimited). */
   maxRetryAttempts?: number;
-  /** Do not wait longer than this many seconds for a retry (default: no limit). */
+  /** Do not wait longer than this many seconds for a retry (adapter default: `60`). */
   maxDelaySeconds?: number;
   /** Rethrow HTTP/network errors instead of retrying them. */
   rethrowHttpErrors?: boolean;
   /** Rethrow 5xx API errors instead of retrying them. */
   rethrowInternalServerErrors?: boolean;
 }
+
+/** Bounded defaults so a Telegram outage cannot hang API calls indefinitely. */
+const DEFAULT_TELEGRAM_AUTO_RETRY: TelegramAutoRetryOptions = {
+  maxRetryAttempts: 3,
+  maxDelaySeconds: 60
+};
 
 const TG_MEDIA_FIELDS: Array<[string, IncomingMediaKind]> = [
   ["video", "video"],
@@ -140,8 +146,8 @@ export class TelegramAdapter extends BaseAdapter {
       try {
         const { autoRetry } = need("@grammyjs/auto-retry");
         if (typeof autoRetry === "function" && bot.api && bot.api.config) {
-          const retryOptions = typeof this.autoRetry === "object" && this.autoRetry ? this.autoRetry : {};
-          bot.api.config.use(autoRetry(retryOptions));
+          const custom = typeof this.autoRetry === "object" && this.autoRetry ? this.autoRetry : {};
+          bot.api.config.use(autoRetry({ ...DEFAULT_TELEGRAM_AUTO_RETRY, ...custom }));
         }
       } catch {}
     }

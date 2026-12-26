@@ -60,6 +60,27 @@ describe("Telegram auto-retry", () => {
     assert.equal(result.result.message_id, 42);
   });
 
+  it("bounds default retries so persistent failures do not hang forever", async () => {
+    const adapter = await makeAdapter();
+    const transformer = adapter.botInstance.api.config.installedTransformers()[0];
+    let calls = 0;
+    const result = await transformer(
+      async () => {
+        calls++;
+        return {
+          ok: false,
+          error_code: 429,
+          description: "Too Many Requests",
+          parameters: { retry_after: 0 }
+        };
+      },
+      "sendMessage",
+      { chat_id: 1, text: "hello" }
+    );
+    assert.equal(result.ok, false);
+    assert.equal(calls, 4, "1 initial attempt + 3 retries by default");
+  });
+
   it("can be disabled with autoRetry: false", async () => {
     const adapter = await makeAdapter({ autoRetry: false });
     assert.equal(adapter.botInstance.api.config.installedTransformers().length, 0);

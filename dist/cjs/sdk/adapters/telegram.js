@@ -10,6 +10,11 @@ const message_js_1 = require("../message.js");
 const actions_js_1 = require("../actions.js");
 const webhook_js_1 = require("../webhook.js");
 const content_js_1 = require("../content.js");
+/** Bounded defaults so a Telegram outage cannot hang API calls indefinitely. */
+const DEFAULT_TELEGRAM_AUTO_RETRY = {
+    maxRetryAttempts: 3,
+    maxDelaySeconds: 60
+};
 const TG_MEDIA_FIELDS = [
     ["video", "video"],
     ["animation", "video"],
@@ -110,8 +115,8 @@ class TelegramAdapter extends base_js_1.BaseAdapter {
             try {
                 const { autoRetry } = (0, loader_js_1.need)("@grammyjs/auto-retry");
                 if (typeof autoRetry === "function" && bot.api && bot.api.config) {
-                    const retryOptions = typeof this.autoRetry === "object" && this.autoRetry ? this.autoRetry : {};
-                    bot.api.config.use(autoRetry(retryOptions));
+                    const custom = typeof this.autoRetry === "object" && this.autoRetry ? this.autoRetry : {};
+                    bot.api.config.use(autoRetry({ ...DEFAULT_TELEGRAM_AUTO_RETRY, ...custom }));
                 }
             }
             catch { }

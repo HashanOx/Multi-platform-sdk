@@ -17,9 +17,9 @@ export interface TelegramWebhookOptions {
 }
 /** Options passed to `@grammyjs/auto-retry` for Telegram API calls. */
 export interface TelegramAutoRetryOptions {
-    /** Maximum number of retries per request (default: unlimited). */
+    /** Maximum number of retries per request (adapter default: `3`; grammY's own default is unlimited). */
     maxRetryAttempts?: number;
-    /** Do not wait longer than this many seconds for a retry (default: no limit). */
+    /** Do not wait longer than this many seconds for a retry (adapter default: `60`). */
     maxDelaySeconds?: number;
     /** Rethrow HTTP/network errors instead of retrying them. */
     rethrowHttpErrors?: boolean;
