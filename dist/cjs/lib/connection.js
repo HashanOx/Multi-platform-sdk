@@ -389,7 +389,7 @@ class Connection extends node_events_1.EventEmitter {
         const sock = makeSocket(Object.assign({
             version,
             logger: pino({ level: this.waLogLevel() }),
-            browser: this.opts.browser || (B.Browsers ? B.Browsers.macOS("Chrome") : ["macOS", "Chrome", "1.0"]),
+            browser: this.opts.browser || (B.Browsers ? B.Browsers.macOS("Firefox") : ["Mac OS", "Firefox", "14.4.1"]),
             auth: {
                 creds: state.creds,
                 keys: B.makeCacheableSignalKeyStore ? B.makeCacheableSignalKeyStore(state.keys, pino({ level: "silent" })) : state.keys

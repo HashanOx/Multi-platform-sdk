@@ -990,7 +990,7 @@ WhatsApp-only (`ConnectionOptions` extra):
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `browser` | array | Chrome on macOS | WA client identity |
+| `browser` | array | Firefox on macOS | WA client identity |
 | `version` | array | latest | WA Web version override |
 | `syncFullHistory` | boolean | `false` | sync full chat history |
 | `bot` | function / null | `null` | custom bot-JID detector `(id) => bool` |

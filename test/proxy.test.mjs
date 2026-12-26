@@ -391,7 +391,7 @@ describe("WhatsApp and session proxy wiring", () => {
     proto: { Message: { AppStateSyncKeyData: { fromObject: (v) => v } } },
     fetchLatestBaileysVersion: async () => ({ version: [2, 3000, 0] }),
     DisconnectReason: { loggedOut: 401 },
-    Browsers: { macOS: () => ["macOS", "Chrome", "1.0"] },
+    Browsers: { macOS: (browser) => ["Mac OS", browser, "14.4.1"] },
     jidNormalizedUser: (j) => j,
     getContentType: () => undefined,
     normalizeMessageContent: (c) => c,
@@ -420,6 +420,7 @@ describe("WhatsApp and session proxy wiring", () => {
     clearProxyEnv();
 
     await connectWithOptions({ proxy: "http://127.0.0.1:8080" });
+    assert.deepEqual(captured.browser, ["Mac OS", "Firefox", "14.4.1"]);
     assert.equal(captured.agent?.constructor?.name, "HttpsProxyAgent");
     assert.equal(captured.fetchAgent, captured.agent);
     assert.equal(String(captured.agent.proxy?.href || captured.agent.proxy), "http://127.0.0.1:8080/");
