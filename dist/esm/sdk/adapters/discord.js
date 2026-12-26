@@ -197,9 +197,8 @@ export class DiscordAdapter extends BaseAdapter {
                 message: "discord logged in as " + (client.user ? client.user.tag : this.accountId)
             });
         };
-        // discord.js v14.16+ emits `clientReady`; `ready` is kept for older versions.
+        // discord.js v14.16+ emits `clientReady` (`ready` is deprecated).
         client.once("clientReady", onReady);
-        client.once("ready", onReady);
         client.on("messageCreate", (msg) => {
             try {
                 this.handleMessage(msg);
