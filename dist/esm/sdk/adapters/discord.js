@@ -3,6 +3,7 @@ import { BaseAdapter } from "./base.js";
 import { textOf } from "../message.js";
 import { scheduleTyping } from "../actions.js";
 import { headerOf, verifyDiscordSignature } from "../webhook.js";
+import { getProxyDispatcher } from "../common/proxy.js";
 import { isUnifiedContent, normalizeContent, buildDiscordContent, buildDiscordModal } from "../content.js";
 function collectInteractionArgs(options) {
     const args = [];
@@ -121,6 +122,8 @@ export class DiscordAdapter extends BaseAdapter {
     webhookMode;
     publicKey;
     applicationId;
+    proxy;
+    proxyDispatcherCache;
     sentMessages = new Map();
     constructor(sessionId, accountId, opts = {}) {
         super();
@@ -133,10 +136,29 @@ export class DiscordAdapter extends BaseAdapter {
         this.webhookMode = opts.mode === "webhook" || !!rawWh;
         this.publicKey = String(whObj.publicKey || opts.publicKey || "");
         this.applicationId = String(whObj.applicationId || opts.applicationId || "");
+        if (typeof opts.proxy === "string" && opts.proxy)
+            this.proxy = opts.proxy;
     }
     /** True when this adapter receives HTTP interactions instead of a gateway connection. */
     get isWebhookMode() {
         return this.webhookMode;
+    }
+    /** Resolved undici dispatcher for REST/HTTP requests (undefined when no proxy applies). */
+    restDispatcher() {
+        if (this.proxyDispatcherCache === undefined) {
+            this.proxyDispatcherCache =
+                getProxyDispatcher("https://discord.com/api/v10", this.proxy ? { proxy: this.proxy } : {}) ?? null;
+        }
+        return this.proxyDispatcherCache ?? undefined;
+    }
+    createRest() {
+        const agent = this.restDispatcher();
+        return new REST({ version: "10", ...(agent ? { agent: agent } : {}) }).setToken(this.token);
+    }
+    /** Merge the proxy dispatcher into a fetch init when a proxy applies. */
+    withDispatcher(init = {}) {
+        const dispatcher = this.restDispatcher();
+        return dispatcher ? { ...init, dispatcher } : init;
     }
     rememberSent(chatId, result) {
         if (result && typeof result === "object")
@@ -148,7 +170,7 @@ export class DiscordAdapter extends BaseAdapter {
         if (!this.token)
             throw new Error(`Discord token required for ${this.sessionId}`);
         if (this.webhookMode) {
-            this.rest = new REST({ version: "10" }).setToken(this.token);
+            this.rest = this.createRest();
             this.initialized = true;
             return;
         }
@@ -160,7 +182,8 @@ export class DiscordAdapter extends BaseAdapter {
             GatewayIntentBits.GuildMessageReactions,
             GatewayIntentBits.DirectMessageReactions
         ];
-        const client = new Client({ intents });
+        const restAgent = this.restDispatcher();
+        const client = new Client({ intents, ...(restAgent ? { rest: { agent: restAgent } } : {}) });
         this.client = client;
         let readySeen = false;
         const onReady = () => {
@@ -231,7 +254,7 @@ export class DiscordAdapter extends BaseAdapter {
             if (!attachment || !attachment.url)
                 return null;
             try {
-                const res = await fetch(String(attachment.url));
+                const res = await fetch(String(attachment.url), adapter.withDispatcher());
                 if (!res || !res.ok)
                     return null;
                 return {
@@ -455,19 +478,19 @@ export class DiscordAdapter extends BaseAdapter {
         const apiBase = "https://discord.com/api/v10";
         let replied = false;
         const patchOriginal = async (content, opts) => {
-            const res = await fetch(`${apiBase}/webhooks/${appId}/${token}/messages/@original`, {
+            const res = await fetch(`${apiBase}/webhooks/${appId}/${token}/messages/@original`, adapter.withDispatcher({
                 method: "PATCH",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify(adapter.discordPayload(content, opts, false))
-            });
+            }));
             return res.ok ? res.json().catch(() => undefined) : undefined;
         };
         const followup = async (content, opts) => {
-            const res = await fetch(`${apiBase}/webhooks/${appId}/${token}?wait=true`, {
+            const res = await fetch(`${apiBase}/webhooks/${appId}/${token}?wait=true`, adapter.withDispatcher({
                 method: "POST",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify(adapter.discordPayload(content, opts, false))
-            });
+            }));
             return res.ok ? res.json().catch(() => undefined) : undefined;
         };
         const replyAction = async (content, opts) => {
@@ -764,7 +787,7 @@ export class DiscordAdapter extends BaseAdapter {
             type: 1,
             ...(Array.isArray(c.options) && c.options.length ? { options: c.options } : {})
         }));
-        const rest = this.rest || new REST({ version: "10" }).setToken(this.token);
+        const rest = this.rest || this.createRest();
         const appId = opts.applicationId ||
             this.applicationId ||
             this.client?.application?.id ||

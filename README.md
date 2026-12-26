@@ -413,7 +413,8 @@ from a webhook). `bot.commands.parse(text)` uses the same parser the bot uses.
 | `prefix` | string | Command prefix (default: `"."`) |
 | `online` | boolean | Mark online on connect |
 | `presence` | boolean \| object | Presence/activity status |
-| `proxy` | string | Proxy URL for this connection (`http://`, `https://`, or `socks5://` with `socks-proxy-agent`). Applies to WhatsApp (socket, media, previews) and Telegram (Bot API, file downloads); falls back to `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` and honors `NO_PROXY` |
+| `proxy` | string | Proxy URL for this connection (`http://`, `https://`, or `socks5://` with `socks-proxy-agent`). Applies to WhatsApp (socket, media, previews), Telegram (Bot API, file downloads) and Discord REST/fetch (messages, interactions, command sync, downloads); falls back to `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` and honors `NO_PROXY` |
+| `autoRetry` | boolean \| object | Telegram: retry 429/5xx API responses via `@grammyjs/auto-retry` (default `true`). `false` disables; an object sets `maxRetryAttempts`, `maxDelaySeconds`, etc. |
 
 Session metadata (`platform`, `accountId`, `token`, `prefix`, `pairing`, ...) is
 saved atomically to `<sessions dir>/<platform>/<accountId>/session.json` (mode
@@ -436,8 +437,12 @@ await bot.telegram.add({ id: "support", token, proxy: "http://proxy:8080" })
   agent, covering the WebSocket, media upload/download and link previews.
 - **Telegram** passes the agent to grammY for Bot API calls and downloads files
   through the same tunnel.
-- **Discord** does not take a proxy option yet (discord.js manages its own
-  gateway/REST agents); use a global dispatcher or `proxyFetch` for HTTP calls.
+- **Discord** routes all REST/fetch traffic through an undici `ProxyAgent`:
+  messages, interaction replies, command sync and attachment downloads. This
+  covers webhook-mode bots completely. Discord's gateway WebSocket
+  (discord.js/`ws`) does not expose an agent option, so gateway connections
+  still connect directly while their REST calls use the proxy. SOCKS proxies
+  are not supported for Discord (undici limitation).
 
 ### Session manager options (`createBot({ sessions: ... })`)
 
@@ -1786,8 +1791,9 @@ antidelete.watchAntiDelete(conn, d => conn.sendMessage(d.chat, { text: 'Deleted:
 
 ### Proxy
 
-Honors `HTTPS_PROXY` and `NO_PROXY` env. Used by WhatsApp/Telegram sessions (see
-Session options → Proxy), converter/sender fetches, and the helpers below.
+Honors `HTTPS_PROXY` and `NO_PROXY` env. Used by WhatsApp/Telegram/Discord
+sessions (see Session options → Proxy), converter/sender fetches, and the
+helpers below.
 
 | Helper | Function |
 |---|---|
@@ -1795,6 +1801,7 @@ Session options → Proxy), converter/sender fetches, and the helpers below.
 | `shouldProxy(url)` | false for NO_PROXY hosts |
 | `proxyFetch(url, opts)` | fetch through proxy when needed |
 | `getProxyAgent()` / `createProxyAgent(url)` / `getFetchAgent(url)` | agents (`HttpsProxyAgent`, or `SocksProxyAgent` for `socks5://` when installed) |
+| `getProxyDispatcher(url, opts)` | undici `ProxyAgent` dispatcher for `fetch`/Discord REST (undefined for SOCKS or NO_PROXY matches) |
 | `fetchViaProxy(url, opts)` | Node `http`/`https` GET through the proxy (follows redirects) |
 | `parseNoProxy(list)` / `normalizeProxyUrl(url)` | parsing helpers |
 
@@ -2322,5 +2329,5 @@ provenance. Dependabot watches npm and GitHub Actions. See
 ## Limitations
 
 - `define()` only gates per-user `cooldown` — for full permission gates (`owner`, `group`, `admin`, `premium`, `reg`, `limit`) use `defineBot()`.
-- Telegram and WhatsApp sessions honor `proxy` and `HTTPS_PROXY`/`NO_PROXY`; Discord connections do not take a proxy option yet.
+- Telegram and WhatsApp sessions honor `proxy` and `HTTPS_PROXY`/`NO_PROXY`; Discord REST/fetch traffic uses the proxy (gateway WebSocket cannot, and SOCKS is unsupported for Discord).
 - Types: compiled with `strict: true`; WhatsApp raw payloads are still largely `any`/`unknown` — validate at runtime.

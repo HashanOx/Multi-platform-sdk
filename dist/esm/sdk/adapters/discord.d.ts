@@ -22,10 +22,17 @@ export declare class DiscordAdapter extends BaseAdapter {
     private readonly webhookMode;
     private readonly publicKey;
     private readonly applicationId;
+    private readonly proxy?;
+    private proxyDispatcherCache;
     private readonly sentMessages;
     constructor(sessionId: string, accountId: string, opts?: Partial<SessionOptions>);
     /** True when this adapter receives HTTP interactions instead of a gateway connection. */
     get isWebhookMode(): boolean;
+    /** Resolved undici dispatcher for REST/HTTP requests (undefined when no proxy applies). */
+    private restDispatcher;
+    private createRest;
+    /** Merge the proxy dispatcher into a fetch init when a proxy applies. */
+    private withDispatcher;
     private rememberSent;
     initialize(): Promise<void>;
     private handleMessage;

@@ -40,8 +40,10 @@ exports.normalizeProxyUrl = normalizeProxyUrl;
 exports.getProxyAgent = getProxyAgent;
 exports.createProxyAgent = createProxyAgent;
 exports.getFetchAgent = getFetchAgent;
+exports.getProxyDispatcher = getProxyDispatcher;
 exports.proxyFetch = proxyFetch;
 exports.fetchViaProxy = fetchViaProxy;
+const node_module_1 = require("node:module");
 const loader_js_1 = require("../loader.js");
 function getProxyUrl(opts = {}) {
     if (opts.proxy)
@@ -139,9 +141,6 @@ function normalizeProxyUrl(url) {
         return null;
     }
 }
-function isSocksProxy(proxyUrl) {
-    return /^socks(?:4a?|5h?)?:\/\//i.test(proxyUrl);
-}
 function getProxyAgent(targetUrl = "https://web.whatsapp.com", opts = {}) {
     const raw = getProxyUrl(opts);
     const proxyUrl = normalizeProxyUrl(raw);
@@ -178,14 +177,68 @@ function createProxyAgent(opts = {}) {
 function getFetchAgent(targetUrl, opts = {}) {
     return getProxyAgent(targetUrl, opts);
 }
+function isSocksProxy(proxyUrl) {
+    return /^socks(?:4a?|5h?)?:\/\//i.test(proxyUrl);
+}
+/** Load undici from the SDK's require chain, falling back to discord.js's own dependency. */
+function loadUndici() {
+    try {
+        const mod = (0, loader_js_1.need)("undici");
+        if (mod && typeof mod.ProxyAgent === "function")
+            return mod;
+    }
+    catch { }
+    try {
+        const sdkReq = (0, loader_js_1.chainRequire)();
+        const resolve = sdkReq.resolve;
+        if (typeof resolve === "function") {
+            for (const dep of ["discord.js", "@discordjs/rest"]) {
+                try {
+                    const resolved = resolve(dep);
+                    const mod = (0, node_module_1.createRequire)(resolved)("undici");
+                    if (mod && typeof mod.ProxyAgent === "function")
+                        return mod;
+                }
+                catch { }
+            }
+        }
+    }
+    catch { }
+    return null;
+}
+/**
+ * undici Dispatcher for the configured proxy, for modules that pass a
+ * dispatcher to `fetch` (Discord REST and attachment downloads). SOCKS proxies
+ * are not supported by undici and return `undefined`, as do NO_PROXY matches.
+ */
+function getProxyDispatcher(targetUrl = "https://discord.com/api/v10", opts = {}) {
+    const proxyUrl = normalizeProxyUrl(getProxyUrl(opts));
+    if (!proxyUrl)
+        return undefined;
+    if (!shouldProxy(targetUrl))
+        return undefined;
+    if (isSocksProxy(proxyUrl))
+        return undefined;
+    const undici = loadUndici();
+    if (!undici)
+        return undefined;
+    try {
+        return new undici.ProxyAgent(proxyUrl);
+    }
+    catch {
+        return undefined;
+    }
+}
 async function proxyFetch(url, opts = {}) {
     const proxyUrl = normalizeProxyUrl(getProxyUrl(opts));
-    if (proxyUrl && shouldProxy(url)) {
-        try {
-            const { ProxyAgent } = (0, loader_js_1.need)("undici");
-            opts.dispatcher = new ProxyAgent(proxyUrl);
+    if (proxyUrl && shouldProxy(url) && !isSocksProxy(proxyUrl)) {
+        const undici = loadUndici();
+        if (undici) {
+            try {
+                opts.dispatcher = new undici.ProxyAgent(proxyUrl);
+            }
+            catch { }
         }
-        catch { }
     }
     return fetch(url, opts);
 }

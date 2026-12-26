@@ -1,4 +1,5 @@
-import { need } from "../loader.js";
+import { createRequire } from "node:module";
+import { chainRequire, need } from "../loader.js";
 export function getProxyUrl(opts = {}) {
     if (opts.proxy)
         return opts.proxy;
@@ -95,9 +96,6 @@ export function normalizeProxyUrl(url) {
         return null;
     }
 }
-function isSocksProxy(proxyUrl) {
-    return /^socks(?:4a?|5h?)?:\/\//i.test(proxyUrl);
-}
 export function getProxyAgent(targetUrl = "https://web.whatsapp.com", opts = {}) {
     const raw = getProxyUrl(opts);
     const proxyUrl = normalizeProxyUrl(raw);
@@ -134,14 +132,68 @@ export function createProxyAgent(opts = {}) {
 export function getFetchAgent(targetUrl, opts = {}) {
     return getProxyAgent(targetUrl, opts);
 }
+function isSocksProxy(proxyUrl) {
+    return /^socks(?:4a?|5h?)?:\/\//i.test(proxyUrl);
+}
+/** Load undici from the SDK's require chain, falling back to discord.js's own dependency. */
+function loadUndici() {
+    try {
+        const mod = need("undici");
+        if (mod && typeof mod.ProxyAgent === "function")
+            return mod;
+    }
+    catch { }
+    try {
+        const sdkReq = chainRequire();
+        const resolve = sdkReq.resolve;
+        if (typeof resolve === "function") {
+            for (const dep of ["discord.js", "@discordjs/rest"]) {
+                try {
+                    const resolved = resolve(dep);
+                    const mod = createRequire(resolved)("undici");
+                    if (mod && typeof mod.ProxyAgent === "function")
+                        return mod;
+                }
+                catch { }
+            }
+        }
+    }
+    catch { }
+    return null;
+}
+/**
+ * undici Dispatcher for the configured proxy, for modules that pass a
+ * dispatcher to `fetch` (Discord REST and attachment downloads). SOCKS proxies
+ * are not supported by undici and return `undefined`, as do NO_PROXY matches.
+ */
+export function getProxyDispatcher(targetUrl = "https://discord.com/api/v10", opts = {}) {
+    const proxyUrl = normalizeProxyUrl(getProxyUrl(opts));
+    if (!proxyUrl)
+        return undefined;
+    if (!shouldProxy(targetUrl))
+        return undefined;
+    if (isSocksProxy(proxyUrl))
+        return undefined;
+    const undici = loadUndici();
+    if (!undici)
+        return undefined;
+    try {
+        return new undici.ProxyAgent(proxyUrl);
+    }
+    catch {
+        return undefined;
+    }
+}
 export async function proxyFetch(url, opts = {}) {
     const proxyUrl = normalizeProxyUrl(getProxyUrl(opts));
-    if (proxyUrl && shouldProxy(url)) {
-        try {
-            const { ProxyAgent } = need("undici");
-            opts.dispatcher = new ProxyAgent(proxyUrl);
+    if (proxyUrl && shouldProxy(url) && !isSocksProxy(proxyUrl)) {
+        const undici = loadUndici();
+        if (undici) {
+            try {
+                opts.dispatcher = new undici.ProxyAgent(proxyUrl);
+            }
+            catch { }
         }
-        catch { }
     }
     return fetch(url, opts);
 }
