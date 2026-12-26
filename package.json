@@ -103,7 +103,7 @@
     "node-cron": "^4.2.1",
     "node-webpmux": "^3.2.1",
     "opusscript": "0.1.1",
-    "pino": "^9.7.0",
+    "pino": "^10.4.0",
     "qrcode-terminal": "^0.12.0",
     "sharp": "0.35.6",
     "syntax-error": "^1.4.0"
