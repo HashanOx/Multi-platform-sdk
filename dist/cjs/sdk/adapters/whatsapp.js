@@ -13,6 +13,7 @@ const message_js_1 = require("../message.js");
 const actions_js_1 = require("../actions.js");
 const crypto_js_1 = require("../crypto.js");
 const content_js_1 = require("../content.js");
+const lru_js_1 = require("../common/lru.js");
 const WA_MEDIA_KINDS = {
     image: "image",
     video: "video",
@@ -71,9 +72,9 @@ class WhatsAppAdapter extends base_js_1.BaseAdapter {
         if (!result || typeof result !== "object")
             return;
         if (result.key && typeof result.key === "object")
-            this.lastSent.set(chatId, result.key);
+            (0, lru_js_1.boundedSet)(this.lastSent, chatId, result.key);
         else if (typeof result.id === "string")
-            this.lastSent.set(chatId, result);
+            (0, lru_js_1.boundedSet)(this.lastSent, chatId, result);
     }
     constructor(sessionId, accountId, opts = {}) {
         super();
@@ -95,8 +96,9 @@ class WhatsAppAdapter extends base_js_1.BaseAdapter {
             });
         }
         const pairing = this.opts.pairing || { state: false, number: "", code: "" };
+        const legacyPluginsDir = typeof this.opts.plugins_dir === "string" && this.opts.plugins_dir ? this.opts.plugins_dir : undefined;
         const conn = new connection_js_1.Connection({
-            plugins_dir: this.opts.plugins_dir || "./plugins",
+            ...(legacyPluginsDir ? { plugins_dir: legacyPluginsDir } : { load_plugins: false }),
             session_dir: sessionDir,
             online: !!this.opts.online,
             presence: this.opts.presence,
@@ -225,8 +227,10 @@ class WhatsAppAdapter extends base_js_1.BaseAdapter {
                 else if (opts && typeof opts === "object" && opts.messageId !== undefined) {
                     targetKey = { ...(rawKey || {}), id: String(opts.messageId) };
                 }
-                else if (adapter.lastSent.has(chatId)) {
-                    targetKey = adapter.lastSent.get(chatId);
+                else {
+                    const last = (0, lru_js_1.boundedGet)(adapter.lastSent, chatId);
+                    if (last)
+                        targetKey = last;
                 }
                 try {
                     const normalized = (0, content_js_1.normalizeContent)(content, "whatsapp");

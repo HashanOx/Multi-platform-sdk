@@ -31,11 +31,13 @@ export declare class PersistentStore {
     private dirty;
     private saving;
     private closed;
+    private closing;
     private writeError;
     private readonly onError?;
     constructor(driver?: DatabaseDriver, initial?: Record<string, unknown>, name?: string, onError?: (error: unknown) => void);
     /** Open (and load) a store from a file path or database URL. */
     static open(opts?: StoreOptions): Promise<PersistentStore>;
+    private assertOpen;
     get<T = unknown>(key: string): T | undefined;
     has(key: string): boolean;
     set(key: string, value: unknown): void;

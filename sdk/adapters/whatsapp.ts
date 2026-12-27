@@ -16,6 +16,7 @@ import {
   parseSelectCallback
 } from "../content.js";
 import * as WA from "../whatsapp.js";
+import { boundedGet, boundedSet } from "../common/lru.js";
 
 const WA_MEDIA_KINDS: Record<string, IncomingMediaKind> = {
   image: "image",
@@ -71,8 +72,8 @@ export class WhatsAppAdapter extends BaseAdapter {
 
   private rememberSent(chatId: string, result: any): void {
     if (!result || typeof result !== "object") return;
-    if (result.key && typeof result.key === "object") this.lastSent.set(chatId, result.key);
-    else if (typeof result.id === "string") this.lastSent.set(chatId, result);
+    if (result.key && typeof result.key === "object") boundedSet(this.lastSent, chatId, result.key);
+    else if (typeof result.id === "string") boundedSet(this.lastSent, chatId, result);
   }
 
   constructor(sessionId: string, accountId: string, opts: Partial<SessionOptions> = {}) {
@@ -95,8 +96,10 @@ export class WhatsAppAdapter extends BaseAdapter {
       });
     }
     const pairing = this.opts.pairing || { state: false, number: "", code: "" };
+    const legacyPluginsDir =
+      typeof this.opts.plugins_dir === "string" && this.opts.plugins_dir ? this.opts.plugins_dir : undefined;
     const conn = new Connection({
-      plugins_dir: this.opts.plugins_dir || "./plugins",
+      ...(legacyPluginsDir ? { plugins_dir: legacyPluginsDir } : { load_plugins: false }),
       session_dir: sessionDir,
       online: !!this.opts.online,
       presence: this.opts.presence,
@@ -217,8 +220,9 @@ export class WhatsAppAdapter extends BaseAdapter {
           targetKey = { ...(rawKey || {}), id: String(opts) };
         } else if (opts && typeof opts === "object" && (opts as any).messageId !== undefined) {
           targetKey = { ...(rawKey || {}), id: String((opts as any).messageId) };
-        } else if (adapter.lastSent.has(chatId)) {
-          targetKey = adapter.lastSent.get(chatId);
+        } else {
+          const last = boundedGet(adapter.lastSent, chatId);
+          if (last) targetKey = last;
         }
         try {
           const normalized = normalizeContent(content, "whatsapp");

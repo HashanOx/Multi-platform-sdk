@@ -23,6 +23,10 @@ function parseSessionId(sessionId) {
     const m = /^([a-z][a-z0-9_-]{0,31}):(.+)$/.exec(String(sessionId));
     if (!m)
         return null;
+    // Reject path traversal and other invalid account ids here, so callers can
+    // safely use the parsed accountId in filesystem paths.
+    if (!validateAccountId(m[2]))
+        return null;
     return { platform: m[1], accountId: m[2] };
 }
 function validateAccountId(accountId) {

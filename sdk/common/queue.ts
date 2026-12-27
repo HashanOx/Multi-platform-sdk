@@ -1,7 +1,14 @@
 import { EventEmitter } from "node:events";
 
+interface QueueWaiter {
+  resolve: () => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
 export class Queue<T = unknown> extends EventEmitter {
   private items = new Set<T>();
+  private waiters = new Map<T, Set<QueueWaiter>>();
 
   add(item: T): void {
     this.items.add(item);
@@ -31,26 +38,51 @@ export class Queue<T = unknown> extends EventEmitter {
     const q = item ?? this.first();
     if (q !== undefined) {
       this.delete(q);
-      this.emit(q as string | symbol);
+      if (typeof q === "string" || typeof q === "symbol") this.emit(q);
+      const waiting = this.waiters.get(q);
+      if (waiting) {
+        this.waiters.delete(q);
+        for (const waiter of waiting) {
+          if (waiter.timer) clearTimeout(waiter.timer);
+          // Preserve the original grace delay for in-flight processing.
+          setTimeout(() => waiter.resolve(), 5000);
+        }
+      }
     }
   }
 
   async waitQueue(item: T, timeout = 60000): Promise<void> {
-    return new Promise((resolve, reject) => {
-      if (!this.has(item)) return reject(new Error("not found in queue"));
-      if (this.isFirst(item)) {
-        setTimeout(() => resolve(), 5000);
-      } else {
-        const timer = setTimeout(() => {
+    if (!this.has(item)) throw new Error("not found in queue");
+    const rawTimeout = Number(timeout);
+    const timeoutMs = Number.isFinite(rawTimeout) ? Math.max(0, rawTimeout) : 60000;
+    if (this.isFirst(item)) {
+      const delay = Math.min(5000, timeoutMs);
+      await new Promise<void>((resolve) => setTimeout(resolve, delay));
+      return;
+    }
+    return new Promise<void>((resolve, reject) => {
+      const waiter: QueueWaiter = {
+        resolve,
+        reject,
+        timer: null
+      };
+      if (timeoutMs > 0) {
+        waiter.timer = setTimeout(() => {
+          const set = this.waiters.get(item);
+          if (set) {
+            set.delete(waiter);
+            if (!set.size) this.waiters.delete(item);
+          }
           this.delete(item);
           reject(new Error("queue timeout"));
-        }, timeout);
-        this.once(item as string | symbol, async () => {
-          clearTimeout(timer);
-          await new Promise((r) => setTimeout(r, 5000));
-          resolve();
-        });
+        }, timeoutMs);
       }
+      let set = this.waiters.get(item);
+      if (!set) {
+        set = new Set();
+        this.waiters.set(item, set);
+      }
+      set.add(waiter);
     });
   }
 }

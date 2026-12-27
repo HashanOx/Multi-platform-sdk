@@ -4,6 +4,7 @@ import { textOf } from "../message.js";
 import { scheduleTyping } from "../actions.js";
 import { headerOf, verifyDiscordSignature } from "../webhook.js";
 import { getProxyDispatcher, fetchWithRetry } from "../common/proxy.js";
+import { boundedGet, boundedSet } from "../common/lru.js";
 import { isUnifiedContent, normalizeContent, buildDiscordContent, buildDiscordModal } from "../content.js";
 function collectInteractionArgs(options) {
     const args = [];
@@ -171,7 +172,7 @@ export class DiscordAdapter extends BaseAdapter {
     }
     rememberSent(chatId, result) {
         if (result && typeof result === "object")
-            this.sentMessages.set(chatId, result);
+            boundedSet(this.sentMessages, chatId, result);
     }
     async initialize() {
         if (this.initialized)
@@ -199,12 +200,14 @@ export class DiscordAdapter extends BaseAdapter {
             if (readySeen)
                 return;
             readySeen = true;
-            if (this.status === "connecting" || this.status === "starting" || this.status === "reconnecting") {
+            const wasWaiting = this.status === "connecting" || this.status === "starting" || this.status === "reconnecting";
+            if (wasWaiting)
                 this.setStatus("online");
+            if (wasWaiting) {
+                this.emitEvent("ready", {
+                    message: "discord logged in as " + (client.user ? client.user.tag : this.accountId)
+                });
             }
-            this.emitEvent("ready", {
-                message: "discord logged in as " + (client.user ? client.user.tag : this.accountId)
-            });
         };
         // discord.js v14.16+ emits `clientReady` (`ready` is deprecated).
         client.once("clientReady", onReady);
@@ -340,7 +343,7 @@ export class DiscordAdapter extends BaseAdapter {
                         ? normalizeContent(content, "discord").text || normalizeContent(content, "discord").caption || ""
                         : textOf(content);
                     if (!targetId) {
-                        const last = adapter.sentMessages.get(chatId);
+                        const last = boundedGet(adapter.sentMessages, chatId);
                         if (last && typeof last.edit === "function") {
                             const { messageId: _m, ...rest } = extra;
                             return await last.edit({ content: editText, ...rest });

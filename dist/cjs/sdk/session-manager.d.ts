@@ -10,6 +10,8 @@ export declare class SessionManager extends EventEmitter {
     private encryptionSetting?;
     private encryptionKey;
     private shuttingDown;
+    private shutdownPromise;
+    private recoverPromise;
     private opLocks;
     private processLocks;
     private lockSettings;
@@ -40,6 +42,12 @@ export declare class SessionManager extends EventEmitter {
     private lockFilePath;
     private isPidAlive;
     private acquireProcessLock;
+    /**
+     * Remove a lock we judged stale. The rename is atomic, and after the rename
+     * we verify nobody replaced the lock with a fresh one in the meantime; if
+     * they did, we put it back instead of stealing their session.
+     */
+    private removeStaleLock;
     private releaseProcessLock;
     private reconnectDelay;
     private cancelReconnectTimer;
@@ -71,6 +79,7 @@ export declare class SessionManager extends EventEmitter {
             error: string;
         }[];
     }>;
+    private runRecover;
     shutdown(): Promise<void>;
 }
 export declare function createSessionManager(opts?: SessionManagerOptions): SessionManager;

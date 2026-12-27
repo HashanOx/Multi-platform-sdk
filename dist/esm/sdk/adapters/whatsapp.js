@@ -6,6 +6,7 @@ import { textOf } from "../message.js";
 import { scheduleTyping } from "../actions.js";
 import { resolveEncryptionKey } from "../crypto.js";
 import { isUnifiedContent, normalizeContent, buildWhatsAppContent, unifiedText, encodeSelectCallback, parseSelectCallback } from "../content.js";
+import { boundedGet, boundedSet } from "../common/lru.js";
 const WA_MEDIA_KINDS = {
     image: "image",
     video: "video",
@@ -64,9 +65,9 @@ export class WhatsAppAdapter extends BaseAdapter {
         if (!result || typeof result !== "object")
             return;
         if (result.key && typeof result.key === "object")
-            this.lastSent.set(chatId, result.key);
+            boundedSet(this.lastSent, chatId, result.key);
         else if (typeof result.id === "string")
-            this.lastSent.set(chatId, result);
+            boundedSet(this.lastSent, chatId, result);
     }
     constructor(sessionId, accountId, opts = {}) {
         super();
@@ -88,8 +89,9 @@ export class WhatsAppAdapter extends BaseAdapter {
             });
         }
         const pairing = this.opts.pairing || { state: false, number: "", code: "" };
+        const legacyPluginsDir = typeof this.opts.plugins_dir === "string" && this.opts.plugins_dir ? this.opts.plugins_dir : undefined;
         const conn = new Connection({
-            plugins_dir: this.opts.plugins_dir || "./plugins",
+            ...(legacyPluginsDir ? { plugins_dir: legacyPluginsDir } : { load_plugins: false }),
             session_dir: sessionDir,
             online: !!this.opts.online,
             presence: this.opts.presence,
@@ -218,8 +220,10 @@ export class WhatsAppAdapter extends BaseAdapter {
                 else if (opts && typeof opts === "object" && opts.messageId !== undefined) {
                     targetKey = { ...(rawKey || {}), id: String(opts.messageId) };
                 }
-                else if (adapter.lastSent.has(chatId)) {
-                    targetKey = adapter.lastSent.get(chatId);
+                else {
+                    const last = boundedGet(adapter.lastSent, chatId);
+                    if (last)
+                        targetKey = last;
                 }
                 try {
                     const normalized = normalizeContent(content, "whatsapp");

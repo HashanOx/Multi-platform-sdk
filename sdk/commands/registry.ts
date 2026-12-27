@@ -89,6 +89,12 @@ export class CommandRegistry extends EventEmitter {
     };
   }
 
+  private safeEmit(event: string, ...args: unknown[]): void {
+    try {
+      this.emit(event, ...args);
+    } catch {}
+  }
+
   register(command: CommandDefinition, category: string): void {
     if (!command || !command.name) throw new Error("Command must have a name");
     const key = String(command.name).toLowerCase();
@@ -117,7 +123,7 @@ export class CommandRegistry extends EventEmitter {
       this.categories.set(category, cat);
     }
     cat.commands.push(command);
-    this.emit("register", { command: command.name, category });
+    this.safeEmit("register", { command: command.name, category });
   }
 
   registerCategory(cat: CommandCategory): void {
@@ -128,7 +134,7 @@ export class CommandRegistry extends EventEmitter {
       if (this.has(cmd.name)) continue;
       this.register(cmd, cat.category);
     }
-    this.emit("category", cat);
+    this.safeEmit("category", cat);
   }
 
   unregister(name: string): boolean {
@@ -147,7 +153,7 @@ export class CommandRegistry extends EventEmitter {
       cat.commands = cat.commands.filter((c) => String(c.name).toLowerCase() !== key);
       if (cat.commands.length === 0) this.categories.delete(categoryName);
     }
-    this.emit("unregister", { command: cmd.name, category: categoryName });
+    this.safeEmit("unregister", { command: cmd.name, category: categoryName });
     return true;
   }
 
@@ -263,23 +269,23 @@ export class CommandRegistry extends EventEmitter {
     const resolved = this.resolveAlias(cmdName) || cmdName;
     const cmd = this.get(resolved);
     if (!cmd) {
-      this.emit("unknown", { command: cmdName, sessionId: ctx.sessionId });
+      this.safeEmit("unknown", { command: cmdName, sessionId: ctx.sessionId });
       return { matched: false };
     }
 
     if (!this.checkPlatform(ctx, cmd)) {
-      this.emit("platform_restricted", { command: cmd.name, sessionId: ctx.sessionId, platform: ctx.platform });
+      this.safeEmit("platform_restricted", { command: cmd.name, sessionId: ctx.sessionId, platform: ctx.platform });
       return { matched: true, error: new Error("Command not available on this platform") };
     }
 
     const perm = this.checkPermissions(ctx, cmd);
     if (!perm.ok) {
-      this.emit("permission_denied", { command: cmd.name, sessionId: ctx.sessionId, reason: perm.reason });
+      this.safeEmit("permission_denied", { command: cmd.name, sessionId: ctx.sessionId, reason: perm.reason });
       return { matched: true, error: new Error(perm.reason || "permission denied") };
     }
 
     const denied = (reason: string) => {
-      this.emit("permission_denied", { command: cmd.name, sessionId: ctx.sessionId, reason });
+      this.safeEmit("permission_denied", { command: cmd.name, sessionId: ctx.sessionId, reason });
       return { matched: true, error: new Error(reason) };
     };
     if (cmd.groupOnly && (!ctx.chat || ctx.chat.type === "private")) return denied("group_only");
@@ -299,13 +305,13 @@ export class CommandRegistry extends EventEmitter {
 
     const missing = missingRequiredOptions(cmd.options, ctx.named);
     if (missing.length) {
-      this.emit("missing_options", { command: cmd.name, sessionId: ctx.sessionId, missing });
+      this.safeEmit("missing_options", { command: cmd.name, sessionId: ctx.sessionId, missing });
       return { matched: true, error: new Error("missing_required: " + missing.join(", ")) };
     }
 
     const cd = this.checkCooldown(ctx, cmd);
     if (!cd.ok) {
-      this.emit("cooldown", { command: cmd.name, sessionId: ctx.sessionId, remaining: cd.remaining });
+      this.safeEmit("cooldown", { command: cmd.name, sessionId: ctx.sessionId, remaining: cd.remaining });
       return { matched: true, error: new Error(`Cooldown active, wait ${cd.remaining}s`) };
     }
 
@@ -321,10 +327,10 @@ export class CommandRegistry extends EventEmitter {
 
     try {
       const result = await runMiddleware();
-      this.emit("executed", { command: cmd.name, sessionId: ctx.sessionId });
+      this.safeEmit("executed", { command: cmd.name, sessionId: ctx.sessionId });
       return { matched: true, result };
     } catch (e: any) {
-      this.emit("command_error", { command: cmd.name, sessionId: ctx.sessionId, error: e });
+      this.safeEmit("command_error", { command: cmd.name, sessionId: ctx.sessionId, error: e });
       return { matched: true, error: e instanceof Error ? e : new Error(String(e)) };
     }
   }

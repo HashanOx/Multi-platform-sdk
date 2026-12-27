@@ -75,6 +75,11 @@ export class SessionManager extends EventEmitter {
   private encryptionSetting?: SessionManagerOptions["encryption"];
   private encryptionKey: string | null = null;
   private shuttingDown = false;
+  private shutdownPromise: Promise<void> | null = null;
+  private recoverPromise: Promise<{
+    recovered: string[];
+    failed: { sessionId: string; error: string }[];
+  }> | null = null;
   private opLocks = new Map<string, Promise<void>>();
   private processLocks = new Map<string, ProcessLock>();
   private lockSettings: LockSettings;
@@ -384,9 +389,7 @@ export class SessionManager extends EventEmitter {
       }
 
       if (stale) {
-        try {
-          fs.unlinkSync(file);
-        } catch {}
+        this.removeStaleLock(file, info && typeof info === "object" ? String(info.token || "") : "");
         continue;
       }
 
@@ -397,6 +400,40 @@ export class SessionManager extends EventEmitter {
       throw new Error(`Session is locked by another process (${who}): ${sessionId}`);
     }
     throw new Error(`Could not acquire session lock for ${sessionId}`);
+  }
+
+  /**
+   * Remove a lock we judged stale. The rename is atomic, and after the rename
+   * we verify nobody replaced the lock with a fresh one in the meantime; if
+   * they did, we put it back instead of stealing their session.
+   */
+  private removeStaleLock(file: string, expectedToken: string): boolean {
+    const tomb = `${file}.stale.${process.pid}.${crypto.randomUUID()}`;
+    try {
+      fs.renameSync(file, tomb);
+    } catch {
+      return false;
+    }
+    let token = "";
+    try {
+      const parsed = JSON.parse(fs.readFileSync(tomb, "utf8"));
+      if (parsed && typeof parsed === "object") token = String(parsed.token || "");
+    } catch {}
+    if (expectedToken && token && token !== expectedToken) {
+      try {
+        if (!fs.existsSync(file)) fs.renameSync(tomb, file);
+        else fs.unlinkSync(tomb);
+      } catch {
+        try {
+          fs.unlinkSync(tomb);
+        } catch {}
+      }
+      return false;
+    }
+    try {
+      fs.unlinkSync(tomb);
+    } catch {}
+    return true;
   }
 
   private releaseProcessLock(sessionId: string): void {
@@ -458,7 +495,7 @@ export class SessionManager extends EventEmitter {
       this.emitSession(sessionId, "reconnect", { state: "attempt", attempt, delayMs, reason });
       void this.reconnectSession(sessionId, reason);
     }, delayMs);
-    if (typeof (timer as any).unref === "function") (timer as any).unref();
+    // Keep the process alive while a reconnect is pending.
     this.reconnectTimers.set(sessionId, timer);
   }
 
@@ -651,7 +688,8 @@ export class SessionManager extends EventEmitter {
       }
 
       const normalised: SessionOptions = { ...opts, platform, accountId };
-      this.saveMeta(platform, accountId, normalised);
+      // Create the adapter first so a failing adapter factory does not leave
+      // stale metadata behind for recover() to pick up on the next boot.
       const entryAdapter = await this.createAdapter(sessionId, platform, accountId, normalised);
       const info: SessionInfo = {
         sessionId,
@@ -662,6 +700,7 @@ export class SessionManager extends EventEmitter {
       };
       this.sessions.set(sessionId, { adapter: entryAdapter, info, opts: normalised });
       this.wireAdapter(sessionId, entryAdapter);
+      this.saveMeta(platform, accountId, normalised);
       return entryAdapter;
     });
   }
@@ -725,8 +764,24 @@ export class SessionManager extends EventEmitter {
 
   async restart(sessionId: string): Promise<void> {
     if (!this.sessions.has(sessionId)) throw new Error(`Session not found: ${sessionId}`);
-    await this.stop(sessionId);
-    await this.start(sessionId);
+    this.cancelReconnect(sessionId);
+    return this.withLock(sessionId, async () => {
+      const entry = this.sessions.get(sessionId);
+      if (!entry) throw new Error(`Session not found: ${sessionId}`);
+      entry.startedAt = undefined;
+      try {
+        this.updateInfo(sessionId, { status: "stopping" });
+        await entry.adapter.disconnect();
+        this.updateInfo(sessionId, { status: "stopped", error: undefined });
+        this.emitSession(sessionId, "stopped", { restart: true });
+      } catch (e: any) {
+        this.updateInfo(sessionId, { status: "failed", error: String((e as Error)?.message || e) });
+        this.releaseProcessLock(sessionId);
+        throw e;
+      }
+      this.releaseProcessLock(sessionId);
+      await this.startEntry(sessionId, entry);
+    });
   }
 
   async stopAll(): Promise<void> {
@@ -739,7 +794,19 @@ export class SessionManager extends EventEmitter {
     await Promise.all(ids.map((id) => this.destroy(id).catch(() => {})));
   }
 
-  async recover(): Promise<{ recovered: string[]; failed: { sessionId: string; error: string }[] }> {
+  recover(): Promise<{ recovered: string[]; failed: { sessionId: string; error: string }[] }> {
+    if (this.recoverPromise) return this.recoverPromise;
+    const run = this.runRecover().finally(() => {
+      if (this.recoverPromise === run) this.recoverPromise = null;
+    });
+    this.recoverPromise = run;
+    return run;
+  }
+
+  private async runRecover(): Promise<{
+    recovered: string[];
+    failed: { sessionId: string; error: string }[];
+  }> {
     const recovered: string[] = [];
     const failed: { sessionId: string; error: string }[] = [];
 
@@ -833,11 +900,18 @@ export class SessionManager extends EventEmitter {
     return { recovered, failed };
   }
 
-  async shutdown(): Promise<void> {
+  shutdown(): Promise<void> {
+    if (this.shutdownPromise) return this.shutdownPromise;
     this.shuttingDown = true;
     for (const id of [...this.reconnectTimers.keys()]) this.cancelReconnectTimer(id);
     this.reconnectAttempts.clear();
-    await this.stopAll();
+    this.shutdownPromise = Promise.allSettled(
+      [...this.sessions.keys()].map((id) => this.stop(id).catch(() => {}))
+    ).then(() => {
+      // Release any locks left over from sessions whose disconnect failed.
+      for (const id of [...this.processLocks.keys()]) this.releaseProcessLock(id);
+    });
+    return this.shutdownPromise;
   }
 }
 

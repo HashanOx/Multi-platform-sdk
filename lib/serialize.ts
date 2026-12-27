@@ -116,12 +116,28 @@ export async function smsg(sock: any, m: any, ctx: any = {}): Promise<any> {
     const forwardInfo = (m.msg && m.msg.contextInfo) || {};
     m.isForwarded = forwardInfo.isForwarded === true || Number(forwardInfo.forwardingScore) > 0;
     m.forwardScore = Number(forwardInfo.forwardingScore) || 0;
-    const quoted = (m.quoted =
-      m.msg && m.msg.contextInfo && m.msg.contextInfo.quotedMessage ? m.msg.contextInfo.quotedMessage : null);
-    if (m.quoted) {
-      const type = Object.keys(m.quoted)[0];
-      m.quoted = m.quoted[type];
-      if (typeof m.quoted === "string") m.quoted = { text: m.quoted };
+    const rawQuoted =
+      m.msg && m.msg.contextInfo && m.msg.contextInfo.quotedMessage
+        ? m.msg.contextInfo.quotedMessage
+        : null;
+    let quoted: Record<string, unknown> | null = null;
+    let quotedType = "";
+    if (rawQuoted && typeof rawQuoted === "object" && !Array.isArray(rawQuoted)) {
+      quotedType = Object.keys(rawQuoted as Record<string, unknown>).find((key) => {
+        const value = (rawQuoted as Record<string, unknown>)[key];
+        return value !== undefined && value !== null;
+      }) || "";
+      const rawInner = quotedType ? (rawQuoted as Record<string, unknown>)[quotedType] : undefined;
+      if (typeof rawInner === "string") quoted = { text: rawInner };
+      else if (rawInner && typeof rawInner === "object" && !Array.isArray(rawInner)) {
+        quoted = rawInner as Record<string, unknown>;
+      } else if (quotedType && rawInner !== undefined && rawInner !== null) {
+        quoted = { text: String(rawInner) };
+      }
+    }
+    m.quoted = quoted;
+    if (m.quoted && quoted) {
+      const type = quotedType;
       m.quoted.mtype = type;
       m.quoted.id = m.msg.contextInfo.stanzaId;
       m.quoted.chat = decode(m.msg.contextInfo.remoteJid || m.chat || m.sender);
@@ -137,7 +153,7 @@ export async function smsg(sock: any, m: any, ctx: any = {}): Promise<any> {
         (m.quoted.contextInfo && m.quoted.contextInfo.mentionedJid && m.quoted.contextInfo.mentionedJid.length && m.quoted.contextInfo.mentionedJid) || [];
       const vM = (m.quoted.fakeObj = M.fromObject({
         key: { fromMe: m.quoted.fromMe, remoteJid: m.quoted.chat, id: m.quoted.id },
-        message: quoted,
+        message: rawQuoted,
         ...(m.isGroup ? { participant: m.quoted.sender } : {})
       }));
       m.getQuotedObj = m.getQuotedMessage = async () => {
@@ -149,7 +165,7 @@ export async function smsg(sock: any, m: any, ctx: any = {}): Promise<any> {
         return smsg(sock, M.fromObject(q || vM), ctx);
       };
       if (m.quoted.url || m.quoted.directPath) {
-        m.quoted.download = (save?: string) => sock.downloadM(m.quoted, m.quoted.mtype.replace(/message/i, ""), save);
+        m.quoted.download = (save?: string) => sock.downloadM(m.quoted, String(m.quoted.mtype || "").replace(/message/i, ""), save);
       }
       m.quoted.reply = (text: unknown, chatId?: string, options?: unknown) => sock.reply(chatId ? chatId : m.chat, text, vM, options);
       m.quoted.copy = () => smsg(sock, M.fromObject(M.toObject(vM)), ctx);
@@ -164,7 +180,7 @@ export async function smsg(sock: any, m: any, ctx: any = {}): Promise<any> {
     m.name = m.pushName || m.sender;
   }
   if (m.msg && m.msg.url) {
-    m.download = (save?: string) => sock.downloadM(m.msg, m.mtype.replace(/message/i, ""), save);
+    m.download = (save?: string) => sock.downloadM(m.msg, String(m.mtype || "").replace(/message/i, ""), save);
   }
   m.copy = () => smsg(sock, M.fromObject(M.toObject(m)), ctx);
   m.forward = (jid: string, force?: boolean, options?: unknown) => sock.copyNForward(jid || m.chat, m, force === true, options || {});

@@ -719,9 +719,11 @@ export async function download(
   } catch {}
   const { downloadContentFromMessage: dl } = B;
   const stream = await dl(mediaMsg, kind);
-  let buf = Buffer.from([]);
-  for await (const chunk of stream) buf = Buffer.concat([buf, chunk as Buffer]);
-  return buf;
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+  }
+  return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
 }
 
 export async function media(

@@ -48,6 +48,7 @@ const serialize_js_1 = require("./serialize.js");
 const WA = __importStar(require("../sdk/whatsapp.js"));
 const loader_js_1 = require("../sdk/loader.js");
 const proxy_js_1 = require("../sdk/common/proxy.js");
+const lru_js_1 = require("../sdk/common/lru.js");
 const auth_js_1 = require("./auth.js");
 let cachedBaileys = null;
 let downloadCounter = 0;
@@ -373,12 +374,7 @@ class Connection extends node_events_1.EventEmitter {
                 const id = raw && raw.key && raw.key.id;
                 if (!id)
                     return;
-                if (!messageCache.has(id) && messageCache.size >= 1000) {
-                    const first = messageCache.keys().next().value;
-                    if (first !== undefined)
-                        messageCache.delete(first);
-                }
-                messageCache.set(id, raw);
+                (0, lru_js_1.boundedSet)(messageCache, String(id), raw, 1000);
             }
             catch { }
         };
@@ -417,8 +413,10 @@ class Connection extends node_events_1.EventEmitter {
             getMessage: async (key) => {
                 try {
                     const id = key && key.id;
-                    if (id && messageCache.has(id))
-                        return messageCache.get(id);
+                    const cached = id ? messageCache.get(id) : undefined;
+                    if (cached && typeof cached === "object" && "message" in cached)
+                        return cached.message;
+                    return cached;
                 }
                 catch { }
                 return undefined;
@@ -435,7 +433,15 @@ class Connection extends node_events_1.EventEmitter {
         this.sock = sock;
         this.store = null;
         this.extendSock(sock, B);
-        sock.ev.on("creds.update", saveCreds);
+        sock.ev.on("creds.update", () => {
+            // Baileys does not await this listener; report persistence failures
+            // instead of turning them into unhandled promise rejections.
+            Promise.resolve()
+                .then(() => saveCreds())
+                .catch((error) => {
+                this.emitError({ message: "Failed to save credentials: " + ((error && error.message) || error) });
+            });
+        });
         sock.ev.on("creds.update", (update) => {
             try {
                 const creds = update || {};
@@ -463,16 +469,28 @@ class Connection extends node_events_1.EventEmitter {
             }
             catch { }
         });
-        sock.ev.on("connection.update", (update) => this.onConnectionUpdate(update, B, state));
+        sock.ev.on("connection.update", (update) => {
+            this.onConnectionUpdate(update, B, state).catch((e) => {
+                this.emitError({ message: "connection.update: " + ((e && e.message) || e) });
+            });
+        });
         sock.ev.on("messages.upsert", ({ messages, type }) => {
             for (const raw of messages || [])
                 rememberMessage(raw);
             if (type !== "notify")
                 return;
-            for (const raw of messages || [])
-                this.handleMessage(raw).catch((e) => {
+            if (!Array.isArray(messages))
+                return;
+            for (const raw of messages) {
+                try {
+                    this.handleMessage(raw).catch((e) => {
+                        this.emitError({ message: "handleMessage: " + ((e && e.message) || e) });
+                    });
+                }
+                catch (e) {
                     this.emitError({ message: "handleMessage: " + ((e && e.message) || e) });
-                });
+                }
+            }
         });
         sock.ev.on("messages.update", (updates) => {
             try {
@@ -480,9 +498,18 @@ class Connection extends node_events_1.EventEmitter {
             }
             catch { }
         });
-        sock.ev.on("group-participants.update", (u) => this.onGroupParticipants(u));
+        sock.ev.on("group-participants.update", (u) => {
+            try {
+                this.onGroupParticipants(u);
+            }
+            catch (e) {
+                this.emitError({ message: "group-participants.update: " + ((e && e.message) || e) });
+            }
+        });
         sock.ev.on("groups.update", (updates) => {
-            for (const u of updates || []) {
+            if (!Array.isArray(updates))
+                return;
+            for (const u of updates) {
                 try {
                     if (u && u.id && groupCache)
                         groupCache.set(u.id, u);
@@ -491,7 +518,8 @@ class Connection extends node_events_1.EventEmitter {
                 this.onGroupsUpdate(u);
             }
         });
-        this.loadPlugins();
+        if (this.opts.load_plugins !== false)
+            this.loadPlugins();
         this.emit("prepare", { display: "prepare", message: "Session ready, plugins loaded." });
         this.maybePairing(sock, state).catch((e) => {
             this.emitError({ message: "Pairing failed: " + ((e && e.message) || e) });
@@ -816,6 +844,11 @@ class Connection extends node_events_1.EventEmitter {
     get conn() {
         return this.sock;
     }
+    requireSock() {
+        if (!this.sock)
+            throw new Error("WhatsApp not connected");
+        return this.sock;
+    }
     async sendMessage(jid, content, options) {
         if (!this.sock || typeof this.sock.sendMessage !== "function") {
             throw new Error("WhatsApp not connected");
@@ -833,7 +866,7 @@ class Connection extends node_events_1.EventEmitter {
     }
     async sendPoll(jid, question, opts, quoted) {
         const o = Array.isArray(opts) ? { options: opts } : opts || {};
-        return WA.poll(this.sock, jid, question, o.options || [], quoted);
+        return WA.poll(this.requireSock(), jid, question, o.options || [], quoted);
     }
     async sendMessageModify(jid, text, quoted, preview = {}) {
         const content = { text: String(text == null ? "" : text) };
@@ -845,13 +878,13 @@ class Connection extends node_events_1.EventEmitter {
                 url: preview.url || ""
             };
         }
-        return this.sock.sendMessage(jid, content, quoted ? { quoted } : {});
+        return this.requireSock().sendMessage(jid, content, quoted ? { quoted } : {});
     }
     async sendFile(jid, src, filename, caption, quoted) {
-        return WA.file(this.sock, jid, src, filename, caption, quoted);
+        return WA.file(this.requireSock(), jid, src, filename, caption, quoted);
     }
     async sendSticker(jid, bufOrPath, quoted, meta) {
-        return WA.sticker(this.sock, jid, bufOrPath, quoted, meta);
+        return WA.sticker(this.requireSock(), jid, bufOrPath, quoted, meta);
     }
     async groupStatus(jid, content) {
         if (!this.sock || typeof this.sock.sendMessage !== "function") {
@@ -861,19 +894,19 @@ class Connection extends node_events_1.EventEmitter {
         return this.sock.sendMessage("status@broadcast", payload, {});
     }
     async sendReact(jid, key, emoji) {
-        return this.sock.sendMessage(jid, { react: { text: String(emoji || ""), key } });
+        return this.requireSock().sendMessage(jid, { react: { text: String(emoji || ""), key } });
     }
     async rejectCall(callId, callFrom) {
-        return WA.rejectCall(this.sock, callId, callFrom);
+        return WA.rejectCall(this.requireSock(), callId, callFrom);
     }
     watchCalls(fn) {
-        return WA.watchCalls(this.sock, fn);
+        return WA.watchCalls(this.requireSock(), fn);
     }
     async sendContact(jid, name, number, quoted) {
         const num = String(number || name || "").replace(/\D/g, "");
         const display = String(name || num);
         const vcard = "BEGIN:VCARD\nVERSION:3.0\nFN:" + display + "\nTEL;type=CELL;type=VOICE;waid=" + num + ":+" + num + "\nEND:VCARD";
-        return this.sock.sendMessage(jid, { contacts: { displayName: display, contacts: [{ vcard }] } }, quoted ? { quoted } : {});
+        return this.requireSock().sendMessage(jid, { contacts: { displayName: display, contacts: [{ vcard }] } }, quoted ? { quoted } : {});
     }
     async sendLinkPreview(jid, text, quoted, preview) {
         return this.sendMessageModify(jid, text, quoted, preview);
@@ -882,22 +915,23 @@ class Connection extends node_events_1.EventEmitter {
         const content = { video: src, ptv: true, gifPlayback: false };
         if (caption)
             content.caption = String(caption);
-        return this.sock.sendMessage(jid, content, quoted ? { quoted } : {});
+        return this.requireSock().sendMessage(jid, content, quoted ? { quoted } : {});
     }
     async sendAlbumMessage(jid, items, quoted) {
         const out = [];
         for (const it of items || []) {
-            out.push(await WA.file(this.sock, jid, it.src || it, it.filename, it.caption, quoted));
+            out.push(await WA.file(this.requireSock(), jid, it.src || it, it.filename, it.caption, quoted));
         }
         return out;
     }
     async sendProgress(jid, text, steps, quoted) {
         steps = steps || [];
-        let key = await this.sock.sendMessage(jid, { text: String(text) }, quoted ? { quoted } : {});
+        const sock = this.requireSock();
+        let key = await sock.sendMessage(jid, { text: String(text) }, quoted ? { quoted } : {});
         for (const s of steps) {
             await new Promise((r) => setTimeout(r, 800));
             try {
-                key = await this.sock.sendMessage(jid, { text: String(s), edit: key.key });
+                key = await sock.sendMessage(jid, { text: String(s), edit: key.key });
             }
             catch { }
         }
@@ -907,13 +941,13 @@ class Connection extends node_events_1.EventEmitter {
         return this.reply(jid, text, quoted);
     }
     async copyNForward(jid, msg, force, options) {
-        return this.sock.copyNForward(jid, msg, force, options);
+        return this.requireSock().copyNForward(jid, msg, force, options);
     }
     async forward(jid, msg, force = true, options) {
-        return WA.forward(this.sock, jid, msg, force, options);
+        return WA.forward(this.requireSock(), jid, msg, force, options);
     }
     async downloadMediaMessage(msg, kind) {
-        return WA.download(msg, kind || "buffer", this.sock, msg);
+        return WA.download(msg, kind || "buffer", this.requireSock(), msg);
     }
     getCachedMessage(key) {
         try {
@@ -925,49 +959,49 @@ class Connection extends node_events_1.EventEmitter {
         return undefined;
     }
     watchPoll(fn) {
-        WA.watchPoll(this.sock, async (key) => this.getCachedMessage(key), fn);
+        WA.watchPoll(this.requireSock(), async (key) => this.getCachedMessage(key), fn);
     }
     async groupAdmin(chat, action, users) {
-        return WA.groupAdmin(this.sock, chat, action, users);
+        return WA.groupAdmin(this.requireSock(), chat, action, users);
     }
     async groupApprove(chat, users, approve = true) {
-        return WA.groupApprove(this.sock, chat, users, approve);
+        return WA.groupApprove(this.requireSock(), chat, users, approve);
     }
     async broadcast(jids, content, gapMs) {
-        return WA.broadcast(this.sock, jids, content, gapMs);
+        return WA.broadcast(this.requireSock(), jids, content, gapMs);
     }
     async typing(chat, action, ms) {
-        return WA.typing(this.sock, chat, action, ms);
+        return WA.typing(this.requireSock(), chat, action, ms);
     }
     async sendButtons(jid, text, list, footer, quoted, media, flow) {
-        return WA.buttons(this.sock, jid, text, list, footer, quoted, media, flow);
+        return WA.buttons(this.requireSock(), jid, text, list, footer, quoted, media, flow);
     }
     async sendIAMessage(jid, list, quoted, opts) {
-        return WA.sendIAMessage(this.sock, jid, list, quoted, opts);
+        return WA.sendIAMessage(this.requireSock(), jid, list, quoted, opts);
     }
     async sendGroupInvite(participant, groupJid, inviteCode, inviteTtl, groupName, caption) {
-        return WA.groupInvite(this.sock, participant, groupJid, inviteCode, inviteTtl, groupName, caption);
+        return WA.groupInvite(this.requireSock(), participant, groupJid, inviteCode, inviteTtl, groupName, caption);
     }
     async newsletterQuery(type, jid) {
-        return WA.newsletterQuery(this.sock, type, jid);
+        return WA.newsletterQuery(this.requireSock(), type, jid);
     }
     async sendHtml(jid, opts) {
-        return WA.sendHtml(this.sock, jid, opts);
+        return WA.sendHtml(this.requireSock(), jid, opts);
     }
     async sendAd(jid, text, ad, quoted) {
-        return WA.sendAd(this.sock, jid, text, ad, quoted);
+        return WA.sendAd(this.requireSock(), jid, text, ad, quoted);
     }
     async sendRichResponse(jid, blocks, opts) {
-        return WA.sendRichResponse(this.sock, jid, blocks, opts);
+        return WA.sendRichResponse(this.requireSock(), jid, blocks, opts);
     }
     async deleteMessage(jid, keyOrId) {
-        return WA.deleteMessage(this.sock, jid, keyOrId);
+        return WA.deleteMessage(this.requireSock(), jid, keyOrId);
     }
     async sendMetaMsg(jid, blocks, opts) {
-        return WA.sendMetaMsg(this.sock, jid, blocks, opts);
+        return WA.sendMetaMsg(this.requireSock(), jid, blocks, opts);
     }
     async carousel(jid, cards, opts) {
-        return WA.carousel(this.sock, jid, cards, opts);
+        return WA.carousel(this.requireSock(), jid, cards, opts);
     }
     async close() {
         this.closed = true;

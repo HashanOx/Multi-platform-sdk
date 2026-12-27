@@ -7,6 +7,8 @@ export interface PairingOptions {
 }
 export interface ConnectionOptions {
     plugins_dir?: string;
+    /** Set false to disable the legacy plugin loader (used by the modern adapter). */
+    load_plugins?: boolean;
     session_dir?: string;
     online?: boolean;
     presence?: boolean | Record<string, unknown>;
@@ -74,6 +76,7 @@ export declare class Connection extends EventEmitter {
     runTapCommand(m: any, tapId: string): Promise<boolean>;
     extendSock(sock: any, B: any): void;
     get conn(): any;
+    private requireSock;
     sendMessage(jid: string, content: unknown, options?: unknown): Promise<unknown>;
     reply(jid: string, text: unknown, quoted?: unknown): Promise<unknown>;
     sendPoll(jid: string, question: string, opts: string[] | {

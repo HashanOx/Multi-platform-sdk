@@ -254,6 +254,7 @@ export class AkanoBot extends EventEmitter {
   private autoSyncOnStart: boolean;
   private counters: BotMetrics;
   private shutdownTimeoutMs: number;
+  private shutdownPromise: Promise<void> | null = null;
   private activeDispatches = 0;
   private drainWaiters: Array<{
     resolve: (drained: boolean) => void;
@@ -307,11 +308,11 @@ export class AkanoBot extends EventEmitter {
       watch: opts.commands?.watch,
       onLoad: (cat, count) => {
         this.logger.debug("commands loaded", { category: cat, count });
-        this.emit("commands:loaded", { category: cat, count });
+        this.emitSafe("commands:loaded", { category: cat, count });
       },
       onError: (file, err) => {
         this.logger.error("commands error", { file, error: String(err.message) });
-        this.emit("commands:error", { file, error: String(err.message) });
+        this.emitSafe("commands:error", { file, error: String(err.message) });
       }
     });
 
@@ -347,11 +348,11 @@ export class AkanoBot extends EventEmitter {
         ...(pluginOptions.maxFileSize !== undefined ? { maxFileSize: pluginOptions.maxFileSize } : {}),
         onLoad: (category, count) => {
           this.logger.debug("plugin loaded", { category, count });
-          this.emit("plugins:loaded", { category, count });
+          this.emitSafe("plugins:loaded", { category, count });
         },
         onError: (file, err) => {
           this.logger.error("plugin error", { file, error: String(err.message) });
-          this.emit("plugins:error", { file, error: String(err.message) });
+          this.emitSafe("plugins:error", { file, error: String(err.message) });
         }
       });
     }
@@ -370,7 +371,7 @@ export class AkanoBot extends EventEmitter {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         this.logger.error("plugin error", { file: pluginOptions.dir, error: message });
-        this.emit("plugins:error", { file: pluginOptions.dir || "", error: message });
+        this.emitSafe("plugins:error", { file: pluginOptions.dir || "", error: message });
       }
     }
 
@@ -406,7 +407,7 @@ export class AkanoBot extends EventEmitter {
         } else {
           this.logger.debug("session " + evt, { sessionId: data?.sessionId, status: data?.status });
         }
-        this.emit("session:" + evt, data);
+        this.emitSafe("session:" + evt, data);
       });
     }
 
@@ -444,13 +445,28 @@ export class AkanoBot extends EventEmitter {
     return super.emit(event, ...args);
   }
 
+  private emitSafe(event: string, ...args: unknown[]): void {
+    try {
+      this.emit(event, ...args);
+    } catch (error) {
+      this.logger.error("event listener failed", {
+        event,
+        error: (error as Error)?.message || String(error)
+      });
+    }
+  }
+
   private safeError(err: unknown): void {
     const error = err instanceof Error ? err : new Error(String(err));
     this.counters.errors++;
     this.logger.error("bot error", { error: error.message });
     const data = { error };
-    if (this.listenerCount("error") > 0) this.emit("error", error);
-    this.emit("bot:error", data);
+    try {
+      if (this.listenerCount("error") > 0) this.emitSafe("error", error);
+    } catch {}
+    try {
+      this.emitSafe("bot:error", data);
+    } catch {}
   }
 
   private createPlatformHandle(platform: SessionPlatform): PlatformHandle {
@@ -515,8 +531,15 @@ export class AkanoBot extends EventEmitter {
     interaction: Interaction
   ): Promise<{ matched: boolean; result?: unknown; error?: Error }> {
     if (!interaction || this.shuttingDown) return { matched: false };
-    this.emit("interaction", interaction);
-    return this.interactions.handle(interaction);
+    this.activeDispatches++;
+    try {
+      try {
+        this.emitSafe("interaction", interaction);
+      } catch {}
+      return await this.interactions.handle(interaction);
+    } finally {
+      this.finishDispatch();
+    }
   }
 
   /** Dispatch a normalized incoming message through the command registry. */
@@ -584,7 +607,7 @@ export class AkanoBot extends EventEmitter {
         senderId: msg.sender?.id
       });
     }
-    this.emit("message", msg);
+    this.emitSafe("message", msg);
 
     const parsed = msg.command
       ? {
@@ -656,11 +679,11 @@ export class AkanoBot extends EventEmitter {
       if (this.logger.enabled("debug")) {
         this.logger.debug("unknown command", { command: parsed.command, platform: msg.platform });
       }
-      this.emit("unknown", { command: parsed.command, ctx, durationMs });
+      this.emitSafe("unknown", { command: parsed.command, ctx, durationMs });
       return result;
     }
 
-    this.emit("command:duration", {
+    this.emitSafe("command:duration", {
       command: parsed.command,
       resolved,
       platform: msg.platform,
@@ -678,8 +701,14 @@ export class AkanoBot extends EventEmitter {
           error: result.error.message
         });
       }
-      this.emit("command", { command: parsed.command, resolved, ctx, result, durationMs });
-      this.emit("command:error", { command: parsed.command, resolved, ctx, error: result.error, durationMs });
+      this.emitSafe("command", { command: parsed.command, resolved, ctx, result, durationMs });
+      this.emitSafe("command:error", {
+        command: parsed.command,
+        resolved,
+        ctx,
+        error: result.error,
+        durationMs
+      });
     } else {
       this.counters.commandsExecuted++;
       if (this.logger.enabled("info")) {
@@ -689,8 +718,8 @@ export class AkanoBot extends EventEmitter {
           durationMs
         });
       }
-      this.emit("command", { command: parsed.command, resolved, ctx, result, durationMs });
-      this.emit("command:executed", {
+      this.emitSafe("command", { command: parsed.command, resolved, ctx, result, durationMs });
+      this.emitSafe("command:executed", {
         command: parsed.command,
         resolved,
         ctx,
@@ -766,23 +795,27 @@ export class AkanoBot extends EventEmitter {
     await this.session.destroyAll();
   }
 
-  async shutdown(timeoutMs: number = this.shutdownTimeoutMs): Promise<void> {
+  shutdown(timeoutMs: number = this.shutdownTimeoutMs): Promise<void> {
+    if (this.shutdownPromise) return this.shutdownPromise;
     this.shuttingDown = true;
-    await this.closeWebhookServer();
-    const drained = await this.drain(timeoutMs);
-    if (!drained) {
-      this.logger.warn("shutdown drain timed out", { activeDispatches: this.activeDispatches });
-    }
-    try {
-      this.emit("shutdown", { drained, activeDispatches: this.activeDispatches });
-    } catch {}
-    try {
-      this.commands.loader.stopWatch();
-    } catch {}
-    try {
-      this.plugins.stop();
-    } catch {}
-    await this.session.shutdown();
+    this.shutdownPromise = (async () => {
+      await this.closeWebhookServer();
+      const drained = await this.drain(timeoutMs);
+      if (!drained) {
+        this.logger.warn("shutdown drain timed out", { activeDispatches: this.activeDispatches });
+      }
+      try {
+        this.emitSafe("shutdown", { drained, activeDispatches: this.activeDispatches });
+      } catch {}
+      try {
+        this.commands.loader.stopWatch();
+      } catch {}
+      try {
+        this.plugins.stop();
+      } catch {}
+      await this.session.shutdown();
+    })();
+    return this.shutdownPromise;
   }
 
   /**
@@ -814,7 +847,7 @@ export class AkanoBot extends EventEmitter {
       throw e;
     }
     this.logger.info("webhook server listening", info);
-    this.emit("webhook:listening", info);
+    this.emitSafe("webhook:listening", info);
     return info;
   }
 
@@ -844,11 +877,19 @@ export class AkanoBot extends EventEmitter {
     const handlers: Array<{ signal: NodeJS.Signals; handler: () => void }> = [];
     for (const signal of signals) {
       const handler = () => {
-        void this.shutdown().finally(() => {
-          try {
-            process.exit(0);
-          } catch {}
-        });
+        void this.shutdown().then(
+          () => {
+            try {
+              process.exit(0);
+            } catch {}
+          },
+          (error) => {
+            this.safeError(error);
+            try {
+              process.exit(1);
+            } catch {}
+          }
+        );
       };
       try {
         process.on(signal, handler);
@@ -874,6 +915,7 @@ export class AkanoBot extends EventEmitter {
     intervalMs?: number;
     onLimit?: (rssMb: number, limitMb: number) => void;
   }): () => void {
+    if (!opts || typeof opts !== "object") throw new TypeError("watchMemory requires an options object");
     const limitMb = Number(opts.limitMb) || 0;
     const intervalMs = Math.max(10, Number(opts.intervalMs) || 60000);
     const timer = setInterval(() => {
@@ -881,7 +923,7 @@ export class AkanoBot extends EventEmitter {
       const rssMb = process.memoryUsage().rss / (1024 * 1024);
       if (rssMb >= limitMb) {
         try {
-          this.emit("memory:limit", { rssMb, limitMb });
+          this.emitSafe("memory:limit", { rssMb, limitMb });
         } catch {}
         try {
           opts.onLimit?.(rssMb, limitMb);

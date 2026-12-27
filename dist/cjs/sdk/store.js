@@ -22,11 +22,12 @@ class PersistentStore {
     dirty = false;
     saving = null;
     closed = false;
+    closing = null;
     writeError = null;
     onError;
     constructor(driver, initial = {}, name = "store", onError) {
         this.driver = driver;
-        this.data = { ...initial };
+        this.data = Object.assign(Object.create(null), initial || {});
         this.name = name;
         this.onError = onError;
     }
@@ -51,17 +52,25 @@ class PersistentStore {
         }
         return new PersistentStore(driver, initial, name, opts.onError);
     }
+    assertOpen() {
+        if (this.closed)
+            throw new Error("PersistentStore is closed");
+    }
     get(key) {
+        if (!Object.prototype.hasOwnProperty.call(this.data, key))
+            return undefined;
         return this.data[key];
     }
     has(key) {
         return Object.prototype.hasOwnProperty.call(this.data, key);
     }
     set(key, value) {
+        this.assertOpen();
         this.data[key] = value;
         this.persist();
     }
     delete(key) {
+        this.assertOpen();
         if (!Object.prototype.hasOwnProperty.call(this.data, key))
             return false;
         delete this.data[key];
@@ -75,7 +84,7 @@ class PersistentStore {
         return this.keys(prefix).map((k) => [k, this.data[k]]);
     }
     snapshot() {
-        return { ...this.data };
+        return Object.fromEntries(Object.entries(this.data));
     }
     /** Create a typed model backed by this store. */
     model(options) {
@@ -123,21 +132,26 @@ class PersistentStore {
         }
     }
     /** Flush pending writes and release the driver. Rejects if a write failed. */
-    async close() {
-        let failed = null;
-        try {
-            await this.flush();
-        }
-        catch (error) {
-            failed = error;
-        }
-        this.closed = true;
-        try {
-            await this.driver?.close?.();
-        }
-        catch { }
-        if (failed !== null)
-            throw failed;
+    close() {
+        if (this.closing)
+            return this.closing;
+        this.closing = (async () => {
+            let failed = null;
+            try {
+                await this.flush();
+            }
+            catch (error) {
+                failed = error;
+            }
+            this.closed = true;
+            try {
+                await this.driver?.close?.();
+            }
+            catch { }
+            if (failed !== null)
+                throw failed;
+        })();
+        return this.closing;
     }
 }
 exports.PersistentStore = PersistentStore;

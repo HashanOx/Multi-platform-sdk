@@ -86,15 +86,31 @@ export function decryptJSON<T = unknown>(payload: string, passphrase?: string | 
 
 /**
  * Resolve the active encryption passphrase from an option or the environment.
- * `false` explicitly disables encryption; `true` uses `SDK_SESSION_KEY`.
+ * `false` explicitly disables encryption; `true` explicitly requires a key from
+ * `SDK_SESSION_KEY` and throws when it is missing instead of silently writing
+ * plaintext. `undefined`/`null` uses the environment when present.
  */
 export function resolveEncryptionKey(setting?: EncryptionSetting, envVar = "SDK_SESSION_KEY"): string | null {
   if (setting === false) return null;
   if (typeof setting === "string") return setting || null;
-  if (setting && typeof setting === "object") {
-    if (typeof setting.key === "string" && setting.key) return setting.key;
-    if (setting.key === false) return null;
-  }
   const env = process.env[envVar];
-  return env && env.trim() ? env.trim() : null;
+  const envKey = env && env.trim() ? env.trim() : null;
+  if (setting && typeof setting === "object") {
+    if (setting.key === false) return null;
+    if (typeof setting.key === "string") return setting.key || null;
+    if (setting.key === true) {
+      if (!envKey) {
+        throw new Error(
+          `Encryption was enabled but no encryption key is configured (set ${envVar} or pass encryption.key)`
+        );
+      }
+      return envKey;
+    }
+  }
+  if (setting === true && !envKey) {
+    throw new Error(
+      `Encryption was enabled but no encryption key is configured (set ${envVar} or pass encryption.key)`
+    );
+  }
+  return envKey;
 }

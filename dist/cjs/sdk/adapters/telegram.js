@@ -4,6 +4,7 @@ exports.TelegramAdapter = void 0;
 exports.extractTelegramMedia = extractTelegramMedia;
 const grammy_1 = require("grammy");
 const proxy_js_1 = require("../common/proxy.js");
+const lru_js_1 = require("../common/lru.js");
 const loader_js_1 = require("../loader.js");
 const base_js_1 = require("./base.js");
 const message_js_1 = require("../message.js");
@@ -96,7 +97,7 @@ class TelegramAdapter extends base_js_1.BaseAdapter {
     rememberSent(chatId, result) {
         const id = result && typeof result === "object" ? result.message_id : undefined;
         if (typeof id === "number")
-            this.lastSent.set(chatId, id);
+            (0, lru_js_1.boundedSet)(this.lastSent, chatId, id);
     }
     async initialize() {
         if (this.initialized)
@@ -166,7 +167,7 @@ class TelegramAdapter extends base_js_1.BaseAdapter {
             if (opts && typeof opts === "object" && opts.messageId !== undefined) {
                 return Number(opts.messageId);
             }
-            return adapter.lastSent.get(chatId) ?? messageIdNum;
+            return (0, lru_js_1.boundedGet)(adapter.lastSent, chatId) ?? messageIdNum;
         };
         const editExtra = (opts) => {
             if (!opts || typeof opts !== "object")

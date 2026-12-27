@@ -73,8 +73,16 @@ export function shouldProxy(targetUrl) {
             return false;
         }
         if (entry.includes("*")) {
-            const re = new RegExp(`^${entry.replace(/\./g, "\\.").replace(/\*/g, ".*")}$`);
-            if (re.test(host))
+            const pattern = entry
+                .split("*")
+                .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+                .join(".*");
+            let re = null;
+            try {
+                re = new RegExp(`^${pattern}$`);
+            }
+            catch { }
+            if (re && re.test(host))
                 return false;
         }
     }
@@ -236,7 +244,12 @@ export async function fetchWithRetry(url, init = {}, opts = {}) {
             return statusList.includes(status);
         return status === 408 || status === 429 || status >= 500;
     };
-    const proxyOpts = opts.proxy ? { proxy: opts.proxy } : {};
+    // Always pass timeoutMs through: when 0, proxyFetch must not substitute its
+    // default 30s timeout.
+    const proxyOpts = {
+        timeoutMs,
+        ...(opts.proxy ? { proxy: opts.proxy } : {})
+    };
     let lastError;
     for (let attempt = 1; attempt <= attempts; attempt++) {
         const attemptInit = { ...init };
@@ -283,11 +296,26 @@ export async function fetchViaProxy(url, opts = {}) {
     const maxRedirects = opts.maxRedirects ?? 5;
     const timeoutMs = opts.timeoutMs === undefined ? 30000 : Number(opts.timeoutMs);
     let current = String(url);
+    let headers = opts.headers ? { ...opts.headers } : undefined;
+    let previousOrigin = "";
     for (let i = 0;; i++) {
         const target = new URL(current);
+        if (target.protocol !== "http:" && target.protocol !== "https:") {
+            throw new Error(`Unsupported protocol for proxy fetch: ${target.protocol}`);
+        }
+        const origin = target.origin;
+        if (previousOrigin && previousOrigin !== origin && headers) {
+            // Never leak credentials to a different host on redirect.
+            headers = { ...headers };
+            for (const name of Object.keys(headers)) {
+                if (/^(authorization|cookie|proxy-authorization)$/i.test(name))
+                    delete headers[name];
+            }
+        }
+        previousOrigin = origin;
         const mod = target.protocol === "http:" ? http : https;
         const res = await new Promise((resolve, reject) => {
-            const req = mod.request(target, { method: "GET", agent: agent, headers: opts.headers }, (r) => {
+            const req = mod.request(target, { method: "GET", agent: agent, headers }, (r) => {
                 const chunks = [];
                 r.on("data", (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
                 r.on("end", () => resolve({ status: r.statusCode || 0, headers: r.headers || {}, body: Buffer.concat(chunks) }));

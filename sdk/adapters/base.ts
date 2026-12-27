@@ -37,7 +37,7 @@ export abstract class BaseAdapter extends EventEmitter implements PlatformAdapte
     this._status = next;
     this._error = error;
     if (error) this.safeEmit("error", { sessionId: this.sessionId, error });
-    this.emit("status", this.info);
+    this.safeEmit("status", this.info);
   }
 
   abstract initialize(): Promise<void>;

@@ -27,7 +27,7 @@ export class BaseAdapter extends EventEmitter {
         this._error = error;
         if (error)
             this.safeEmit("error", { sessionId: this.sessionId, error });
-        this.emit("status", this.info);
+        this.safeEmit("status", this.info);
     }
     /** EventEmitter throws on an unhandled "error" event; avoid crashing the process. */
     safeEmit(evt, data) {

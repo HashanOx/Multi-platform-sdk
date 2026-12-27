@@ -10,7 +10,12 @@ export function isOptOutMessage(text, patterns = DEFAULT_OPT_OUT) {
         return false;
     return patterns.some((re) => {
         try {
-            return re.test(t);
+            if (re.global || re.sticky)
+                re.lastIndex = 0;
+            const matched = re.test(t);
+            if (re.global || re.sticky)
+                re.lastIndex = 0;
+            return matched;
         }
         catch {
             return false;
@@ -72,6 +77,13 @@ export class BroadcastEngine extends EventEmitter {
         if (this.opts.optOutFile)
             this.loadOptOuts(this.opts.optOutFile);
     }
+    /** Emit without letting a user listener break broadcast internals. */
+    emitSafe(event, payload) {
+        try {
+            this.emit(event, payload);
+        }
+        catch { }
+    }
     storageError(kind, action, file, error) {
         const detail = String(error?.message || error);
         try {
@@ -82,10 +94,7 @@ export class BroadcastEngine extends EventEmitter {
             this.opts.onStorageError?.(error, { kind, action, file });
         }
         catch { }
-        try {
-            this.emit("storage:error", { kind, action, file, error: detail });
-        }
-        catch { }
+        this.emitSafe("storage:error", { kind, action, file, error: detail });
     }
     loadOptOuts(file) {
         let raw;
@@ -114,13 +123,17 @@ export class BroadcastEngine extends EventEmitter {
         const file = this.opts.optOutFile;
         if (!file)
             return;
+        const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
         try {
             fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
-            const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
             fs.writeFileSync(tmp, JSON.stringify([...this.optOuts], null, 2));
             fs.renameSync(tmp, file);
         }
         catch (error) {
+            try {
+                fs.unlinkSync(tmp);
+            }
+            catch { }
             this.storageError("optout", "save", file, error);
         }
     }
@@ -130,7 +143,7 @@ export class BroadcastEngine extends EventEmitter {
         if (!this.optOuts.has(key)) {
             this.optOuts.add(key);
             this.saveOptOuts();
-            this.emit("optout", { platform: String(platform), chatId: String(chatId), key });
+            this.emitSafe("optout", { platform: String(platform), chatId: String(chatId), key });
         }
         return key;
     }
@@ -161,7 +174,7 @@ export class BroadcastEngine extends EventEmitter {
             if (!isOptOutMessage(text, this.opts.optOutPatterns))
                 return;
             this.optOut(msg.platform, msg.chat.id);
-            this.emit("optout:message", msg);
+            this.emitSafe("optout:message", msg);
         };
         bot.on("message", listener);
         return () => {
@@ -253,14 +266,18 @@ export class BroadcastEngine extends EventEmitter {
         const now = Date.now();
         if (now - lastSaveAt < 150)
             return lastSaveAt;
+        const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
         try {
             cp.updatedAt = now;
             fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
-            const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
             fs.writeFileSync(tmp, JSON.stringify(cp, null, 2));
             fs.renameSync(tmp, file);
         }
         catch (error) {
+            try {
+                fs.unlinkSync(tmp);
+            }
+            catch { }
             this.storageError("checkpoint", "save", file, error);
         }
         return now;
@@ -360,7 +377,7 @@ export class BroadcastEngine extends EventEmitter {
                 opts.onProgress?.(progress);
             }
             catch { }
-            this.emit("progress", progress);
+            this.emitSafe("progress", progress);
             if (result.status === "failed" && opts.stopOnError)
                 stopFlag = true;
         };

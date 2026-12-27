@@ -111,6 +111,8 @@ export declare class BroadcastEngine extends EventEmitter {
     private readonly opts;
     private optOuts;
     constructor(bot: BroadcastBotLike, opts?: BroadcastOptions);
+    /** Emit without letting a user listener break broadcast internals. */
+    private emitSafe;
     private storageError;
     private loadOptOuts;
     private saveOptOuts;

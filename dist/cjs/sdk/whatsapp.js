@@ -561,10 +561,11 @@ async function download(mediaMsg, kind, sock, fullMsg) {
     catch { }
     const { downloadContentFromMessage: dl } = B;
     const stream = await dl(mediaMsg, kind);
-    let buf = Buffer.from([]);
-    for await (const chunk of stream)
-        buf = Buffer.concat([buf, chunk]);
-    return buf;
+    const chunks = [];
+    for await (const chunk of stream) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    return chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
 }
 async function media(sock, chat, buf, kind, quoted, extra) {
     const content = { ...(extra || {}) };

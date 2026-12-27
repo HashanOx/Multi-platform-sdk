@@ -65,6 +65,12 @@ class CommandRegistry extends node_events_1.EventEmitter {
             raw
         };
     }
+    safeEmit(event, ...args) {
+        try {
+            this.emit(event, ...args);
+        }
+        catch { }
+    }
     register(command, category) {
         if (!command || !command.name)
             throw new Error("Command must have a name");
@@ -96,7 +102,7 @@ class CommandRegistry extends node_events_1.EventEmitter {
             this.categories.set(category, cat);
         }
         cat.commands.push(command);
-        this.emit("register", { command: command.name, category });
+        this.safeEmit("register", { command: command.name, category });
     }
     registerCategory(cat) {
         if (!cat || !cat.category || !Array.isArray(cat.commands))
@@ -109,7 +115,7 @@ class CommandRegistry extends node_events_1.EventEmitter {
                 continue;
             this.register(cmd, cat.category);
         }
-        this.emit("category", cat);
+        this.safeEmit("category", cat);
     }
     unregister(name) {
         const key = String(name).toLowerCase();
@@ -130,7 +136,7 @@ class CommandRegistry extends node_events_1.EventEmitter {
             if (cat.commands.length === 0)
                 this.categories.delete(categoryName);
         }
-        this.emit("unregister", { command: cmd.name, category: categoryName });
+        this.safeEmit("unregister", { command: cmd.name, category: categoryName });
         return true;
     }
     /** Remove every command belonging to a category. Returns number removed. */
@@ -247,20 +253,20 @@ class CommandRegistry extends node_events_1.EventEmitter {
         const resolved = this.resolveAlias(cmdName) || cmdName;
         const cmd = this.get(resolved);
         if (!cmd) {
-            this.emit("unknown", { command: cmdName, sessionId: ctx.sessionId });
+            this.safeEmit("unknown", { command: cmdName, sessionId: ctx.sessionId });
             return { matched: false };
         }
         if (!this.checkPlatform(ctx, cmd)) {
-            this.emit("platform_restricted", { command: cmd.name, sessionId: ctx.sessionId, platform: ctx.platform });
+            this.safeEmit("platform_restricted", { command: cmd.name, sessionId: ctx.sessionId, platform: ctx.platform });
             return { matched: true, error: new Error("Command not available on this platform") };
         }
         const perm = this.checkPermissions(ctx, cmd);
         if (!perm.ok) {
-            this.emit("permission_denied", { command: cmd.name, sessionId: ctx.sessionId, reason: perm.reason });
+            this.safeEmit("permission_denied", { command: cmd.name, sessionId: ctx.sessionId, reason: perm.reason });
             return { matched: true, error: new Error(perm.reason || "permission denied") };
         }
         const denied = (reason) => {
-            this.emit("permission_denied", { command: cmd.name, sessionId: ctx.sessionId, reason });
+            this.safeEmit("permission_denied", { command: cmd.name, sessionId: ctx.sessionId, reason });
             return { matched: true, error: new Error(reason) };
         };
         if (cmd.groupOnly && (!ctx.chat || ctx.chat.type === "private"))
@@ -284,12 +290,12 @@ class CommandRegistry extends node_events_1.EventEmitter {
         }
         const missing = (0, define_js_1.missingRequiredOptions)(cmd.options, ctx.named);
         if (missing.length) {
-            this.emit("missing_options", { command: cmd.name, sessionId: ctx.sessionId, missing });
+            this.safeEmit("missing_options", { command: cmd.name, sessionId: ctx.sessionId, missing });
             return { matched: true, error: new Error("missing_required: " + missing.join(", ")) };
         }
         const cd = this.checkCooldown(ctx, cmd);
         if (!cd.ok) {
-            this.emit("cooldown", { command: cmd.name, sessionId: ctx.sessionId, remaining: cd.remaining });
+            this.safeEmit("cooldown", { command: cmd.name, sessionId: ctx.sessionId, remaining: cd.remaining });
             return { matched: true, error: new Error(`Cooldown active, wait ${cd.remaining}s`) };
         }
         const chain = [...this.middleware, ...(cmd.middleware || [])];
@@ -303,11 +309,11 @@ class CommandRegistry extends node_events_1.EventEmitter {
         };
         try {
             const result = await runMiddleware();
-            this.emit("executed", { command: cmd.name, sessionId: ctx.sessionId });
+            this.safeEmit("executed", { command: cmd.name, sessionId: ctx.sessionId });
             return { matched: true, result };
         }
         catch (e) {
-            this.emit("command_error", { command: cmd.name, sessionId: ctx.sessionId, error: e });
+            this.safeEmit("command_error", { command: cmd.name, sessionId: ctx.sessionId, error: e });
             return { matched: true, error: e instanceof Error ? e : new Error(String(e)) };
         }
     }

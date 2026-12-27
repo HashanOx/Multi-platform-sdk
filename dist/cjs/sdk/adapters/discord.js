@@ -8,6 +8,7 @@ const message_js_1 = require("../message.js");
 const actions_js_1 = require("../actions.js");
 const webhook_js_1 = require("../webhook.js");
 const proxy_js_1 = require("../common/proxy.js");
+const lru_js_1 = require("../common/lru.js");
 const content_js_1 = require("../content.js");
 function collectInteractionArgs(options) {
     const args = [];
@@ -175,7 +176,7 @@ class DiscordAdapter extends base_js_1.BaseAdapter {
     }
     rememberSent(chatId, result) {
         if (result && typeof result === "object")
-            this.sentMessages.set(chatId, result);
+            (0, lru_js_1.boundedSet)(this.sentMessages, chatId, result);
     }
     async initialize() {
         if (this.initialized)
@@ -203,12 +204,14 @@ class DiscordAdapter extends base_js_1.BaseAdapter {
             if (readySeen)
                 return;
             readySeen = true;
-            if (this.status === "connecting" || this.status === "starting" || this.status === "reconnecting") {
+            const wasWaiting = this.status === "connecting" || this.status === "starting" || this.status === "reconnecting";
+            if (wasWaiting)
                 this.setStatus("online");
+            if (wasWaiting) {
+                this.emitEvent("ready", {
+                    message: "discord logged in as " + (client.user ? client.user.tag : this.accountId)
+                });
             }
-            this.emitEvent("ready", {
-                message: "discord logged in as " + (client.user ? client.user.tag : this.accountId)
-            });
         };
         // discord.js v14.16+ emits `clientReady` (`ready` is deprecated).
         client.once("clientReady", onReady);
@@ -344,7 +347,7 @@ class DiscordAdapter extends base_js_1.BaseAdapter {
                         ? (0, content_js_1.normalizeContent)(content, "discord").text || (0, content_js_1.normalizeContent)(content, "discord").caption || ""
                         : (0, message_js_1.textOf)(content);
                     if (!targetId) {
-                        const last = adapter.sentMessages.get(chatId);
+                        const last = (0, lru_js_1.boundedGet)(adapter.sentMessages, chatId);
                         if (last && typeof last.edit === "function") {
                             const { messageId: _m, ...rest } = extra;
                             return await last.edit({ content: editText, ...rest });

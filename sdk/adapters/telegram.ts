@@ -1,5 +1,6 @@
 import { Bot, InputFile } from "grammy";
 import { getProxyAgent, fetchViaProxy, fetchWithRetry } from "../common/proxy.js";
+import { boundedGet, boundedSet } from "../common/lru.js";
 import { need } from "../loader.js";
 import type { SessionPlatform, SessionOptions } from "../session-types.js";
 import { BaseAdapter } from "./base.js";
@@ -130,7 +131,7 @@ export class TelegramAdapter extends BaseAdapter {
 
   private rememberSent(chatId: string, result: any): void {
     const id = result && typeof result === "object" ? result.message_id : undefined;
-    if (typeof id === "number") this.lastSent.set(chatId, id);
+    if (typeof id === "number") boundedSet(this.lastSent, chatId, id);
   }
 
   async initialize(): Promise<void> {
@@ -195,7 +196,7 @@ export class TelegramAdapter extends BaseAdapter {
       if (opts && typeof opts === "object" && (opts as any).messageId !== undefined) {
         return Number((opts as any).messageId);
       }
-      return adapter.lastSent.get(chatId) ?? messageIdNum;
+      return boundedGet(adapter.lastSent, chatId) ?? messageIdNum;
     };
     const editExtra = (opts?: unknown): Record<string, unknown> => {
       if (!opts || typeof opts !== "object") return {};

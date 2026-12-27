@@ -20,7 +20,7 @@ export async function createAuthState(databaseUrl, name = "auth", opts = {}) {
     const { database } = Database.create(databaseUrl || null, name);
     const toSafe = (value) => JSON.parse(JSON.stringify(value, BufferJSON.replacer));
     const revive = (value) => JSON.parse(JSON.stringify(value), BufferJSON.reviver);
-    const encryptionKey = resolveEncryptionKey(opts.key === false ? false : { key: typeof opts.key === "string" ? opts.key : undefined });
+    const encryptionKey = resolveEncryptionKey(opts.key);
     let raw;
     try {
         raw = (await database.fetch()) || {};
@@ -209,6 +209,7 @@ export async function createFolderAuthState(folder, B) {
             return { kind: "corrupt", cause: error };
         }
     }
+    /** Read a JSON record, falling back to its known-good `.bak` copy. */
     async function readData(file) {
         const filePath = path.join(folder, fixAuthFileName(file));
         const bakPath = `${filePath}.bak`;
@@ -235,15 +236,39 @@ export async function createFolderAuthState(folder, B) {
         const tmpPath = `${filePath}.tmp`;
         const bakPath = `${filePath}.bak`;
         await withFileLock(filePath, async () => {
-            await fs.promises.writeFile(tmpPath, JSON.stringify(data, BufferJSON.replacer), {
-                encoding: "utf8",
-                mode: 0o600
-            });
-            await fs.promises.rename(filePath, bakPath).catch((error) => {
+            // Only rotate the previous primary into .bak when it is valid JSON.
+            // Otherwise a recovered-from-backup corrupt primary would overwrite the
+            // only good copy with garbage on the next key update.
+            let rotatePrevious = false;
+            try {
+                const current = await fs.promises.readFile(filePath, "utf8");
+                JSON.parse(current, BufferJSON.reviver);
+                rotatePrevious = true;
+            }
+            catch (error) {
                 if (errorCode(error) !== "ENOENT")
-                    throw error;
-            });
-            await fs.promises.rename(tmpPath, filePath);
+                    rotatePrevious = false;
+            }
+            try {
+                await fs.promises.writeFile(tmpPath, JSON.stringify(data, BufferJSON.replacer), {
+                    encoding: "utf8",
+                    mode: 0o600
+                });
+                if (rotatePrevious) {
+                    await fs.promises.rename(filePath, bakPath).catch((error) => {
+                        if (errorCode(error) !== "ENOENT")
+                            throw error;
+                    });
+                }
+                await fs.promises.rename(tmpPath, filePath);
+            }
+            catch (error) {
+                try {
+                    await fs.promises.unlink(tmpPath);
+                }
+                catch { }
+                throw error;
+            }
         });
     }
     async function unlinkIgnoreMissing(filePath) {

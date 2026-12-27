@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Hardening for long-running bots**: malformed WhatsApp quoted payloads no
+  longer crash the serializer; `NO_PROXY` wildcard patterns escape regex
+  metacharacters; redirects from `fetchViaProxy()` drop `Authorization`,
+  `Cookie` and `Proxy-Authorization` on cross-origin hops; `fetchWithRetry()`
+  reliably passes `timeoutMs: 0` through; and session/auth paths validate
+  account ids (`parseSessionId`) to prevent path traversal.
+- **Session and lifecycle reliability**: `bot.shutdown()` and
+  `SessionManager.shutdown()` are idempotent; `dispatchInteraction()` counts
+  toward graceful drain; failed adapter creation no longer leaves stale
+  `session.json` metadata; `restart()` is serialized atomically; `recover()` is
+  single-flight; reconnect timers keep the process alive; commands/plugins and
+  session event listeners can no longer crash dispatch; stale session locks are
+  removed with an atomic rename + token check; and signal handlers exit non-zero
+  when shutdown fails.
+- **Persistence and encryption**: `PersistentStore` is prototype-safe, rejects
+  writes after `close()`, and closes idempotently; folder auth state preserves a
+  valid `.bak` when saving over corrupt credentials and cleans up temp files;
+  database writes stay atomic (failures are reported instead of falling back to
+  a non-atomic overwrite) and prototype-like keys load as own properties;
+  explicit encryption (`encryption: true`) now fails closed when no key is
+  configured; model `set()` rejects `undefined` values.
+- **Adapters and content**: per-chat message caches are bounded LRU maps;
+  Discord emits `ready` once instead of twice; modern WhatsApp sessions no
+  longer double-load legacy plugins; Telegram callback data is truncated by
+  UTF-8 byte length and invalid reply ids are ignored; unparseable buttons and
+  malformed poll/modal/style inputs degrade safely; webhook request errors are
+  classified (413 only for oversized bodies) and monitoring callbacks cannot
+  break responses; scheduler restore skips invalid entries instead of aborting.
+
 ## [2.2.1] - 2026-12-26
 
 ### Added

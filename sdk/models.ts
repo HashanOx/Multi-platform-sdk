@@ -120,9 +120,16 @@ export class TypedModel<T = Record<string, unknown>> {
       try {
         return JSON.parse(JSON.stringify(value)) as U;
       } catch {
-        return value;
+        throw new ModelValidationError(this.name, ["value must be JSON-serializable"]);
       }
     }
+  }
+
+  private ensureDefined<U>(value: U): U {
+    if (value === undefined) {
+      throw new ModelValidationError(this.name, ["value cannot be undefined"]);
+    }
+    return value;
   }
 
   private defaults(): Record<string, unknown> {
@@ -204,13 +211,13 @@ export class TypedModel<T = Record<string, unknown>> {
     if (!this.opts.schema && !this.opts.defaults) {
       if (this.opts.validate) {
         try {
-          return this.clone(this.opts.validate(input));
+          return this.ensureDefined(this.clone(this.opts.validate(input)));
         } catch (error: any) {
           if (error instanceof ModelValidationError) throw error;
           throw new ModelValidationError(this.name, [String(error?.message || error)]);
         }
       }
-      return this.clone(input as T);
+      return this.ensureDefined(this.clone(input as T));
     }
     if (input === null || input === undefined || typeof input !== "object" || Array.isArray(input)) {
       throw new ModelValidationError(this.name, ["value must be an object"]);
@@ -236,7 +243,7 @@ export class TypedModel<T = Record<string, unknown>> {
         throw new ModelValidationError(this.name, [String(error?.message || error)]);
       }
     }
-    return this.clone(result as T);
+    return this.ensureDefined(this.clone(result as T));
   }
 
   private decode(key: string, raw: unknown): T | undefined {

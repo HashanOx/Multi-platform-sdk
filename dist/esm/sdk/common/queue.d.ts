@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 export declare class Queue<T = unknown> extends EventEmitter {
     private items;
+    private waiters;
     add(item: T): void;
     has(item: T): boolean;
     delete(item: T): boolean;

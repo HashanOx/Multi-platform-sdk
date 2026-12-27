@@ -78,7 +78,9 @@ function readRequestBody(req, limit = 1_000_000) {
             const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
             size += buf.length;
             if (size > limit) {
-                reject(new Error("request body too large"));
+                const error = new Error("request body too large");
+                error.code = "BODY_TOO_LARGE";
+                reject(error);
                 try {
                     req.destroy();
                 }
@@ -188,7 +190,14 @@ class WebhookServer {
             const headers = { "content-type": "application/json", ...(out.headers || {}) };
             res.writeHead(out.status, headers);
             res.end(out.body === undefined ? "" : JSON.stringify(out.body));
-            this.opts.onRequest?.({ method, path: pathname, status: out.status });
+            if (typeof this.opts.onRequest === "function") {
+                try {
+                    this.opts.onRequest({ method, path: pathname, status: out.status });
+                }
+                catch {
+                    // A monitoring hook must never affect the HTTP response.
+                }
+            }
         };
         const healthPath = pathname === `${this.basePath}/health` || pathname === "/health";
         const metricsPath = pathname === `${this.basePath}/metrics` || pathname === "/metrics";
@@ -248,7 +257,8 @@ class WebhookServer {
             body = await readRequestBody(req);
         }
         catch (e) {
-            send(jsonResponse(413, { ok: false, error: String(e?.message || e) }));
+            const tooLarge = e?.code === "BODY_TOO_LARGE";
+            send(jsonResponse(tooLarge ? 413 : 400, { ok: false, error: String(e?.message || e) }));
             return;
         }
         const out = await this.handleRequest({ body, headers: req.headers, method, url: req.url });

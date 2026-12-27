@@ -66,9 +66,15 @@ export class TypedModel {
                 return JSON.parse(JSON.stringify(value));
             }
             catch {
-                return value;
+                throw new ModelValidationError(this.name, ["value must be JSON-serializable"]);
             }
         }
+    }
+    ensureDefined(value) {
+        if (value === undefined) {
+            throw new ModelValidationError(this.name, ["value cannot be undefined"]);
+        }
+        return value;
     }
     defaults() {
         const out = {};
@@ -168,7 +174,7 @@ export class TypedModel {
         if (!this.opts.schema && !this.opts.defaults) {
             if (this.opts.validate) {
                 try {
-                    return this.clone(this.opts.validate(input));
+                    return this.ensureDefined(this.clone(this.opts.validate(input)));
                 }
                 catch (error) {
                     if (error instanceof ModelValidationError)
@@ -176,7 +182,7 @@ export class TypedModel {
                     throw new ModelValidationError(this.name, [String(error?.message || error)]);
                 }
             }
-            return this.clone(input);
+            return this.ensureDefined(this.clone(input));
         }
         if (input === null || input === undefined || typeof input !== "object" || Array.isArray(input)) {
             throw new ModelValidationError(this.name, ["value must be an object"]);
@@ -206,7 +212,7 @@ export class TypedModel {
                 throw new ModelValidationError(this.name, [String(error?.message || error)]);
             }
         }
-        return this.clone(result);
+        return this.ensureDefined(this.clone(result));
     }
     decode(key, raw) {
         if (raw === undefined)

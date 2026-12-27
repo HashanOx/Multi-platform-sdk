@@ -509,10 +509,11 @@ export async function downloadAndSaveMediaMessage(sock, message, filename, attac
         ? message.mtype.replace(new RegExp("Message", "gi"), "")
         : mime.split("/")[0];
     const stream = await baileys().downloadContentFromMessage(quoted, messageType);
-    let buffer = Buffer.from([]);
+    const chunks = [];
     for await (const chunk of stream) {
-        buffer = Buffer.concat([buffer, chunk]);
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     }
+    const buffer = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
     const type = await fileTypeFromBuffer(buffer);
     const trueFileName = attachExtension ? filename + "." + ((type && type.ext) || "bin") : filename;
     await fs.promises.writeFile(trueFileName, buffer);

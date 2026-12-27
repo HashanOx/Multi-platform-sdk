@@ -68,6 +68,7 @@ export declare class TypedModel<T = Record<string, unknown>> {
     private now;
     private key;
     private clone;
+    private ensureDefined;
     private defaults;
     private validateField;
     private normalize;

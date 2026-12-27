@@ -255,6 +255,7 @@ export declare class AkanoBot extends EventEmitter {
     private autoSyncOnStart;
     private counters;
     private shutdownTimeoutMs;
+    private shutdownPromise;
     private activeDispatches;
     private drainWaiters;
     private customHandles;
@@ -267,6 +268,7 @@ export declare class AkanoBot extends EventEmitter {
     off(event: string | symbol, listener: (...args: any[]) => void): this;
     emit<K extends keyof BotEvents>(event: K, payload: BotEvents[K]): boolean;
     emit(event: string | symbol, ...args: any[]): boolean;
+    private emitSafe;
     private safeError;
     private createPlatformHandle;
     /**

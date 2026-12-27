@@ -218,10 +218,34 @@ function embedColor(color: number | string | undefined): number | undefined {
 
 function normalizeButtons(buttons: UnifiedContent["buttons"]): ContentButton[][] {
   if (!Array.isArray(buttons) || !buttons.length) return [];
+  const toButton = (raw: unknown): ContentButton | null => {
+    if (typeof raw === "string") return raw ? { text: raw } : null;
+    if (!raw || typeof raw !== "object") return null;
+    const b = raw as Record<string, unknown>;
+    return {
+      ...(b as object),
+      text: String(b.text ?? "")
+    } as ContentButton;
+  };
   const rows = (buttons as unknown[]).map((row) => (Array.isArray(row) ? row : [row]));
   return rows
-    .map((row) => (row as ContentButton[]).filter(Boolean).map((b) => ({ ...b, text: String(b.text ?? "") })))
+    .map((row) => (row as unknown[]).map(toButton).filter((b): b is ContentButton => b !== null))
+    .map((row) => row.filter((b) => b.text.length > 0 || !!b.url || b.id !== undefined))
     .filter((row) => row.length > 0);
+}
+
+/** Truncate to at most `maxBytes` UTF-8 bytes without splitting a code point. */
+function truncateUtf8(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  let out = "";
+  let bytes = 0;
+  for (const ch of text) {
+    const n = Buffer.byteLength(ch, "utf8");
+    if (bytes + n > maxBytes) break;
+    out += ch;
+    bytes += n;
+  }
+  return out;
 }
 
 function normalizeSelectOption(option: unknown): SelectOption | null {
@@ -506,12 +530,18 @@ export function buildTelegramContent(chatId: string, c: NormalizedContent): Tele
   const extra: Record<string, unknown> = {};
   if (c.parseMode && c.parseMode !== "none") extra.parse_mode = c.parseMode;
   if (c.silent) extra.disable_notification = true;
-  if (c.replyTo) extra.reply_parameters = { message_id: Number(c.replyTo) };
+  if (c.replyTo) {
+    const replyId = Number(c.replyTo);
+    if (Number.isSafeInteger(replyId) && replyId > 0) extra.reply_parameters = { message_id: replyId };
+  }
   const inlineKeyboard: Array<Array<Record<string, unknown>>> = c.buttons.map((row) =>
     row.map((b) =>
       b.url
         ? { text: b.text.slice(0, 64), url: b.url }
-        : { text: b.text.slice(0, 64), callback_data: String(b.id ?? b.text).slice(0, 64) }
+        : {
+            text: b.text.slice(0, 64),
+            callback_data: truncateUtf8(String(b.id ?? b.text), 64)
+          }
     )
   );
   for (const select of c.selects) {

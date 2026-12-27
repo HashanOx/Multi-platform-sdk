@@ -35,6 +35,7 @@ export declare class CommandRegistry extends EventEmitter {
      * Returns null when the text does not start with the prefix.
      */
     parse(text: unknown, prefix?: string): ParsedCommand | null;
+    private safeEmit;
     register(command: CommandDefinition, category: string): void;
     registerCategory(cat: CommandCategory): void;
     unregister(name: string): boolean;

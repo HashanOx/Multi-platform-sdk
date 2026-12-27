@@ -28,10 +28,27 @@ function writeFileAtomic(filePath: string, data: unknown): void {
     fs.closeSync(fd);
     fd = null;
     fs.renameSync(tmp, filePath);
-  } catch {
+  } catch (error) {
     if (fd !== null) { try { fs.closeSync(fd); } catch {} }
     try { fs.unlinkSync(tmp); } catch {}
-    fs.writeFileSync(filePath, text);
+    // Never fall back to a non-atomic overwrite: a failed rename means the
+    // write could not be completed safely, so report it instead of risking a
+    // truncated database file.
+    throw error;
+  }
+}
+
+/** Assign an own property even for keys like `__proto__`. */
+function setOwn<T>(target: Record<string, T>, key: string, value: T): void {
+  if (key === "__proto__") {
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true
+    });
+  } else {
+    target[key] = value;
   }
 }
 
@@ -133,7 +150,7 @@ function sqliteDriver(file: string): DatabaseDriver {
       const corrupt: string[] = [];
       for (const row of open().prepare("SELECT key, value FROM kv").all()) {
         try {
-          out[row.key] = JSON.parse(row.value);
+          setOwn(out, String(row.key), JSON.parse(row.value));
         } catch {
           corrupt.push(row.key);
         }
@@ -196,7 +213,7 @@ function mongoDriver(url: string, name?: string): DatabaseDriver {
       for (const doc of await (await coll()).find({}).toArray()) {
         if (doc.key !== undefined) {
           try {
-            out[doc.key] = JSON.parse(doc.value);
+            setOwn(out, String(doc.key), JSON.parse(doc.value));
           } catch {
             corrupt.push(String(doc.key));
           }
@@ -254,7 +271,7 @@ function redisDriver(url: string, name?: string): DatabaseDriver {
       const raw = await redisConn(url).hgetall(key);
       for (const k of Object.keys(raw || {})) {
         try {
-          out[k] = JSON.parse(raw[k]);
+          setOwn(out, k, JSON.parse(raw[k]));
         } catch {
           corrupt.push(k);
         }
@@ -323,7 +340,7 @@ function mysqlDriver(url: string, name?: string): DatabaseDriver {
       const [rows] = await (await mysqlPool(url, name)).query(`SELECT \`key\`, \`value\` FROM \`${table}\``);
       for (const row of rows as { key: string; value: string }[]) {
         try {
-          out[row.key] = JSON.parse(row.value);
+          setOwn(out, String(row.key), JSON.parse(row.value));
         } catch {
           corrupt.push(row.key);
         }
@@ -409,7 +426,7 @@ function pgDriver(url: string, name?: string): DatabaseDriver {
       const r = await (await pgPool(url, name)).query(`SELECT key, value FROM ${table}`);
       for (const row of r.rows) {
         try {
-          out[row.key] = JSON.parse(row.value);
+          setOwn(out, String(row.key), JSON.parse(row.value));
         } catch {
           corrupt.push(row.key);
         }

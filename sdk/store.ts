@@ -36,6 +36,7 @@ export class PersistentStore {
   private dirty = false;
   private saving: Promise<void> | null = null;
   private closed = false;
+  private closing: Promise<void> | null = null;
   private writeError: unknown = null;
   private readonly onError?: (error: unknown) => void;
 
@@ -46,7 +47,7 @@ export class PersistentStore {
     onError?: (error: unknown) => void
   ) {
     this.driver = driver;
-    this.data = { ...initial };
+    this.data = Object.assign(Object.create(null) as Record<string, unknown>, initial || {});
     this.name = name;
     this.onError = onError;
   }
@@ -70,7 +71,12 @@ export class PersistentStore {
     return new PersistentStore(driver, initial, name, opts.onError);
   }
 
+  private assertOpen(): void {
+    if (this.closed) throw new Error("PersistentStore is closed");
+  }
+
   get<T = unknown>(key: string): T | undefined {
+    if (!Object.prototype.hasOwnProperty.call(this.data, key)) return undefined;
     return this.data[key] as T | undefined;
   }
 
@@ -79,11 +85,13 @@ export class PersistentStore {
   }
 
   set(key: string, value: unknown): void {
+    this.assertOpen();
     this.data[key] = value;
     this.persist();
   }
 
   delete(key: string): boolean {
+    this.assertOpen();
     if (!Object.prototype.hasOwnProperty.call(this.data, key)) return false;
     delete this.data[key];
     this.persist();
@@ -99,7 +107,7 @@ export class PersistentStore {
   }
 
   snapshot(): Record<string, unknown> {
-    return { ...this.data };
+    return Object.fromEntries(Object.entries(this.data));
   }
 
   /** Create a typed model backed by this store. */
@@ -145,18 +153,22 @@ export class PersistentStore {
   }
 
   /** Flush pending writes and release the driver. Rejects if a write failed. */
-  async close(): Promise<void> {
-    let failed: unknown = null;
-    try {
-      await this.flush();
-    } catch (error) {
-      failed = error;
-    }
-    this.closed = true;
-    try {
-      await this.driver?.close?.();
-    } catch {}
-    if (failed !== null) throw failed;
+  close(): Promise<void> {
+    if (this.closing) return this.closing;
+    this.closing = (async () => {
+      let failed: unknown = null;
+      try {
+        await this.flush();
+      } catch (error) {
+        failed = error;
+      }
+      this.closed = true;
+      try {
+        await this.driver?.close?.();
+      } catch {}
+      if (failed !== null) throw failed;
+    })();
+    return this.closing;
   }
 }
 

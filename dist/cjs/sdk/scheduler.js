@@ -155,11 +155,19 @@ async function restore() {
             restored.push(id);
             continue;
         }
-        schedule(id, meta.expr, handler, {
-            ...(meta.timezone ? { timezone: meta.timezone } : {}),
-            persist: false
-        });
-        restored.push(id);
+        try {
+            schedule(id, meta.expr, handler, {
+                ...(meta.timezone ? { timezone: meta.timezone } : {}),
+                persist: false
+            });
+            restored.push(id);
+        }
+        catch (error) {
+            // One invalid/corrupt entry (for example a timezone removed from the
+            // runtime) must not prevent the remaining jobs from being restored.
+            reportJobError(error, id, {});
+            missing.push(id);
+        }
     }
     return { restored, missing };
 }

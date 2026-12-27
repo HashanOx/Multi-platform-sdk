@@ -9,6 +9,7 @@ import { serializeM } from "./serialize.js";
 import * as WA from "../sdk/whatsapp.js";
 import { freshRequire, need, needAsync } from "../sdk/loader.js";
 import { getProxyAgent } from "../sdk/common/proxy.js";
+import { boundedSet } from "../sdk/common/lru.js";
 import { createFolderAuthState } from "./auth.js";
 
 let cachedBaileys: Promise<any> | null = null;
@@ -74,6 +75,8 @@ export interface PairingOptions {
 
 export interface ConnectionOptions {
   plugins_dir?: string;
+  /** Set false to disable the legacy plugin loader (used by the modern adapter). */
+  load_plugins?: boolean;
   session_dir?: string;
   online?: boolean;
   presence?: boolean | Record<string, unknown>;
@@ -351,11 +354,7 @@ export class Connection extends EventEmitter {
       try {
         const id = raw && raw.key && raw.key.id;
         if (!id) return;
-        if (!messageCache.has(id) && messageCache.size >= 1000) {
-          const first = messageCache.keys().next().value;
-          if (first !== undefined) messageCache.delete(first);
-        }
-        messageCache.set(id, raw);
+        boundedSet(messageCache, String(id), raw, 1000);
       } catch {  }
     };
     const proxyAgent = getProxyAgent(
@@ -394,7 +393,9 @@ export class Connection extends EventEmitter {
           getMessage: async (key: any) => {
             try {
               const id = key && key.id;
-              if (id && messageCache.has(id)) return messageCache.get(id);
+              const cached: any = id ? messageCache.get(id) : undefined;
+              if (cached && typeof cached === "object" && "message" in cached) return cached.message;
+              return cached;
             } catch {  }
             return undefined;
           }
@@ -411,7 +412,15 @@ export class Connection extends EventEmitter {
     this.sock = sock;
     this.store = null;
     this.extendSock(sock, B);
-    sock.ev.on("creds.update", saveCreds);
+    sock.ev.on("creds.update", () => {
+      // Baileys does not await this listener; report persistence failures
+      // instead of turning them into unhandled promise rejections.
+      Promise.resolve()
+        .then(() => saveCreds())
+        .catch((error: any) => {
+          this.emitError({ message: "Failed to save credentials: " + ((error && error.message) || error) });
+        });
+    });
     sock.ev.on("creds.update", (update: any) => {
       try {
         const creds = update || {};
@@ -436,30 +445,47 @@ export class Connection extends EventEmitter {
         this.emit("call", data);
       } catch {  }
     });
-    sock.ev.on("connection.update", (update: unknown) => this.onConnectionUpdate(update, B, state));
+    sock.ev.on("connection.update", (update: unknown) => {
+      this.onConnectionUpdate(update, B, state).catch((e: any) => {
+        this.emitError({ message: "connection.update: " + ((e && e.message) || e) });
+      });
+    });
     sock.ev.on("messages.upsert", ({ messages, type }: any) => {
       for (const raw of messages || []) rememberMessage(raw);
       if (type !== "notify") return;
-      for (const raw of messages || [])
-        this.handleMessage(raw).catch((e: any) => {
+      if (!Array.isArray(messages)) return;
+      for (const raw of messages) {
+        try {
+          this.handleMessage(raw).catch((e: any) => {
+            this.emitError({ message: "handleMessage: " + ((e && e.message) || e) });
+          });
+        } catch (e: any) {
           this.emitError({ message: "handleMessage: " + ((e && e.message) || e) });
-        });
+        }
+      }
     });
     sock.ev.on("messages.update", (updates: unknown) => {
       try {
         this.emit("messages.update", updates);
       } catch {  }
     });
-    sock.ev.on("group-participants.update", (u: any) => this.onGroupParticipants(u));
+    sock.ev.on("group-participants.update", (u: any) => {
+      try {
+        this.onGroupParticipants(u);
+      } catch (e: any) {
+        this.emitError({ message: "group-participants.update: " + ((e && e.message) || e) });
+      }
+    });
     sock.ev.on("groups.update", (updates: any[]) => {
-      for (const u of updates || []) {
+      if (!Array.isArray(updates)) return;
+      for (const u of updates) {
         try {
           if (u && u.id && groupCache) groupCache.set(u.id, u);
         } catch {  }
         this.onGroupsUpdate(u);
       }
     });
-    this.loadPlugins();
+    if (this.opts.load_plugins !== false) this.loadPlugins();
     this.emit("prepare", { display: "prepare", message: "Session ready, plugins loaded." });
     this.maybePairing(sock, state).catch((e: any) => {
       this.emitError({ message: "Pairing failed: " + ((e && e.message) || e) });
@@ -751,6 +777,11 @@ export class Connection extends EventEmitter {
     return this.sock;
   }
 
+  private requireSock(): any {
+    if (!this.sock) throw new Error("WhatsApp not connected");
+    return this.sock;
+  }
+
   async sendMessage(jid: string, content: unknown, options?: unknown): Promise<unknown> {
     if (!this.sock || typeof this.sock.sendMessage !== "function") {
       throw new Error("WhatsApp not connected");
@@ -770,7 +801,7 @@ export class Connection extends EventEmitter {
 
   async sendPoll(jid: string, question: string, opts: string[] | { options?: string[] }, quoted?: unknown): Promise<unknown> {
     const o = Array.isArray(opts) ? { options: opts } : opts || {};
-    return WA.poll(this.sock, jid, question, o.options || [], quoted);
+    return WA.poll(this.requireSock(), jid, question, o.options || [], quoted);
   }
 
   async sendMessageModify(jid: string, text: unknown, quoted?: unknown, preview: Record<string, any> = {}): Promise<unknown> {
@@ -783,15 +814,15 @@ export class Connection extends EventEmitter {
         url: preview.url || ""
       };
     }
-    return this.sock.sendMessage(jid, content, quoted ? { quoted } : {});
+    return this.requireSock().sendMessage(jid, content, quoted ? { quoted } : {});
   }
 
   async sendFile(jid: string, src: unknown, filename?: string, caption?: string, quoted?: unknown): Promise<unknown> {
-    return WA.file(this.sock, jid, src, filename, caption, quoted);
+    return WA.file(this.requireSock(), jid, src, filename, caption, quoted);
   }
 
   async sendSticker(jid: string, bufOrPath: Buffer, quoted?: unknown, meta?: { packname?: string; author?: string }): Promise<unknown> {
-    return WA.sticker(this.sock, jid, bufOrPath, quoted, meta);
+    return WA.sticker(this.requireSock(), jid, bufOrPath, quoted, meta);
   }
 
   async groupStatus(jid: string, content: unknown): Promise<unknown> {
@@ -803,22 +834,26 @@ export class Connection extends EventEmitter {
   }
 
   async sendReact(jid: string, key: unknown, emoji?: string): Promise<unknown> {
-    return this.sock.sendMessage(jid, { react: { text: String(emoji || ""), key } });
+    return this.requireSock().sendMessage(jid, { react: { text: String(emoji || ""), key } });
   }
 
   async rejectCall(callId: string, callFrom: string): Promise<unknown> {
-    return WA.rejectCall(this.sock, callId, callFrom);
+    return WA.rejectCall(this.requireSock(), callId, callFrom);
   }
 
   watchCalls(fn: (call: any) => void): unknown {
-    return WA.watchCalls(this.sock, fn);
+    return WA.watchCalls(this.requireSock(), fn);
   }
 
   async sendContact(jid: string, name: string, number: string, quoted?: unknown): Promise<unknown> {
     const num = String(number || name || "").replace(/\D/g, "");
     const display = String(name || num);
     const vcard = "BEGIN:VCARD\nVERSION:3.0\nFN:" + display + "\nTEL;type=CELL;type=VOICE;waid=" + num + ":+" + num + "\nEND:VCARD";
-    return this.sock.sendMessage(jid, { contacts: { displayName: display, contacts: [{ vcard }] } }, quoted ? { quoted } : {});
+    return this.requireSock().sendMessage(
+      jid,
+      { contacts: { displayName: display, contacts: [{ vcard }] } },
+      quoted ? { quoted } : {}
+    );
   }
 
   async sendLinkPreview(jid: string, text: unknown, quoted?: unknown, preview?: Record<string, any>): Promise<unknown> {
@@ -828,24 +863,25 @@ export class Connection extends EventEmitter {
   async sendPtv(jid: string, src: unknown, quoted?: unknown, caption?: string): Promise<unknown> {
     const content: Record<string, unknown> = { video: src, ptv: true, gifPlayback: false };
     if (caption) content.caption = String(caption);
-    return this.sock.sendMessage(jid, content, quoted ? { quoted } : {});
+    return this.requireSock().sendMessage(jid, content, quoted ? { quoted } : {});
   }
 
   async sendAlbumMessage(jid: string, items: any[], quoted?: unknown): Promise<unknown[]> {
     const out: unknown[] = [];
     for (const it of items || []) {
-      out.push(await WA.file(this.sock, jid, it.src || it, it.filename, it.caption, quoted));
+      out.push(await WA.file(this.requireSock(), jid, it.src || it, it.filename, it.caption, quoted));
     }
     return out;
   }
 
   async sendProgress(jid: string, text: unknown, steps: string[], quoted?: unknown): Promise<unknown> {
     steps = steps || [];
-    let key = await this.sock.sendMessage(jid, { text: String(text) }, quoted ? { quoted } : {});
+    const sock = this.requireSock();
+    let key = await sock.sendMessage(jid, { text: String(text) }, quoted ? { quoted } : {});
     for (const s of steps) {
       await new Promise((r) => setTimeout(r, 800));
       try {
-        key = await this.sock.sendMessage(jid, { text: String(s), edit: key.key });
+        key = await sock.sendMessage(jid, { text: String(s), edit: key.key });
       } catch {  }
     }
     return key;
@@ -856,15 +892,15 @@ export class Connection extends EventEmitter {
   }
 
   async copyNForward(jid: string, msg: unknown, force?: boolean, options?: Record<string, unknown>): Promise<unknown> {
-    return this.sock.copyNForward(jid, msg, force, options);
+    return this.requireSock().copyNForward(jid, msg, force, options);
   }
 
   async forward(jid: string, msg: unknown, force = true, options?: Record<string, unknown>): Promise<unknown> {
-    return WA.forward(this.sock, jid, msg, force, options);
+    return WA.forward(this.requireSock(), jid, msg, force, options);
   }
 
   async downloadMediaMessage(msg: unknown, kind?: string): Promise<Buffer> {
-    return WA.download(msg, kind || "buffer", this.sock, msg);
+    return WA.download(msg, kind || "buffer", this.requireSock(), msg);
   }
 
   getCachedMessage(key: any): unknown {
@@ -876,63 +912,63 @@ export class Connection extends EventEmitter {
   }
 
   watchPoll(fn: (key: any, tally: unknown, updates: unknown[]) => void): void {
-    WA.watchPoll(this.sock, async (key: any) => this.getCachedMessage(key), fn);
+    WA.watchPoll(this.requireSock(), async (key: any) => this.getCachedMessage(key), fn);
   }
 
   async groupAdmin(chat: string, action: WA.GroupAdminAction, users: string | string[]): Promise<unknown> {
-    return WA.groupAdmin(this.sock, chat, action, users);
+    return WA.groupAdmin(this.requireSock(), chat, action, users);
   }
 
   async groupApprove(chat: string, users: string | string[], approve = true): Promise<unknown> {
-    return WA.groupApprove(this.sock, chat, users, approve);
+    return WA.groupApprove(this.requireSock(), chat, users, approve);
   }
 
   async broadcast(jids: string[], content: (jid: string) => unknown, gapMs?: number): Promise<WA.BroadcastResult[]> {
-    return WA.broadcast(this.sock, jids, content, gapMs);
+    return WA.broadcast(this.requireSock(), jids, content, gapMs);
   }
 
   async typing(chat: string, action?: WA.PresenceAction, ms?: number): Promise<unknown> {
-    return WA.typing(this.sock, chat, action, ms);
+    return WA.typing(this.requireSock(), chat, action, ms);
   }
 
   async sendButtons(jid: string, text: unknown, list: WA.ButtonInput[], footer?: string | null, quoted?: any, media?: WA.ButtonMedia, flow?: { messageParamsJson?: string }): Promise<unknown> {
-    return WA.buttons(this.sock, jid, text, list, footer, quoted, media, flow);
+    return WA.buttons(this.requireSock(), jid, text, list, footer, quoted, media, flow);
   }
 
   async sendIAMessage(jid: string, list: WA.ButtonInput[], quoted?: any, opts?: WA.IAMessageOptions): Promise<unknown> {
-    return WA.sendIAMessage(this.sock, jid, list, quoted, opts);
+    return WA.sendIAMessage(this.requireSock(), jid, list, quoted, opts);
   }
 
   async sendGroupInvite(participant: string, groupJid: string, inviteCode: string, inviteTtl?: number | string, groupName?: string, caption?: string): Promise<unknown> {
-    return WA.groupInvite(this.sock, participant, groupJid, inviteCode, inviteTtl, groupName, caption);
+    return WA.groupInvite(this.requireSock(), participant, groupJid, inviteCode, inviteTtl, groupName, caption);
   }
 
   async newsletterQuery(type: string, jid: string): Promise<unknown> {
-    return WA.newsletterQuery(this.sock, type, jid);
+    return WA.newsletterQuery(this.requireSock(), type, jid);
   }
 
   async sendHtml(jid: string, opts?: WA.HtmlOptions): Promise<unknown> {
-    return WA.sendHtml(this.sock, jid, opts);
+    return WA.sendHtml(this.requireSock(), jid, opts);
   }
 
   async sendAd(jid: string, text: unknown, ad: WA.AdReplyOptions, quoted?: unknown): Promise<unknown> {
-    return WA.sendAd(this.sock, jid, text, ad, quoted);
+    return WA.sendAd(this.requireSock(), jid, text, ad, quoted);
   }
 
   async sendRichResponse(jid: string, blocks: WA.RichBlock[], opts?: WA.RichOptions): Promise<unknown> {
-    return WA.sendRichResponse(this.sock, jid, blocks, opts);
+    return WA.sendRichResponse(this.requireSock(), jid, blocks, opts);
   }
 
   async deleteMessage(jid: string, keyOrId: unknown): Promise<unknown> {
-    return WA.deleteMessage(this.sock, jid, keyOrId);
+    return WA.deleteMessage(this.requireSock(), jid, keyOrId);
   }
 
   async sendMetaMsg(jid: string, blocks: WA.MetaBlock[], opts?: WA.MetaOptions): Promise<unknown> {
-    return WA.sendMetaMsg(this.sock, jid, blocks, opts);
+    return WA.sendMetaMsg(this.requireSock(), jid, blocks, opts);
   }
 
   async carousel(jid: string, cards: WA.CarouselCard[], opts?: WA.CarouselOptions): Promise<unknown> {
-    return WA.carousel(this.sock, jid, cards, opts);
+    return WA.carousel(this.requireSock(), jid, cards, opts);
   }
 
   async close(): Promise<void> {

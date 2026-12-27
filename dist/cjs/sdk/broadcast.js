@@ -19,7 +19,12 @@ function isOptOutMessage(text, patterns = DEFAULT_OPT_OUT) {
         return false;
     return patterns.some((re) => {
         try {
-            return re.test(t);
+            if (re.global || re.sticky)
+                re.lastIndex = 0;
+            const matched = re.test(t);
+            if (re.global || re.sticky)
+                re.lastIndex = 0;
+            return matched;
         }
         catch {
             return false;
@@ -81,6 +86,13 @@ class BroadcastEngine extends node_events_1.EventEmitter {
         if (this.opts.optOutFile)
             this.loadOptOuts(this.opts.optOutFile);
     }
+    /** Emit without letting a user listener break broadcast internals. */
+    emitSafe(event, payload) {
+        try {
+            this.emit(event, payload);
+        }
+        catch { }
+    }
     storageError(kind, action, file, error) {
         const detail = String(error?.message || error);
         try {
@@ -91,10 +103,7 @@ class BroadcastEngine extends node_events_1.EventEmitter {
             this.opts.onStorageError?.(error, { kind, action, file });
         }
         catch { }
-        try {
-            this.emit("storage:error", { kind, action, file, error: detail });
-        }
-        catch { }
+        this.emitSafe("storage:error", { kind, action, file, error: detail });
     }
     loadOptOuts(file) {
         let raw;
@@ -123,13 +132,17 @@ class BroadcastEngine extends node_events_1.EventEmitter {
         const file = this.opts.optOutFile;
         if (!file)
             return;
+        const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
         try {
             node_fs_1.default.mkdirSync(node_path_1.default.dirname(node_path_1.default.resolve(file)), { recursive: true });
-            const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
             node_fs_1.default.writeFileSync(tmp, JSON.stringify([...this.optOuts], null, 2));
             node_fs_1.default.renameSync(tmp, file);
         }
         catch (error) {
+            try {
+                node_fs_1.default.unlinkSync(tmp);
+            }
+            catch { }
             this.storageError("optout", "save", file, error);
         }
     }
@@ -139,7 +152,7 @@ class BroadcastEngine extends node_events_1.EventEmitter {
         if (!this.optOuts.has(key)) {
             this.optOuts.add(key);
             this.saveOptOuts();
-            this.emit("optout", { platform: String(platform), chatId: String(chatId), key });
+            this.emitSafe("optout", { platform: String(platform), chatId: String(chatId), key });
         }
         return key;
     }
@@ -170,7 +183,7 @@ class BroadcastEngine extends node_events_1.EventEmitter {
             if (!isOptOutMessage(text, this.opts.optOutPatterns))
                 return;
             this.optOut(msg.platform, msg.chat.id);
-            this.emit("optout:message", msg);
+            this.emitSafe("optout:message", msg);
         };
         bot.on("message", listener);
         return () => {
@@ -262,14 +275,18 @@ class BroadcastEngine extends node_events_1.EventEmitter {
         const now = Date.now();
         if (now - lastSaveAt < 150)
             return lastSaveAt;
+        const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
         try {
             cp.updatedAt = now;
             node_fs_1.default.mkdirSync(node_path_1.default.dirname(node_path_1.default.resolve(file)), { recursive: true });
-            const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
             node_fs_1.default.writeFileSync(tmp, JSON.stringify(cp, null, 2));
             node_fs_1.default.renameSync(tmp, file);
         }
         catch (error) {
+            try {
+                node_fs_1.default.unlinkSync(tmp);
+            }
+            catch { }
             this.storageError("checkpoint", "save", file, error);
         }
         return now;
@@ -369,7 +386,7 @@ class BroadcastEngine extends node_events_1.EventEmitter {
                 opts.onProgress?.(progress);
             }
             catch { }
-            this.emit("progress", progress);
+            this.emitSafe("progress", progress);
             if (result.status === "failed" && opts.stopOnError)
                 stopFlag = true;
         };
