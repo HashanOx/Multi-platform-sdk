@@ -24,13 +24,13 @@ function parseMentionOf(sock: any, text: any): string[] {
 }
 
 function headerOf(): string {
-  return (globalThis as any).header || "© Akano-Bot";
+  return (globalThis as any).header || "© HashanBot";
 }
 
 function stickerMeta(): { packname: string; author: string } {
   const g: any = globalThis as any;
   return {
-    packname: g.settings?.media?.sticker?.packname || "Akano",
+    packname: g.settings?.media?.sticker?.packname || "HashanBot",
     author: g.settings?.media?.sticker?.author || "Bot"
   };
 }
@@ -152,7 +152,7 @@ export async function sendMessageVerify(
   sock: any,
   jid: string,
   text: string,
-  fakeName: any = "© Akano-Bot",
+  fakeName: any = "© HashanBot",
   options: any = {},
   useAdReply = false,
   extra: any = {},
@@ -168,7 +168,7 @@ export async function sendMessageVerify(
   } else if (useAdReply && (fakeName === null || (fakeName && typeof fakeName === "object"))) {
     quotedFake = fakeName;
   } else {
-    const locName = typeof fakeName === "string" ? fakeName || "© Akano-Bot" : options.title || "© Akano-Bot";
+    const locName = typeof fakeName === "string" ? fakeName || "© HashanBot" : options.title || "© HashanBot";
     quotedFake = {
       key: {
         fromMe: false,
@@ -244,7 +244,7 @@ export async function sendMessageVerifyV2(
   sock: any,
   jid: string,
   text: string,
-  fakeName: any = "© Akano-Bot",
+  fakeName: any = "© HashanBot",
   options: any = {}
 ): Promise<any> {
   return sendMessageVerify(sock, jid, text, fakeName, options);
@@ -445,9 +445,9 @@ export async function sendContact(
   } else {
     contactsInput = [];
   }
-  const org = options.org || "Akano Network";
-  const website = options.website || "https://akano.my.id";
-  const email = options.email || "contact@akano.my.id";
+  const org = options.org || "Hashan";
+  const website = options.website || "https://github.com/HashanOx/Multi-platform-sdk";
+  const email = options.email || "";
   const contacts: any[] = [];
   for (const entry of contactsInput) {
     let number: any;
@@ -474,18 +474,19 @@ export async function sendContact(
       displayPhone = "+" + number;
     }
     const esc = (s: any) => String(s == null ? "" : s).replace(new RegExp("\\n", "g"), "\\n");
-    let vcard = [
+    const vcardLines = [
       "BEGIN:VCARD",
       "VERSION:3.0",
       "FN:" + esc(name),
       "ORG:" + esc(org),
       "TEL;type=CELL;type=VOICE;waid=" + number + ":" + displayPhone,
-      "EMAIL;type=Email:" + esc(email),
+      ...(email ? ["EMAIL;type=Email:" + esc(email)] : []),
       "URL;type=Website:" + esc(website),
       "ADR;type=Location:;;Unknown;;",
       "NOTE:" + esc(about || biz.description || ""),
       "END:VCARD"
-    ].join("\n");
+    ];
+    let vcard = vcardLines.join("\n");
     try {
       const ppUrl = await sock.profilePictureUrl(njid, "image").catch(() => null);
       if (ppUrl) {

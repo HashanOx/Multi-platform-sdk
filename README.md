@@ -1077,7 +1077,7 @@ const wa = Platform.whatsapp
 
 await wa.reply(sock, chat, 'Hello', m)
 await wa.sendFile(sock, chat, 'https://example.com/song.mp3', 'song.mp3', 'Here', m)
-await wa.sendSticker(sock, chat, buffer, m, { packname: 'akano', author: 'bot' })
+await wa.sendSticker(sock, chat, buffer, m, { packname: 'hashan', author: 'bot' })
 await wa.poll(sock, chat, 'Lunch?', ['Rice', 'Noodles'])
 ```
 
@@ -1906,7 +1906,7 @@ Needs `ffmpeg` and `ffprobe` in PATH.
 const { toPTT, Exif } = require('@hashanox/sdk/legacy')
 
 await toPTT('in.mp3', 'out.ogg')
-await Exif.writeExifImg('in.webp', { packname: 'akano', author: 'bot' })
+await Exif.writeExifImg('in.webp', { packname: 'hashan', author: 'bot' })
 ```
 
 ## Broadcast Engine

@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Renamed the core bot class from `AkanoBot` to `HashanBot`. `AkanoBot` stays
   exported as a deprecated alias (`AkanoBot === HashanBot`) so existing imports
   and `instanceof` checks keep working.
+- Rebranded remaining Akano defaults and labels: sender watermark/contact
+  stamps, default sticker pack name, contact vCard organisation/website, the
+  certificate card footer, the default logger name, and README examples now use
+  Hashan / HashanBot branding.
 
 ### Fixed
 

@@ -21,12 +21,12 @@ function parseMentionOf(sock, text) {
     return [...text.matchAll(new RegExp("@([0-9]{5,16}|0)", "g"))].map((v) => v[1] + "@s.whatsapp.net");
 }
 function headerOf() {
-    return globalThis.header || "© Akano-Bot";
+    return globalThis.header || "© HashanBot";
 }
 function stickerMeta() {
     const g = globalThis;
     return {
-        packname: g.settings?.media?.sticker?.packname || "Akano",
+        packname: g.settings?.media?.sticker?.packname || "HashanBot",
         author: g.settings?.media?.sticker?.author || "Bot"
     };
 }
@@ -135,7 +135,7 @@ export async function sendMessageModify(sock, jid, text, msg, options = {}) {
     };
     return await sock.sendMessage(jid, messageOptions, { quoted: msg });
 }
-export async function sendMessageVerify(sock, jid, text, fakeName = "© Akano-Bot", options = {}, useAdReply = false, extra = {}, sendOptions = {}) {
+export async function sendMessageVerify(sock, jid, text, fakeName = "© HashanBot", options = {}, useAdReply = false, extra = {}, sendOptions = {}) {
     let jpegThumb = null;
     try {
         if (options && options.thumbnail)
@@ -150,7 +150,7 @@ export async function sendMessageVerify(sock, jid, text, fakeName = "© Akano-Bo
         quotedFake = fakeName;
     }
     else {
-        const locName = typeof fakeName === "string" ? fakeName || "© Akano-Bot" : options.title || "© Akano-Bot";
+        const locName = typeof fakeName === "string" ? fakeName || "© HashanBot" : options.title || "© HashanBot";
         quotedFake = {
             key: {
                 fromMe: false,
@@ -201,7 +201,7 @@ export async function sendMessageVerify(sock, jid, text, fakeName = "© Akano-Bo
 export async function sendMessageModifyV2(sock, jid, text, fakeTitle, options = {}, extra = {}) {
     return sendMessageVerify(sock, jid, text, fakeTitle, options, true, extra);
 }
-export async function sendMessageVerifyV2(sock, jid, text, fakeName = "© Akano-Bot", options = {}) {
+export async function sendMessageVerifyV2(sock, jid, text, fakeName = "© HashanBot", options = {}) {
     return sendMessageVerify(sock, jid, text, fakeName, options);
 }
 export async function sendProgress(sock, jid, text, quoted, _options = {}) {
@@ -373,9 +373,9 @@ export async function sendContact(sock, jid, data, quoted, options = {}, sendOpt
     else {
         contactsInput = [];
     }
-    const org = options.org || "Akano Network";
-    const website = options.website || "https://akano.my.id";
-    const email = options.email || "contact@akano.my.id";
+    const org = options.org || "Hashan";
+    const website = options.website || "https://github.com/HashanOx/Multi-platform-sdk";
+    const email = options.email || "";
     const contacts = [];
     for (const entry of contactsInput) {
         let number;
@@ -406,18 +406,19 @@ export async function sendContact(sock, jid, data, quoted, options = {}, sendOpt
             displayPhone = "+" + number;
         }
         const esc = (s) => String(s == null ? "" : s).replace(new RegExp("\\n", "g"), "\\n");
-        let vcard = [
+        const vcardLines = [
             "BEGIN:VCARD",
             "VERSION:3.0",
             "FN:" + esc(name),
             "ORG:" + esc(org),
             "TEL;type=CELL;type=VOICE;waid=" + number + ":" + displayPhone,
-            "EMAIL;type=Email:" + esc(email),
+            ...(email ? ["EMAIL;type=Email:" + esc(email)] : []),
             "URL;type=Website:" + esc(website),
             "ADR;type=Location:;;Unknown;;",
             "NOTE:" + esc(about || biz.description || ""),
             "END:VCARD"
-        ].join("\n");
+        ];
+        let vcard = vcardLines.join("\n");
         try {
             const ppUrl = await sock.profilePictureUrl(njid, "image").catch(() => null);
             if (ppUrl) {

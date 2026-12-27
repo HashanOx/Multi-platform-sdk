@@ -306,7 +306,7 @@ describe("BroadcastEngine", () => {
     assert.equal(last, 2); // nothing sent for the failing render
   });
 
-  it("integrates with AkanoBot via bot.createBroadcast()", async () => {
+  it("integrates with HashanBot via bot.createBroadcast()", async () => {
     const tb = await createTestBot({ platforms: ["telegram"] });
     try {
       const engine = tb.bot.createBroadcast({ ratePerSecond: 0 });

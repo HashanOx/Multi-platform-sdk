@@ -12,6 +12,7 @@ describe("root / legacy / tools boundaries", () => {
     const root = require("../dist/cjs/index.js");
     for (const name of [
       "createBot",
+      "HashanBot",
       "AkanoBot",
       "SessionManager",
       "createSessionManager",

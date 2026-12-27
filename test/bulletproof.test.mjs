@@ -21,6 +21,7 @@ const { isOptOutMessage } = require("../dist/cjs/sdk/broadcast.js");
 const { SessionManager } = require("../dist/cjs/sdk/session-manager.js");
 const { createTestBot } = require("../dist/cjs/sdk/testing.js");
 const { HashanBot, AkanoBot, createBot } = require("../dist/cjs/sdk/bot.js");
+const senders = require("../dist/cjs/sdk/senders.js");
 
 const cleanup = [];
 const savedEnv = {
@@ -307,5 +308,36 @@ describe("HashanBot naming", () => {
     } finally {
       await bot.shutdown();
     }
+  });
+});
+
+describe("HashanBot branding defaults", () => {
+  it("uses Hashan defaults for sender watermarks and contact cards", async () => {
+    const calls = [];
+    const sock = {
+      sendMessage: async (...args) => {
+        calls.push(args);
+        return {};
+      }
+    };
+    await senders.sendMessageVerify(sock, "jid", "hi", undefined, {});
+    const fakeName = calls[0][2].quoted.message.locationMessage.name;
+    assert.match(fakeName, /HashanBot/);
+    assert.doesNotMatch(fakeName, /Akano/i);
+
+    const contactCalls = [];
+    const contactSock = {
+      sendMessage: async (...args) => {
+        contactCalls.push(args);
+        return {};
+      },
+      getBusinessProfile: async () => null,
+      profilePictureUrl: async () => null
+    };
+    await senders.sendContact(contactSock, "jid", [{ name: "Alice", number: "15550001111" }], {});
+    const vcard = contactCalls[0][1].contacts.contacts[0].vcard;
+    assert.match(vcard, /ORG:Hashan/);
+    assert.match(vcard, /github\.com\/HashanOx\/Multi-platform-sdk/);
+    assert.doesNotMatch(vcard, /Akano/i);
   });
 });

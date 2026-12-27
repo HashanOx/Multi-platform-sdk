@@ -271,7 +271,7 @@ export class HashanBot extends EventEmitter {
     this.logger =
       opts.logger ||
       (opts.logLevel
-        ? createLogger({ level: opts.logLevel, sink: opts.logSink, name: "akano-bot" })
+        ? createLogger({ level: opts.logLevel, sink: opts.logSink, name: "hashan-bot" })
         : silentLogger);
     this.counters = {
       startedAt: this.startedAt,

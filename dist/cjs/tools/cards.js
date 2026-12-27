@@ -234,7 +234,7 @@ async function certificate(opts = {}) {
         `<rect x="450" y="380" width="300" height="2" fill="${t.primary}"/>` +
         `<text x="600" y="440" font-family="Georgia,serif" font-size="28" font-style="italic" fill="${t.secondary}" text-anchor="middle">${esc(opts.desc || "")}</text>` +
         `<text x="600" y="520" font-family="Roboto, Arial" font-size="32" font-weight="700" fill="${t.primary}" text-anchor="middle">${esc(opts.roleLevel || "")}</text>` +
-        `<text x="600" y="700" font-family="${ROBOTO}" font-size="20" letter-spacing="3" fill="${t.secondary}" text-anchor="middle">AKANO SDK</text>` +
+        `<text x="600" y="700" font-family="${ROBOTO}" font-size="20" letter-spacing="3" fill="${t.secondary}" text-anchor="middle">HASHAN SDK</text>` +
         `</svg>`;
     return baseImage(W, H, t.bg)
         .composite([{ input: Buffer.from(svg), top: 0, left: 0 }])

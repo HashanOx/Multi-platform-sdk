@@ -175,7 +175,7 @@ describe("CommandRegistry fixes", () => {
   });
 });
 
-describe("AkanoBot documented API", () => {
+describe("HashanBot documented API", () => {
   it("accepts commands.prefix and sessions.directory", async () => {
     const bot = createBot({
       sessions: { directory: testDir },

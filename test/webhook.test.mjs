@@ -277,7 +277,7 @@ describe("DiscordAdapter webhook mode", () => {
   });
 });
 
-describe("WebhookServer + AkanoBot integration", () => {
+describe("WebhookServer + HashanBot integration", () => {
   it("routes Telegram webhook POSTs over HTTP, exposes health, and dispatches commands", async () => {
     const bot = createBot({ sessions: { dir: newSessionsDir() }, commands: { prefix: "!" } });
     botsToClose.push(bot);

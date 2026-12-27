@@ -84,7 +84,7 @@ export declare class ScenarioRecorder {
     /** Persist the recording to a scenario JSON file. */
     save(filePath: string): Promise<Scenario>;
 }
-/** Attach a scenario recorder to an HashanBot, TestBot, or adapter. */
+/** Attach a scenario recorder to a HashanBot, TestBot, or adapter. */
 export declare function createRecorder(source: any, options?: RecorderOptions): ScenarioRecorder;
 export declare function serializeScenario(scenario: Scenario): string;
 export declare function saveScenario(filePath: string, scenario: Scenario): Promise<void>;

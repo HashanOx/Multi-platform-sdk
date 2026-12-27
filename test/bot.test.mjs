@@ -11,7 +11,7 @@ afterEach(() => {
   } catch {}
 });
 
-describe("AkanoBot", () => {
+describe("HashanBot", () => {
   it("creates bot with sessions and commands", () => {
     const bot = createBot({
       sessions: { dir: testDir },

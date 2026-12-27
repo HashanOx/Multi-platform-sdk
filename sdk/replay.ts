@@ -233,7 +233,7 @@ export class ScenarioRecorder {
   }
 }
 
-/** Attach a scenario recorder to an HashanBot, TestBot, or adapter. */
+/** Attach a scenario recorder to a HashanBot, TestBot, or adapter. */
 export function createRecorder(source: any, options: RecorderOptions = {}): ScenarioRecorder {
   return new ScenarioRecorder(source, options);
 }
