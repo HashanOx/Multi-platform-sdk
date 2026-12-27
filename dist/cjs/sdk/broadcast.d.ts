@@ -90,7 +90,7 @@ export interface BroadcastOptions {
         file: string;
     }) => void;
 }
-/** Anything bot-shaped: `AkanoBot`, or a stub with `getSession` / `listSessions`. */
+/** Anything bot-shaped: `HashanBot`, or a stub with `getSession` / `listSessions`. */
 export interface BroadcastBotLike {
     getSession(sessionId: string): PlatformAdapter | null;
     listSessions(): SessionInfo[];

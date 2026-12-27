@@ -1,7 +1,7 @@
 export { SessionManager, createSessionManager, SESSION_LOCK_FILE } from "./session-manager.js";
 export { BUILTIN_PLATFORMS, PLATFORM_NAME_RE, isBuiltinPlatform, validatePlatformName, qualifySessionId, parseSessionId, validateAccountId, isValidTransition } from "./session-types.js";
 export type { BuiltinSessionPlatform, SessionPlatform, SessionStatus, SessionInfo, SessionOptions, SessionManagerOptions, SessionLockOptions, ReconnectPolicy, PlatformAdapter, PlatformAdapterFactory } from "./session-types.js";
-export { AkanoBot, createBot } from "./bot.js";
+export { HashanBot, AkanoBot, createBot } from "./bot.js";
 export type { BotOptions, AddSessionOptions, PlatformHandle, BotCommands, BotPlugins, PluginOptions, PluginsOption, BotEvents, BotMetrics, BotHealth, ShutdownInfo } from "./bot.js";
 export { PluginLoader, createPluginLoader } from "./plugins.js";
 export type { PluginLoaderOptions } from "./plugins.js";

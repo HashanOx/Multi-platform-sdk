@@ -20,6 +20,7 @@ const { createModel, ModelValidationError } = require("../dist/cjs/sdk/models.js
 const { isOptOutMessage } = require("../dist/cjs/sdk/broadcast.js");
 const { SessionManager } = require("../dist/cjs/sdk/session-manager.js");
 const { createTestBot } = require("../dist/cjs/sdk/testing.js");
+const { HashanBot, AkanoBot, createBot } = require("../dist/cjs/sdk/bot.js");
 
 const cleanup = [];
 const savedEnv = {
@@ -292,5 +293,19 @@ describe("bot lifecycle", () => {
     release();
     await pending;
     await shutdown;
+  });
+});
+
+describe("HashanBot naming", () => {
+  it("exports HashanBot as the class and keeps AkanoBot as a compatible alias", async () => {
+    assert.equal(typeof HashanBot, "function");
+    assert.equal(AkanoBot, HashanBot);
+    const bot = createBot({ commands: false, plugins: false });
+    try {
+      assert.ok(bot instanceof HashanBot);
+      assert.ok(bot instanceof AkanoBot);
+    } finally {
+      await bot.shutdown();
+    }
   });
 });

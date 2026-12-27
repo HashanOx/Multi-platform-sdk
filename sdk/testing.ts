@@ -9,7 +9,7 @@ import type { Interaction, InteractionFields, InteractionKind } from "./interact
 import { scheduleTyping } from "./actions.js";
 import { isUnifiedContent, unifiedText } from "./content.js";
 import type { SyncCommand, SyncCommandsOptions } from "./commands/sync.js";
-import { AkanoBot, createBot } from "./bot.js";
+import { HashanBot, createBot } from "./bot.js";
 import type { BotOptions } from "./bot.js";
 
 export interface OutboxRecord {
@@ -402,7 +402,7 @@ const ALL_PLATFORMS: SessionPlatform[] = ["telegram", "discord", "whatsapp"];
  * ```
  */
 export class TestBot {
-  readonly bot: AkanoBot;
+  readonly bot: HashanBot;
   readonly outbox: OutboxRecord[] = [];
   readonly adapters: Partial<Record<SessionPlatform, MemoryAdapter>> = {};
   readonly platforms: SessionPlatform[];

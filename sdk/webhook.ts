@@ -23,9 +23,9 @@ export interface WebhookAdapter extends PlatformAdapter {
 export interface WebhookBotLike {
   getSession(sessionId: string): PlatformAdapter | null;
   listSessions?(): SessionInfo[];
-  /** Optional health snapshot (AkanoBot provides this). */
+  /** Optional health snapshot (HashanBot provides this). */
   health?(): unknown;
-  /** Optional metrics snapshot (AkanoBot provides this). */
+  /** Optional metrics snapshot (HashanBot provides this). */
   metrics?(): unknown;
 }
 

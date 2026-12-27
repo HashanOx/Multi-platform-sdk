@@ -26,7 +26,7 @@ export type {
   PlatformAdapterFactory
 } from "./session-types.js";
 
-export { AkanoBot, createBot } from "./bot.js";
+export { HashanBot, AkanoBot, createBot } from "./bot.js";
 export type {
   BotOptions,
   AddSessionOptions,

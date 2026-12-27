@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.AkanoBot = void 0;
+exports.AkanoBot = exports.HashanBot = void 0;
 exports.createBot = createBot;
 const node_events_1 = require("node:events");
 const node_fs_1 = __importDefault(require("node:fs"));
@@ -46,7 +46,7 @@ function resolvePluginsOption(input) {
     catch { }
     return { dir: null, watch: false, autoLoad: false };
 }
-class AkanoBot extends node_events_1.EventEmitter {
+class HashanBot extends node_events_1.EventEmitter {
     session;
     commands;
     plugins;
@@ -819,7 +819,8 @@ class AkanoBot extends node_events_1.EventEmitter {
         return this.session.recover();
     }
 }
-exports.AkanoBot = AkanoBot;
+exports.HashanBot = HashanBot;
+exports.AkanoBot = HashanBot;
 function createBot(opts = {}) {
-    return new AkanoBot(opts);
+    return new HashanBot(opts);
 }

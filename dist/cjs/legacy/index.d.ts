@@ -98,7 +98,8 @@ declare const sdk: {
     parseSessionId: typeof modern.parseSessionId;
     validateAccountId: typeof modern.validateAccountId;
     isValidTransition: typeof modern.isValidTransition;
-    AkanoBot: typeof modern.AkanoBot;
+    HashanBot: typeof modern.HashanBot;
+    AkanoBot: typeof modern.HashanBot;
     createBot: typeof modern.createBot;
     PluginLoader: typeof modern.PluginLoader;
     createPluginLoader: typeof modern.createPluginLoader;
@@ -407,7 +408,8 @@ declare const _default: {
         parseSessionId: typeof modern.parseSessionId;
         validateAccountId: typeof modern.validateAccountId;
         isValidTransition: typeof modern.isValidTransition;
-        AkanoBot: typeof modern.AkanoBot;
+        HashanBot: typeof modern.HashanBot;
+        AkanoBot: typeof modern.HashanBot;
         createBot: typeof modern.createBot;
         PluginLoader: typeof modern.PluginLoader;
         createPluginLoader: typeof modern.createPluginLoader;
@@ -621,7 +623,8 @@ declare const _default: {
     parseSessionId: typeof modern.parseSessionId;
     validateAccountId: typeof modern.validateAccountId;
     isValidTransition: typeof modern.isValidTransition;
-    AkanoBot: typeof modern.AkanoBot;
+    HashanBot: typeof modern.HashanBot;
+    AkanoBot: typeof modern.HashanBot;
     createBot: typeof modern.createBot;
     PluginLoader: typeof modern.PluginLoader;
     createPluginLoader: typeof modern.createPluginLoader;

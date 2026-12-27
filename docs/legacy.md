@@ -4,7 +4,7 @@ In v2 the package is split into three import surfaces:
 
 | Import | What it is | Status |
 |---|---|---|
-| `@hashanox/sdk` | Modern API: `createBot`/`AkanoBot`, `SessionManager`, command registry/loader/sync, unified content/actions/markdown, webhooks, broadcast, test harness, `PersistentStore`, crypto, logger, `wizard`, `scheduler` | Supported |
+| `@hashanox/sdk` | Modern API: `createBot`/`HashanBot`, `SessionManager`, command registry/loader/sync, unified content/actions/markdown, webhooks, broadcast, test harness, `PersistentStore`, crypto, logger, `wizard`, `scheduler` | Supported |
 | `@hashanox/sdk/legacy` | The v1 API: `Platform`, `define`/`defineBot`, `runtime`, `sessions`, `session`, `senders`, `telegram`/`discord` helper modules, `core`, `text`, WhatsApp helpers, `Function`, `Exif`, `Spam`, `Database`, `auth`, `callFor`/`VoiceCall`, plugin support. Re-exports the modern API and `tools` so it is a drop-in replacement for the v1 root | Deprecated (bug fixes only) |
 | `@hashanox/sdk/tools` | Optional tools: `cards`, `verify`, `i18n`, `voice`, `discordVoice`, `airich`, `antidelete`, `buttons`, `menu`, `common.anti`, `common.queue` | Supported |
 

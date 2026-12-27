@@ -32,7 +32,7 @@ export interface DownloadedMedia {
 
 /**
  * A platform-independent incoming message emitted by every adapter.
- * Emitted as the `message` event on adapters, SessionManager and AkanoBot.
+ * Emitted as the `message` event on adapters, SessionManager and HashanBot.
  */
 export interface IncomingMessage extends UnifiedActions {
   platform: SessionPlatform;

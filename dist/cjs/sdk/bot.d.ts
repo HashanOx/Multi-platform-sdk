@@ -240,7 +240,7 @@ export interface BotHealth {
     };
     metrics: Omit<BotMetrics, "startedAt">;
 }
-export declare class AkanoBot extends EventEmitter {
+export declare class HashanBot extends EventEmitter {
     readonly session: SessionManager;
     readonly commands: BotCommands;
     readonly plugins: BotPlugins;
@@ -367,4 +367,6 @@ export declare class AkanoBot extends EventEmitter {
         }[];
     }>;
 }
-export declare function createBot(opts?: BotOptions): AkanoBot;
+/** @deprecated Use HashanBot. Kept as an alias for backward compatibility. */
+export { HashanBot as AkanoBot };
+export declare function createBot(opts?: BotOptions): HashanBot;

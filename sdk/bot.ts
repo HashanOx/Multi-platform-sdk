@@ -239,7 +239,7 @@ function resolvePluginsOption(input: PluginsOption | undefined): {
   return { dir: null, watch: false, autoLoad: false };
 }
 
-export class AkanoBot extends EventEmitter {
+export class HashanBot extends EventEmitter {
   readonly session: SessionManager;
   readonly commands: BotCommands;
   readonly plugins: BotPlugins;
@@ -1049,6 +1049,9 @@ export class AkanoBot extends EventEmitter {
   }
 }
 
-export function createBot(opts: BotOptions = {}): AkanoBot {
-  return new AkanoBot(opts);
+/** @deprecated Use HashanBot. Kept as an alias for backward compatibility. */
+export { HashanBot as AkanoBot };
+
+export function createBot(opts: BotOptions = {}): HashanBot {
+  return new HashanBot(opts);
 }

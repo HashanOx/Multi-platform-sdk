@@ -98,7 +98,7 @@ function safeRaw(value: unknown, include: boolean): unknown {
 function sourceEmitter(source: any): any {
   if (source && typeof source.on === "function") return source;
   if (source && source.bot && typeof source.bot.on === "function") return source.bot;
-  throw new Error("Recorder source must be an EventEmitter (AkanoBot, adapter or TestBot)");
+  throw new Error("Recorder source must be an EventEmitter (HashanBot, adapter or TestBot)");
 }
 
 /**
@@ -233,7 +233,7 @@ export class ScenarioRecorder {
   }
 }
 
-/** Attach a scenario recorder to an AkanoBot, TestBot, or adapter. */
+/** Attach a scenario recorder to an HashanBot, TestBot, or adapter. */
 export function createRecorder(source: any, options: RecorderOptions = {}): ScenarioRecorder {
   return new ScenarioRecorder(source, options);
 }

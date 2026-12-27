@@ -31,7 +31,7 @@ function sourceEmitter(source) {
         return source;
     if (source && source.bot && typeof source.bot.on === "function")
         return source.bot;
-    throw new Error("Recorder source must be an EventEmitter (AkanoBot, adapter or TestBot)");
+    throw new Error("Recorder source must be an EventEmitter (HashanBot, adapter or TestBot)");
 }
 /**
  * Record normalized incoming messages and interactions from a live bot/adapter
@@ -159,7 +159,7 @@ export class ScenarioRecorder {
         return scenario;
     }
 }
-/** Attach a scenario recorder to an AkanoBot, TestBot, or adapter. */
+/** Attach a scenario recorder to an HashanBot, TestBot, or adapter. */
 export function createRecorder(source, options = {}) {
     return new ScenarioRecorder(source, options);
 }

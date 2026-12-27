@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Renamed the core bot class from `AkanoBot` to `HashanBot`. `AkanoBot` stays
+  exported as a deprecated alias (`AkanoBot === HashanBot`) so existing imports
+  and `instanceof` checks keep working.
+
 ### Fixed
 
 - **Hardening for long-running bots**: malformed WhatsApp quoted payloads no

@@ -114,7 +114,7 @@ modern path never loads legacy code or platform SDKs:
 
 | Subpath | Contains | Notes |
 |---|---|---|
-| `@hashanox/sdk` | `createBot`/`AkanoBot`, `SessionManager`, command registry/loader/sync, unified content/actions/markdown, webhooks, broadcast, test harness, `PersistentStore`, crypto, logger, `wizard`, `scheduler`; utility helpers (`core`, `text`, `utils`, `menu`, `i18n`, `anti`, `queue`, `permission`, `Spam`, `Cooldown`, `Database`, `auth`, `loadConfig`); lazy feature facades (`whatsapp`, `senders`, `telegram`, `discord`, `converter`, `proxy`, `exif`, `voip`, `cards`, `verify`, `airich`, `antidelete`, `buttons`, `voice`, `discordVoice`, `tools`) | No legacy imports; no platform SDKs or tools loaded until a session/feature is used |
+| `@hashanox/sdk` | `createBot`/`HashanBot` (`AkanoBot` alias), `SessionManager`, command registry/loader/sync, unified content/actions/markdown, webhooks, broadcast, test harness, `PersistentStore`, crypto, logger, `wizard`, `scheduler`; utility helpers (`core`, `text`, `utils`, `menu`, `i18n`, `anti`, `queue`, `permission`, `Spam`, `Cooldown`, `Database`, `auth`, `loadConfig`); lazy feature facades (`whatsapp`, `senders`, `telegram`, `discord`, `converter`, `proxy`, `exif`, `voip`, `cards`, `verify`, `airich`, `antidelete`, `buttons`, `voice`, `discordVoice`, `tools`) | No legacy imports; no platform SDKs or tools loaded until a session/feature is used |
 | `@hashanox/sdk/legacy` | v1 API: `Platform`, `define`/`defineBot`, `runtime`, `sessions`, `session`, `Function`, `Exif`, `callFor`/`VoiceCall`, `smsg`/`serializeM`, plugin helpers and `common`; also re-exports the modern API and `tools` for drop-in migration | Compatibility layer; most features now have modern equivalents (see below). Default session dirs are `./session-legacy` and `./sessions-legacy` |
 | `@hashanox/sdk/tools` | Optional tools: `cards`, `verify`, `i18n`, `voice`, `discordVoice`, `airich`, `antidelete`, `buttons`, `menu`, `common.anti`, `common.queue` | Still supported; the same tools are reachable lazily from the modern root (`@hashanox/sdk`) |
 
@@ -379,7 +379,7 @@ Events are typed — `bot.on("message", msg => ...)` infers `IncomingMessage`, a
 ### Incoming messages
 
 Every adapter normalizes platform payloads into the same `IncomingMessage`
-shape and emits a `message` event. `AkanoBot` then parses the text with the
+shape and emits a `message` event. `HashanBot` then parses the text with the
 session's prefix (default `bot.commands.getPrefix()`, overridable per session
 via the session's `prefix` option) and executes the matching command.
 
@@ -1981,11 +1981,11 @@ const result = await broadcast.broadcast(recipients, "Hi {name}!", {
 ```
 
 `createBroadcastEngine(bot, opts)` and the `BroadcastEngine` class are exported
-for use without a full `AkanoBot`.
+for use without a full `HashanBot`.
 
 ## Testing (in-memory harness)
 
-`createTestBot()` gives you a real `AkanoBot` wired to in-memory adapters — no
+`createTestBot()` gives you a real `HashanBot` wired to in-memory adapters — no
 tokens, no network, no session files left behind:
 
 ```javascript
@@ -2025,7 +2025,7 @@ await tb.close()
 | `tb.outbox` / `tb.outboxFor(filter)` | All outgoing actions recorded (`kind`: `send`, `reply`, `edit`, `delete`, `react`, `typing`, `read`, `forward`) |
 | `tb.lastReply(chatId?)` / `tb.replies(chatId?)` | Last / all reply+send records (`text`, `content`, `chatId`, `platform`, `targetId`, ...) |
 | `tb.adapters` | The per-platform `MemoryAdapter` instances |
-| `tb.bot` | The underlying `AkanoBot` (register categories, load command dirs, events, ...) |
+| `tb.bot` | The underlying `HashanBot` (register categories, load command dirs, events, ...) |
 | `tb.clearOutbox()` / `tb.close()` | Reset recorded actions / shut down + remove temp dir |
 
 Options: `{ prefix, owners, commands: { dir }, platforms: ["telegram"], accountId: "test", ... }`
@@ -2078,7 +2078,7 @@ assert.equal(report.ok, true)
 
 | Helper | Purpose |
 |---|---|
-| `ScenarioRecorder` / `createRecorder(source, opts)` | Record `message` + `interaction` events from `AkanoBot`, `TestBot` or an adapter into a JSON-safe `Scenario` (`{ version: 1, recordedAt, durationMs, events }`) |
+| `ScenarioRecorder` / `createRecorder(source, opts)` | Record `message` + `interaction` events from `HashanBot`, `TestBot` or an adapter into a JSON-safe `Scenario` (`{ version: 1, recordedAt, durationMs, events }`) |
 | `replayScenario` / `replayScenarioFile` | Replay a scenario into a fresh or supplied `TestBot`; `setup(tb)` registers commands/routes first |
 | `saveScenario` / `loadScenario` / `serializeScenario` | Persist/load scenario fixtures |
 | `FakeClock` / `systemClock` | Virtual time with `tick()`, `runAll()`, and `install()/uninstall()` global timer + `Date.now` replacement |

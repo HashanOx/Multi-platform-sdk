@@ -3,7 +3,7 @@ import type { SessionPlatform } from "./session-types.js";
 import type { IncomingMessage, PreParsedCommand } from "./message.js";
 import type { Interaction, InteractionKind } from "./interactions.js";
 import type { SyncCommand, SyncCommandsOptions } from "./commands/sync.js";
-import { AkanoBot } from "./bot.js";
+import { HashanBot } from "./bot.js";
 import type { BotOptions } from "./bot.js";
 export interface OutboxRecord {
     id: string;
@@ -131,7 +131,7 @@ export interface TestBotOptions extends Omit<BotOptions, "sessions"> {
  * ```
  */
 export declare class TestBot {
-    readonly bot: AkanoBot;
+    readonly bot: HashanBot;
     readonly outbox: OutboxRecord[];
     readonly adapters: Partial<Record<SessionPlatform, MemoryAdapter>>;
     readonly platforms: SessionPlatform[];
