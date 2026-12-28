@@ -60,8 +60,9 @@ export function saveStreamToFile(stream: Readable, filePath: string): Promise<vo
       try {
         ws.destroy();
       } catch {}
-      fs.promises.unlink(filePath).catch(() => {});
-      reject(err);
+      // Remove the partial file before rejecting so callers can rely on the
+      // cleanup having finished when the promise settles.
+      fs.unlink(filePath, () => reject(err));
     };
     ws.on("finish", () => {
       if (settled) return;
