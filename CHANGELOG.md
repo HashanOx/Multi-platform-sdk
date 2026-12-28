@@ -5,7 +5,7 @@ All notable changes to `@hashanox/sdk` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.2.2] - 2026-12-28
 
 ### Changed
 
@@ -47,6 +47,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   malformed poll/modal/style inputs degrade safely; webhook request errors are
   classified (413 only for oversized bodies) and monitoring callbacks cannot
   break responses; scheduler restore skips invalid entries instead of aborting.
+- **Dependency compatibility**: relaxed the optional `mongodb` peer range to `>=6.0.0` — the SDK only uses core `MongoClient`/collection operations that are stable across drivers 6, 7 and 8.
+- **Runtime and production hardening**: `buildWhatsAppContent()` now wraps
+  remote media URLs in `{ url }` for Baileys (fixing URL-based image/document
+  sends); `proxyFetch()` and `getProxyDispatcher()` reuse one undici
+  `ProxyAgent` per proxy URL instead of leaking a connection pool per request
+  (with `closeProxyDispatchers()` for cleanup); `WebhookServer` supports
+  `maxBodyBytes`, request/header/keep-alive timeouts and graceful shutdown
+  (`shutdownTimeoutMs`) without aborting in-flight requests; `fetchUrl()` drops
+  credentials on cross-origin redirects; Telegram webhook secrets compare in
+  constant time and stale polling loops cannot clear a newer bot's state; and
+  `SessionManager` rejects mutations after shutdown and cleanly aborts an
+  in-flight `recover()`.
 
 ## [2.2.1] - 2026-12-26
 

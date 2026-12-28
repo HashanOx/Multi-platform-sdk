@@ -208,8 +208,15 @@ describe("WhatsApp content builder", () => {
   it("builds media, poll and button payloads", () => {
     assert.deepEqual(
       buildWhatsAppContent(normalizeContent({ image: "https://e.com/a.png", caption: "cap" }, "whatsapp")),
-      { image: "https://e.com/a.png", caption: "cap" }
+      { image: { url: "https://e.com/a.png" }, caption: "cap" }
     );
+
+    const buffer = buildWhatsAppContent(
+      normalizeContent({ image: Buffer.from("img"), caption: "buf" }, "whatsapp")
+    );
+    assert.ok(Buffer.isBuffer(buffer.image));
+    assert.equal(buffer.image.toString(), "img");
+    assert.equal(buffer.caption, "buf");
 
     const doc = buildWhatsAppContent(
       normalizeContent(
@@ -217,7 +224,7 @@ describe("WhatsApp content builder", () => {
         "whatsapp"
       )
     );
-    assert.equal(doc.document, "https://e.com/d.pdf");
+    assert.deepEqual(doc.document, { url: "https://e.com/d.pdf" });
     assert.equal(doc.fileName, "d.pdf");
     assert.equal(doc.caption, "read");
 

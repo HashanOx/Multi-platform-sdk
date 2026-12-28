@@ -49,6 +49,16 @@ export interface WebhookServerOptions {
   allowPublicMonitoring?: boolean;
   /** Optional hook called after every handled HTTP request. */
   onRequest?: (info: { method: string; path: string; status: number }) => void;
+  /** Maximum accepted request body in bytes (default `1_000_000`). */
+  maxBodyBytes?: number;
+  /** Per-request timeout in ms (`0` disables; default `30_000`). */
+  requestTimeoutMs?: number;
+  /** Time allowed to receive request headers in ms (`0` disables; default `15_000`). */
+  headersTimeoutMs?: number;
+  /** Keep-alive idle timeout in ms (default `5_000`). */
+  keepAliveTimeoutMs?: number;
+  /** How long `close()` waits for in-flight requests before aborting sockets (default `5_000`). */
+  shutdownTimeoutMs?: number;
 }
 
 /** Case-insensitive header lookup for Node-style header bags. */
@@ -121,22 +131,58 @@ export function readRequestBody(req: http.IncomingMessage, limit = 1_000_000): P
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
-    req.on("data", (chunk: Buffer | string) => {
+    let settled = false;
+
+    const cleanup = (): void => {
+      req.off("data", onData);
+      req.off("end", onEnd);
+      req.off("error", onError);
+    };
+    const failTooLarge = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      // Drain the rest without storing it, so a 413 response can still be
+      // written on the connection instead of resetting the socket.
+      try {
+        req.resume();
+      } catch {}
+      const error = new Error("request body too large") as Error & { code?: string };
+      error.code = "BODY_TOO_LARGE";
+      reject(error);
+    };
+    const onData = (chunk: Buffer | string): void => {
+      if (settled) return;
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       size += buf.length;
       if (size > limit) {
-        const error = new Error("request body too large") as Error & { code?: string };
-        error.code = "BODY_TOO_LARGE";
-        reject(error);
-        try {
-          req.destroy();
-        } catch {}
+        failTooLarge();
         return;
       }
       chunks.push(buf);
-    });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    req.on("error", (err) => reject(err));
+    };
+    const onEnd = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(Buffer.concat(chunks).toString("utf8"));
+    };
+    const onError = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const declaredRaw = req.headers?.["content-length"];
+    const declared = Number(Array.isArray(declaredRaw) ? declaredRaw[0] : declaredRaw);
+    if (Number.isFinite(declared) && declared > limit) {
+      failTooLarge();
+      return;
+    }
+    req.on("data", onData);
+    req.on("end", onEnd);
+    req.on("error", onError);
   });
 }
 
@@ -183,6 +229,7 @@ export class WebhookServer {
   readonly basePath: string;
   private readonly opts: WebhookServerOptions;
   private server: http.Server | null = null;
+  private readonly closingServers = new WeakSet<http.Server>();
 
   constructor(bot: WebhookBotLike, opts: WebhookServerOptions = {}) {
     this.bot = bot;
@@ -297,7 +344,9 @@ export class WebhookServer {
     }
     let body: string;
     try {
-      body = await readRequestBody(req);
+      const rawLimit = Number(this.opts.maxBodyBytes);
+      const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.trunc(rawLimit) : 1_000_000;
+      body = await readRequestBody(req, limit);
     } catch (e: any) {
       const tooLarge = e?.code === "BODY_TOO_LARGE";
       send(jsonResponse(tooLarge ? 413 : 400, { ok: false, error: String(e?.message || e) }));
@@ -313,6 +362,14 @@ export class WebhookServer {
     const p = port ?? this.opts.port ?? 3000;
     const h = host ?? this.opts.host ?? "0.0.0.0";
     const server = http.createServer((req, res) => {
+      res.once("finish", () => {
+        if (!this.closingServers.has(server)) return;
+        setImmediate(() => {
+          try {
+            (server as any).closeIdleConnections?.();
+          } catch {}
+        });
+      });
       this.handle(req, res).catch((err: any) => {
         try {
           res.writeHead(500, { "content-type": "application/json" });
@@ -320,6 +377,13 @@ export class WebhookServer {
         } catch {}
       });
     });
+    const timeoutOpt = (value: unknown, fallback: number): number => {
+      const n = Number(value);
+      return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : fallback;
+    };
+    server.requestTimeout = timeoutOpt(this.opts.requestTimeoutMs, 30_000);
+    server.headersTimeout = timeoutOpt(this.opts.headersTimeoutMs, 15_000);
+    server.keepAliveTimeout = timeoutOpt(this.opts.keepAliveTimeoutMs, 5_000);
     this.server = server;
     try {
       await new Promise<void>((resolve, reject) => {
@@ -351,11 +415,33 @@ export class WebhookServer {
     this.server = null;
     if (!server) return;
     await new Promise<void>((resolve) => {
-      try {
-        server.close(() => resolve());
-        if (typeof (server as any).closeAllConnections === "function") (server as any).closeAllConnections();
-      } catch {
+      let settled = false;
+      let forceTimer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        if (forceTimer) clearTimeout(forceTimer);
         resolve();
+      };
+      try {
+        this.closingServers.add(server);
+        server.close(() => finish());
+        // Close idle keep-alive sockets now; active requests get a grace
+        // period to finish before their sockets are forcibly closed.
+        (server as any).closeIdleConnections?.();
+        const rawGrace = Number(this.opts.shutdownTimeoutMs);
+        const grace = Number.isFinite(rawGrace) && rawGrace >= 0 ? Math.trunc(rawGrace) : 5_000;
+        if (grace > 0 && typeof (server as any).closeAllConnections === "function") {
+          forceTimer = setTimeout(() => {
+            try {
+              (server as any).closeAllConnections();
+            } catch {}
+            finish();
+          }, grace);
+          forceTimer.unref?.();
+        }
+      } catch {
+        finish();
       }
     });
   }

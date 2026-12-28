@@ -354,6 +354,55 @@ describe("automatic reconnect policy", () => {
   });
 });
 
+describe("recovery and shutdown race", () => {
+  it("aborts an in-flight recover on shutdown and leaves no session or lock", async () => {
+    const dir = tmpDir();
+    const first = makeManager(dir);
+    await first.mgr.add({ platform: "telegram", accountId: "race", token: "t" });
+    await first.mgr.shutdown();
+
+    let entered;
+    const started = new Promise((r) => (entered = r));
+    let release;
+    const gate = new Promise((r) => (release = r));
+    let destroyed = 0;
+    const mgr = new SessionManager({
+      dir,
+      adapterFactory: (platform, sessionId, accountId) => {
+        const adapter = new MemoryAdapter(platform, sessionId, accountId);
+        const connect = adapter.connect.bind(adapter);
+        adapter.connect = async () => {
+          entered();
+          await gate;
+          await connect();
+        };
+        const destroy = adapter.destroy.bind(adapter);
+        adapter.destroy = async () => {
+          destroyed++;
+          await destroy();
+        };
+        return adapter;
+      }
+    });
+    cleanup.push(() => mgr.shutdown());
+
+    let result;
+    const recovering = mgr.recover().then((r) => {
+      result = r;
+    });
+    await started;
+    const shutting = mgr.shutdown();
+    release();
+    await shutting;
+    await recovering;
+
+    assert.deepEqual(result, { recovered: [], failed: [] });
+    assert.equal(mgr.getSession("telegram:race"), null);
+    assert.equal(destroyed, 1);
+    assert.equal(fs.existsSync(path.join(dir, "telegram", "race", ".session.lock")), false);
+  });
+});
+
 describe("graceful shutdown drain", () => {
   it("waits for in-flight commands before stopping sessions", async () => {
     const tb = await createTestBot({ prefix: "!" });

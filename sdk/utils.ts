@@ -79,6 +79,7 @@ export async function fetchUrl(url: string, opts: RequestInit = {}): Promise<Res
     let currentUrl = url;
     let res: Response;
     let redirects = 0;
+    let previousOrigin = new URL(url).origin;
     // Follow redirects manually so every hop is validated before any request
     // is made to it. Native `redirect: "follow"` would connect to an internal
     // redirect target first and only reveal `res.url` afterwards.
@@ -91,13 +92,25 @@ export async function fetchUrl(url: string, opts: RequestInit = {}): Promise<Res
       if (!location) throw new Error("Fetch failed: redirect without Location header");
       if (redirects >= MAX_REDIRECTS) throw new Error("Fetch failed: too many redirects");
       let nextUrl: string;
+      let nextOrigin: string;
       try {
-        nextUrl = new URL(location, currentUrl).toString();
+        const parsed = new URL(location, currentUrl);
+        nextUrl = parsed.toString();
+        nextOrigin = parsed.origin;
       } catch {
         throw new Error("Fetch failed: invalid redirect URL");
       }
       if (isBlockedUrl(nextUrl)) {
         throw new Error("Fetch blocked: redirected to a private/internal address.");
+      }
+      if (nextOrigin !== previousOrigin) {
+        // Never forward credentials to a different origin on redirect.
+        if (baseInit.headers) {
+          const cleaned = new Headers(baseInit.headers);
+          for (const name of ["authorization", "cookie", "proxy-authorization"]) cleaned.delete(name);
+          baseInit.headers = cleaned;
+        }
+        previousOrigin = nextOrigin;
       }
       try {
         await res.body?.cancel();

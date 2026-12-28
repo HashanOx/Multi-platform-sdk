@@ -264,6 +264,9 @@ describe("session IDs and lifecycle", () => {
     const second = mgr.shutdown();
     assert.equal(first, second);
     await first;
+    await assert.rejects(() => mgr.add({ platform: "telegram", accountId: "after" }), /shut down/);
+    await assert.rejects(() => mgr.start("telegram:after"), /shut down/);
+    await assert.rejects(() => mgr.restart("telegram:after"), /shut down/);
   });
 });
 

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { Bot, InputFile } from "grammy";
 import { getProxyAgent, fetchViaProxy, fetchWithRetry } from "../common/proxy.js";
 import { boundedGet, boundedSet } from "../common/lru.js";
@@ -431,15 +432,19 @@ export class TelegramAdapter extends BaseAdapter {
     // bot.start() resolves only when polling stops, so run it in the background.
     if (!this.polling) {
       this.polling = true;
-      this.bot
+      const startedBot = this.bot;
+      startedBot
         .start({ onStart: () => {} })
         .catch((e: any) => {
+          // Ignore failures from an old bot after a reconnect replaced it.
+          if (this.bot !== startedBot) return;
           const msg = String(e?.message || e);
           if (this.status === "online" || this.status === "connecting") this.setStatus("failed", msg);
           this.emitEvent("error", { message: "telegram polling: " + msg });
         })
         .finally(() => {
-          this.polling = false;
+          // Never let a stale polling run clear the flag for a newer bot.
+          if (this.bot === startedBot) this.polling = false;
         });
     }
   }
@@ -454,7 +459,12 @@ export class TelegramAdapter extends BaseAdapter {
 
     if (this.webhook.secret) {
       const got = headerOf(req.headers, "x-telegram-bot-api-secret-token");
-      if (got !== this.webhook.secret) {
+      const expectedHash = crypto.createHash("sha256").update(this.webhook.secret).digest();
+      const gotHash = crypto
+        .createHash("sha256")
+        .update(got || "")
+        .digest();
+      if (!got || !crypto.timingSafeEqual(expectedHash, gotHash)) {
         return { status: 401, body: { ok: false, error: "invalid secret token" } };
       }
     }

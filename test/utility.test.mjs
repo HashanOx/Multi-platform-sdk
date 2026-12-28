@@ -245,6 +245,47 @@ describe("core utility parity", () => {
     }
   });
 
+  it("strips credentials from fetchUrl on cross-origin redirects", async () => {
+    const originalFetch = globalThis.fetch;
+    const seen = [];
+    try {
+      let hop = 0;
+      globalThis.fetch = async (url, opts = {}) => {
+        const headers = new Headers(opts.headers);
+        seen.push({
+          url: String(url),
+          authorization: headers.get("authorization"),
+          cookie: headers.get("cookie"),
+          keep: headers.get("x-keep")
+        });
+        hop++;
+        if (hop === 1) {
+          return new Response(null, {
+            status: 302,
+            headers: { location: "https://other.example/final" }
+          });
+        }
+        return new Response("ok", { status: 200 });
+      };
+      const res = await root.fetchUrl("https://start.example/x", {
+        headers: {
+          Authorization: "Bearer secret",
+          Cookie: "session=abc",
+          "X-Keep": "yes"
+        }
+      });
+      assert.equal(await res.text(), "ok");
+      assert.equal(seen.length, 2);
+      assert.equal(seen[0].authorization, "Bearer secret");
+      assert.equal(seen[0].cookie, "session=abc");
+      assert.equal(seen[1].authorization, null);
+      assert.equal(seen[1].cookie, null);
+      assert.equal(seen[1].keep, "yes");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("matches NO_PROXY entries by host boundary, not substrings", () => {
     const original = process.env.NO_PROXY;
     try {

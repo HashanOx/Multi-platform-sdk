@@ -74,6 +74,38 @@ describe("TelegramAdapter", () => {
     const adapter = new TelegramAdapter(qualifySessionId("telegram", "notg"), "notg", {});
     await assert.rejects(adapter.initialize(), /token required/);
   });
+
+  it("does not let a stale polling run clear the flag for a newer bot", async () => {
+    const adapter = new TelegramAdapter(qualifySessionId("telegram", "pollrace"), "pollrace", {
+      token: "fake-token"
+    });
+    await adapter.initialize();
+    let finishOld;
+    const oldStart = new Promise((resolve) => (finishOld = resolve));
+    const oldBot = {
+      isInited: () => true,
+      init: async () => {},
+      start: () => oldStart,
+      stop: async () => {}
+    };
+    adapter.bot = oldBot;
+    await adapter.connect();
+    await adapter.disconnect();
+
+    const newBot = {
+      isInited: () => true,
+      init: async () => {},
+      start: () => new Promise(() => {}),
+      stop: async () => {}
+    };
+    adapter.bot = newBot;
+    await adapter.connect();
+    assert.equal(adapter.polling, true);
+    finishOld();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(adapter.polling, true);
+    await adapter.destroy();
+  });
 });
 
 describe("DiscordAdapter", () => {

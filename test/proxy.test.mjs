@@ -16,6 +16,8 @@ import {
   getProxyAgent,
   createProxyAgent,
   getFetchAgent,
+  getProxyDispatcher,
+  closeProxyDispatchers,
   proxyFetch,
   fetchViaProxy,
   fetchWithRetry
@@ -291,6 +293,32 @@ describe("fetchViaProxy", () => {
     assert.equal(res.status, 200);
     assert.equal(await res.text(), "pf-ok");
     assert.equal(proxy.connects.length, 1);
+  });
+
+  it("reuses one ProxyAgent per proxy URL and respects a caller dispatcher", async () => {
+    clearProxyEnv();
+    const originalFetch = globalThis.fetch;
+    const seen = [];
+    globalThis.fetch = async (_url, init) => {
+      seen.push(init?.dispatcher);
+      return new Response("ok");
+    };
+    try {
+      const proxy = "http://127.0.0.1:18080";
+      await proxyFetch("https://example.com/a", { proxy });
+      await proxyFetch("https://example.com/b", { proxy });
+      const dispatcher = getProxyDispatcher("https://discord.com/api/v10", { proxy });
+      assert.ok(dispatcher);
+      assert.equal(seen[0], seen[1]);
+      assert.equal(seen[0], dispatcher);
+
+      const custom = { dispatch() {} };
+      await proxyFetch("https://example.com/c", { proxy, dispatcher: custom });
+      assert.equal(seen[2], custom);
+    } finally {
+      globalThis.fetch = originalFetch;
+      await closeProxyDispatchers();
+    }
   });
 });
 

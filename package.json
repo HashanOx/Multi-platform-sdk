@@ -1,7 +1,7 @@
 {
   "name": "@hashanox/sdk",
-  "version": "2.2.1",
-  "description": "Multi-platform bot SDK in TypeScript: WhatsApp (Baileys), Telegram (grammy), Discord (discord.js) \u2014 sessions, plugins, webhooks, unified actions, broadcast, test harness, CLI",
+  "version": "2.2.2",
+  "description": "Multi-platform bot SDK in TypeScript: WhatsApp (Baileys), Telegram (grammy), Discord (discord.js) — sessions, plugins, webhooks, unified actions, broadcast, test harness, CLI",
   "keywords": [
     "sdk",
     "baileys",
@@ -110,7 +110,7 @@
     "@discordjs/voice": "^0.19.2",
     "better-sqlite3": "12.6.2",
     "ioredis": "5.6.0",
-    "mongodb": ">=8.0.0",
+    "mongodb": ">=6.0.0",
     "mysql2": "3.16.2",
     "pg": "8.17.2"
   },

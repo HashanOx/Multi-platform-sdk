@@ -727,7 +727,10 @@ export function buildDiscordContent(c: NormalizedContent): DiscordPayload {
 function whatsappMedia(source: MediaSource): unknown {
   const resolved = resolveMediaBuffer(source);
   if (resolved.buffer) return resolved.buffer;
-  return resolved.url;
+  // Baileys' sendMessage expects `{ url }` for remote media — a bare string
+  // reaches its stream parser and throws ("Cannot use 'in' operator ...").
+  if (resolved.url) return { url: resolved.url };
+  throw new Error("Invalid media source");
 }
 
 export function buildWhatsAppContent(c: NormalizedContent): Record<string, unknown> {

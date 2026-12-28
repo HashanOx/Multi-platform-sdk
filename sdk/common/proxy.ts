@@ -163,6 +163,39 @@ function loadUndici(): any {
 }
 
 /**
+ * Reuse one undici ProxyAgent per proxy URL. Creating a fresh agent on every
+ * fetch leaks its connection pool/event handlers, which eventually exhausts
+ * sockets and triggers MaxListenersExceeded warnings under load.
+ */
+const sharedDispatchers = new Map<string, any>();
+
+function sharedProxyDispatcher(proxyUrl: string, undici?: any): unknown {
+  const mod = undici || loadUndici();
+  if (!mod || typeof mod.ProxyAgent !== "function") return undefined;
+  const cached = sharedDispatchers.get(proxyUrl);
+  if (cached) return cached;
+  try {
+    const dispatcher = new mod.ProxyAgent(proxyUrl);
+    sharedDispatchers.set(proxyUrl, dispatcher);
+    return dispatcher;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Close cached proxy dispatchers (for graceful bot shutdown and tests). */
+export async function closeProxyDispatchers(): Promise<void> {
+  const dispatchers = [...sharedDispatchers.values()];
+  sharedDispatchers.clear();
+  await Promise.allSettled(
+    dispatchers.map(async (dispatcher) => {
+      if (typeof dispatcher?.close === "function") await dispatcher.close();
+      else if (typeof dispatcher?.destroy === "function") await dispatcher.destroy();
+    })
+  );
+}
+
+/**
  * undici Dispatcher for the configured proxy, for modules that pass a
  * dispatcher to `fetch` (Discord REST and attachment downloads). SOCKS proxies
  * are not supported by undici and return `undefined`, as do NO_PROXY matches.
@@ -175,13 +208,7 @@ export function getProxyDispatcher(
   if (!proxyUrl) return undefined;
   if (!shouldProxy(targetUrl)) return undefined;
   if (isSocksProxy(proxyUrl)) return undefined;
-  const undici = loadUndici();
-  if (!undici) return undefined;
-  try {
-    return new undici.ProxyAgent(proxyUrl);
-  } catch {
-    return undefined;
-  }
+  return sharedProxyDispatcher(proxyUrl);
 }
 
 export async function proxyFetch(url: string, opts: RequestInit & ProxyOptions = {}): Promise<Response> {
@@ -196,13 +223,14 @@ export async function proxyFetch(url: string, opts: RequestInit & ProxyOptions =
   const ms = timeoutMs === undefined ? 30000 : Number(timeoutMs);
   if (Number.isFinite(ms) && ms > 0 && !init.signal) init.signal = AbortSignal.timeout(ms);
   const proxyUrl = normalizeProxyUrl(getProxyUrl(opts));
-  if (proxyUrl && shouldProxy(url) && !isSocksProxy(proxyUrl)) {
-    const undici = loadUndici();
-    if (undici) {
-      try {
-        (init as Record<string, unknown>).dispatcher = new undici.ProxyAgent(proxyUrl);
-      } catch {}
-    }
+  if (
+    proxyUrl &&
+    shouldProxy(url) &&
+    !isSocksProxy(proxyUrl) &&
+    !(init as Record<string, unknown>).dispatcher
+  ) {
+    const dispatcher = sharedProxyDispatcher(proxyUrl);
+    if (dispatcher) (init as Record<string, unknown>).dispatcher = dispatcher;
   }
   return fetch(url, init);
 }

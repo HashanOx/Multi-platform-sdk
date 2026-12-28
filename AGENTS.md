@@ -205,3 +205,12 @@ TypeScript SDK; build: `npm run build`; tests: `node --test "test/*.test.mjs"` a
 - Added `.github/workflows/codeql.yml` (CodeQL v4, javascript-typescript build-mode none; push/PR main, weekly schedule, manual dispatch; security-events write) and `.github/workflows/dependency-review.yml` (actions/dependency-review-action v5.0.1 on PRs to main, fails on high severity).
 - Publish workflow now prefers `NPM_TOKEN` repo secret via temporary 0600 npmrc and falls back to OIDC trusted publishing.
 - package test asserts both new workflow files exist; README/CONTRIBUTING/CHANGELOG updated.
+
+## Runtime production-readiness pass
+- `sdk/content.ts`: `buildWhatsAppContent()` sends URL media as `{ url }` objects for Baileys, preserving Buffers; tests updated.
+- `sdk/common/proxy.ts`: shared undici `ProxyAgent` cache per proxy URL (`closeProxyDispatchers()` exported); `proxyFetch` respects caller-supplied dispatchers.
+- `sdk/session-manager.ts`: `recover()` runs per-session under `withLock`, aborts cleanly on shutdown and removes partial entries/process locks; `shutdown()` awaits in-flight recovery and stops sessions added during it; `add`/`start`/`restart` reject after shutdown.
+- `sdk/webhook.ts`: configurable `maxBodyBytes`, request/headers/keep-alive timeouts, body reader drains oversize requests so 413 responses survive, and `close()` waits for in-flight requests up to `shutdownTimeoutMs` (closing idle keep-alives as requests finish) instead of aborting immediately.
+- `sdk/adapters/telegram.ts`: timing-safe webhook secret comparison; stale polling `.then` callbacks cannot overwrite a newer connection's polling/error state.
+- `sdk/utils.ts`: `fetchUrl()` strips Authorization/Cookie/Proxy-Authorization on cross-origin redirect hops.
+- Verification: `npm run verify` passes with 468 tests (lint, format, typecheck, coverage included).

@@ -506,3 +506,79 @@ describe("WebhookServer + HashanBot integration", () => {
     }
   });
 });
+
+describe("WebhookServer production guards", () => {
+  function makeServerBot(handleWebhook) {
+    const adapter = {
+      platform: "telegram",
+      sessionId: "telegram:main",
+      accountId: "main",
+      status: "online",
+      handleWebhook,
+      on() {},
+      off() {},
+      initialize: async () => {},
+      connect: async () => {},
+      disconnect: async () => {},
+      destroy: async () => {},
+      sendMessage: async () => undefined,
+      getCapabilities: () => []
+    };
+    return { getSession: (id) => (id === "telegram:main" ? adapter : null), listSessions: () => [] };
+  }
+
+  it("rejects oversized bodies with 413 and keeps the connection usable", async () => {
+    const bot = makeServerBot(async () => ({ status: 200, body: { ok: true } }));
+    const server = new WebhookServer(bot, { basePath: "/webhooks", maxBodyBytes: 16 });
+    const info = await server.listen(0, "127.0.0.1");
+    const url = `http://127.0.0.1:${info.port}/webhooks/telegram/main`;
+    try {
+      const tooLarge = await fetch(url, { method: "POST", body: "x".repeat(64) });
+      assert.equal(tooLarge.status, 413);
+      assert.match((await tooLarge.json()).error, /too large/i);
+      const ok = await fetch(url, { method: "POST", body: "{}" });
+      assert.equal(ok.status, 200);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("waits for in-flight requests during graceful close", async () => {
+    let entered;
+    const started = new Promise((r) => (entered = r));
+    let release;
+    const gate = new Promise((r) => (release = r));
+    let finished = false;
+    const bot = makeServerBot(async () => {
+      entered();
+      await gate;
+      finished = true;
+      return { status: 200, body: { ok: true } };
+    });
+    const server = new WebhookServer(bot, { shutdownTimeoutMs: 1000 });
+    const info = await server.listen(0, "127.0.0.1");
+    const url = `http://127.0.0.1:${info.port}/webhooks/telegram/main`;
+    const responsePromise = fetch(url, { method: "POST", body: "{}" });
+    await started;
+    let closeDone = false;
+    const closing = server.close().then(() => {
+      closeDone = true;
+    });
+    try {
+      await new Promise((r) => setTimeout(r, 25));
+      assert.equal(closeDone, false);
+      const releasedAt = Date.now();
+      release();
+      const res = await responsePromise;
+      assert.equal(res.status, 200);
+      await closing;
+      assert.equal(closeDone, true);
+      assert.equal(finished, true);
+      assert.ok(Date.now() - releasedAt < 500, "close should not wait for the force timeout");
+    } finally {
+      release();
+      await responsePromise.catch(() => {});
+      await closing.catch(() => {});
+    }
+  });
+});

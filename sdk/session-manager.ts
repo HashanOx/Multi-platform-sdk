@@ -672,6 +672,7 @@ export class SessionManager extends EventEmitter {
   }
 
   async add(opts: SessionOptions): Promise<PlatformAdapter> {
+    if (this.shuttingDown) throw new Error("SessionManager is shut down");
     const platform = (opts.platform || "whatsapp") as SessionPlatform;
     if (!this.isKnownPlatform(platform)) {
       throw new Error(`Unknown platform: ${platform}`);
@@ -706,6 +707,7 @@ export class SessionManager extends EventEmitter {
   }
 
   async start(sessionId: string): Promise<void> {
+    if (this.shuttingDown) throw new Error("SessionManager is shut down");
     if (!this.sessions.has(sessionId)) throw new Error(`Session not found: ${sessionId}`);
     this.cancelReconnect(sessionId);
     return this.withLock(sessionId, async () => {
@@ -763,6 +765,7 @@ export class SessionManager extends EventEmitter {
   }
 
   async restart(sessionId: string): Promise<void> {
+    if (this.shuttingDown) throw new Error("SessionManager is shut down");
     if (!this.sessions.has(sessionId)) throw new Error(`Session not found: ${sessionId}`);
     this.cancelReconnect(sessionId);
     return this.withLock(sessionId, async () => {
@@ -795,6 +798,7 @@ export class SessionManager extends EventEmitter {
   }
 
   recover(): Promise<{ recovered: string[]; failed: { sessionId: string; error: string }[] }> {
+    if (this.shuttingDown) return Promise.resolve({ recovered: [], failed: [] });
     if (this.recoverPromise) return this.recoverPromise;
     const run = this.runRecover().finally(() => {
       if (this.recoverPromise === run) this.recoverPromise = null;
@@ -835,6 +839,7 @@ export class SessionManager extends EventEmitter {
       }
 
       for (const accountId of accounts) {
+        if (this.shuttingDown) return { recovered, failed };
         if (!validateAccountId(accountId)) continue;
         const sessionId = qualifySessionId(platform, accountId);
         if (this.sessions.has(sessionId)) continue;
@@ -851,46 +856,87 @@ export class SessionManager extends EventEmitter {
         }
 
         const sessionOpts: SessionOptions = meta || { platform, accountId };
-        let locked = false;
         try {
-          const adapter = await this.createAdapter(sessionId, platform, accountId, sessionOpts);
-          const info: SessionInfo = {
-            sessionId,
-            platform,
-            accountId,
-            status: "stopped",
-            updatedAt: Date.now()
-          };
-          const entry: SessionEntry = { adapter, info, opts: sessionOpts };
-          this.sessions.set(sessionId, entry);
-          this.wireAdapter(sessionId, adapter);
+          await this.withLock(sessionId, async () => {
+            if (this.shuttingDown) return;
+            const adapter = await this.createAdapter(sessionId, platform, accountId, sessionOpts);
+            if (this.shuttingDown) {
+              try {
+                await adapter.destroy();
+              } catch {}
+              return;
+            }
 
-          try {
-            this.reconnectAttempts.delete(sessionId);
-            this.acquireProcessLock(sessionId, platform, accountId);
-            locked = true;
-            entry.startedAt = Date.now();
-            this.updateInfo(sessionId, { status: "starting" });
-            await adapter.initialize();
-            await adapter.connect();
-            const actual = adapter.status;
-            this.updateInfo(sessionId, {
-              status:
-                actual === "online" || actual === "awaiting_auth" || actual === "connecting"
-                  ? actual
-                  : "online",
-              error: undefined
-            });
-            recovered.push(sessionId);
-            this.emitSession(sessionId, "started", { recovered: true });
-          } catch (e: any) {
-            if (locked) this.releaseProcessLock(sessionId);
-            const error = String((e as Error)?.message || e);
-            failed.push({ sessionId, error });
-            this.updateInfo(sessionId, { status: "failed", error });
-            this.emitSession(sessionId, "failed", { error });
-            if (!/locked by another process/.test(error)) this.scheduleReconnect(sessionId, "failed");
-          }
+            const info: SessionInfo = {
+              sessionId,
+              platform,
+              accountId,
+              status: "stopped",
+              updatedAt: Date.now()
+            };
+            const entry: SessionEntry = { adapter, info, opts: sessionOpts };
+            this.sessions.set(sessionId, entry);
+            this.wireAdapter(sessionId, adapter);
+
+            let locked = false;
+            const discard = async (): Promise<void> => {
+              entry.startedAt = undefined;
+              if (locked) {
+                this.releaseProcessLock(sessionId);
+                locked = false;
+              }
+              try {
+                await adapter.destroy();
+              } catch {
+                try {
+                  await adapter.disconnect();
+                } catch {}
+              }
+              if (this.sessions.get(sessionId) === entry) this.sessions.delete(sessionId);
+            };
+
+            try {
+              this.reconnectAttempts.delete(sessionId);
+              this.acquireProcessLock(sessionId, platform, accountId);
+              locked = true;
+              entry.startedAt = Date.now();
+              this.updateInfo(sessionId, { status: "starting" });
+              await adapter.initialize();
+              if (this.shuttingDown) {
+                await discard();
+                return;
+              }
+              await adapter.connect();
+              if (this.shuttingDown) {
+                await discard();
+                return;
+              }
+              const actual = adapter.status;
+              this.updateInfo(sessionId, {
+                status:
+                  actual === "online" || actual === "awaiting_auth" || actual === "connecting"
+                    ? actual
+                    : "online",
+                error: undefined
+              });
+              recovered.push(sessionId);
+              this.emitSession(sessionId, "started", { recovered: true });
+            } catch (e: any) {
+              if (this.shuttingDown) {
+                await discard();
+                return;
+              }
+              if (locked) {
+                this.releaseProcessLock(sessionId);
+                locked = false;
+              }
+              const error = String((e as Error)?.message || e);
+              failed.push({ sessionId, error });
+              this.updateInfo(sessionId, { status: "failed", error });
+              this.emitSession(sessionId, "failed", { error });
+              if (!/locked by another process/.test(error)) this.scheduleReconnect(sessionId, "failed");
+            }
+          });
         } catch (e: any) {
           failed.push({ sessionId, error: String((e as Error)?.message || e) });
         }
@@ -905,12 +951,23 @@ export class SessionManager extends EventEmitter {
     this.shuttingDown = true;
     for (const id of [...this.reconnectTimers.keys()]) this.cancelReconnectTimer(id);
     this.reconnectAttempts.clear();
-    this.shutdownPromise = Promise.allSettled(
-      [...this.sessions.keys()].map((id) => this.stop(id).catch(() => {}))
-    ).then(() => {
+    this.shutdownPromise = (async () => {
+      const stopCurrent = async (): Promise<void> => {
+        const ids = [...this.sessions.keys()];
+        await Promise.allSettled(ids.map((id) => this.stop(id).catch(() => {})));
+      };
+      await stopCurrent();
+      const recovering = this.recoverPromise;
+      if (recovering) {
+        try {
+          await recovering;
+        } catch {}
+        // recover() may have added a session between expiry checks; stop it too.
+        await stopCurrent();
+      }
       // Release any locks left over from sessions whose disconnect failed.
       for (const id of [...this.processLocks.keys()]) this.releaseProcessLock(id);
-    });
+    })();
     return this.shutdownPromise;
   }
 }
