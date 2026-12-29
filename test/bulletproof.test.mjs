@@ -314,8 +314,8 @@ describe("HashanBot naming", () => {
   });
 });
 
-describe("HashanBot branding defaults", () => {
-  it("uses Hashan defaults for sender watermarks and contact cards", async () => {
+describe("outgoing sender defaults", () => {
+  it("does not inject SDK publisher details into messages or contact cards", async () => {
     const calls = [];
     const sock = {
       sendMessage: async (...args) => {
@@ -325,8 +325,18 @@ describe("HashanBot branding defaults", () => {
     };
     await senders.sendMessageVerify(sock, "jid", "hi", undefined, {});
     const fakeName = calls[0][2].quoted.message.locationMessage.name;
-    assert.match(fakeName, /HashanBot/);
-    assert.doesNotMatch(fakeName, /Akano/i);
+    assert.equal(fakeName, "");
+    assert.doesNotMatch(fakeName, /Hashan|Akano/i);
+
+    const modifyCalls = [];
+    const modifySock = {
+      sendMessage: async (...args) => {
+        modifyCalls.push(args);
+        return {};
+      }
+    };
+    await senders.sendMessageModify(modifySock, "jid", "hi", {}, {});
+    assert.equal(modifyCalls[0][1].contextInfo.externalAdReply.title, "");
 
     const contactCalls = [];
     const contactSock = {
@@ -339,8 +349,21 @@ describe("HashanBot branding defaults", () => {
     };
     await senders.sendContact(contactSock, "jid", [{ name: "Alice", number: "15550001111" }], {});
     const vcard = contactCalls[0][1].contacts.contacts[0].vcard;
-    assert.match(vcard, /ORG:Hashan/);
-    assert.match(vcard, /github\.com\/HashanOx\/Multi-platform-sdk/);
-    assert.doesNotMatch(vcard, /Akano/i);
+    assert.doesNotMatch(vcard, /ORG:|URL;type=Website:|EMAIL:|Hashan|Akano/i);
+
+    await senders.sendContact(
+      contactSock,
+      "jid",
+      [{ name: "Alice", number: "15550001111" }],
+      {},
+      { org: "Acme", website: "https://acme.test", email: "alice@example.com" }
+    );
+    const explicitVcard = contactCalls[1][1].contacts.contacts[0].vcard;
+    assert.match(explicitVcard, /ORG:Acme/);
+    assert.match(explicitVcard, /URL;type=Website:https:\/\/acme\.test/);
+    assert.match(explicitVcard, /EMAIL;type=Email:alice@example\.com/);
+    assert.equal(contactCalls[1][1].org, undefined);
+    assert.equal(contactCalls[1][1].website, undefined);
+    assert.equal(contactCalls[1][1].email, undefined);
   });
 });

@@ -342,6 +342,10 @@ describe("senders: rich text helpers", () => {
     const one = await contactTest([{ number: "+1 555 000 1111", name: "Alice", about: "Hi" }]);
     assert.equal(one.s.calls[0][2].contacts.displayName, "Alice");
     assert.match(one.s.calls[0][2].contacts.contacts[0].vcard, /X-WA-BIZ-DESCRIPTION:Biz desc/);
+    assert.match(one.s.calls[0][2].contacts.contacts[0].vcard, /ORG:Org/);
+    assert.match(one.s.calls[0][2].contacts.contacts[0].vcard, /URL;type=Website:https:\/\/w/);
+    assert.match(one.s.calls[0][2].contacts.contacts[0].vcard, /EMAIL;type=Email:e@x/);
+    assert.doesNotMatch(one.s.calls[0][2].contacts.contacts[0].vcard, /Hashan|Akano/i);
     assert.deepEqual(one.s.calls[0][3], { quoted: { key: "q" }, eph: 1 });
     assert.equal(one.s.calls[0][2].contacts.contacts[0].displayName, "Alice");
 

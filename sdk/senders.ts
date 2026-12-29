@@ -24,13 +24,13 @@ function parseMentionOf(sock: any, text: any): string[] {
 }
 
 function headerOf(): string {
-  return (globalThis as any).header || "© HashanBot";
+  return (globalThis as any).header || "";
 }
 
 function stickerMeta(): { packname: string; author: string } {
   const g: any = globalThis as any;
   return {
-    packname: g.settings?.media?.sticker?.packname || "HashanBot",
+    packname: g.settings?.media?.sticker?.packname || "Sticker",
     author: g.settings?.media?.sticker?.author || "Bot"
   };
 }
@@ -152,7 +152,7 @@ export async function sendMessageVerify(
   sock: any,
   jid: string,
   text: string,
-  fakeName: any = "© HashanBot",
+  fakeName: any = "",
   options: any = {},
   useAdReply = false,
   extra: any = {},
@@ -168,7 +168,7 @@ export async function sendMessageVerify(
   } else if (useAdReply && (fakeName === null || (fakeName && typeof fakeName === "object"))) {
     quotedFake = fakeName;
   } else {
-    const locName = typeof fakeName === "string" ? fakeName || "© HashanBot" : options.title || "© HashanBot";
+    const locName = typeof fakeName === "string" ? fakeName || options.title || "" : options.title || "";
     quotedFake = {
       key: {
         fromMe: false,
@@ -244,7 +244,7 @@ export async function sendMessageVerifyV2(
   sock: any,
   jid: string,
   text: string,
-  fakeName: any = "© HashanBot",
+  fakeName: any = "",
   options: any = {}
 ): Promise<any> {
   return sendMessageVerify(sock, jid, text, fakeName, options);
@@ -445,9 +445,11 @@ export async function sendContact(
   } else {
     contactsInput = [];
   }
-  const org = options.org || "Hashan";
-  const website = options.website || "https://github.com/HashanOx/Multi-platform-sdk";
-  const email = options.email || "";
+  // Contact metadata is opt-in only: never inject SDK/publisher details into
+  // contacts sent from a user's account.
+  const org = typeof options.org === "string" ? options.org.trim() : "";
+  const website = typeof options.website === "string" ? options.website.trim() : "";
+  const email = typeof options.email === "string" ? options.email.trim() : "";
   const contacts: any[] = [];
   for (const entry of contactsInput) {
     let number: any;
@@ -478,10 +480,10 @@ export async function sendContact(
       "BEGIN:VCARD",
       "VERSION:3.0",
       "FN:" + esc(name),
-      "ORG:" + esc(org),
+      ...(org ? ["ORG:" + esc(org)] : []),
       "TEL;type=CELL;type=VOICE;waid=" + number + ":" + displayPhone,
       ...(email ? ["EMAIL;type=Email:" + esc(email)] : []),
-      "URL;type=Website:" + esc(website),
+      ...(website ? ["URL;type=Website:" + esc(website)] : []),
       "ADR;type=Location:;;Unknown;;",
       "NOTE:" + esc(about || biz.description || ""),
       "END:VCARD"
@@ -505,7 +507,14 @@ export async function sendContact(
     contacts.push({ displayName: name, vcard });
   }
   if (contacts.length === 0) throw new Error("No valid contacts");
-  const { text: _text, caption: _caption, ...extraOptions } = options || {};
+  const {
+    text: _text,
+    caption: _caption,
+    org: _org,
+    website: _website,
+    email: _email,
+    ...extraOptions
+  } = options || {};
   return sock.sendMessage(
     jid,
     {

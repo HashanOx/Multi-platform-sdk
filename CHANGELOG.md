@@ -5,6 +5,18 @@ All notable changes to `@hashanox/sdk` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.5] - 2026-12-29
+
+### Fixed
+
+- Removed hardcoded publisher details from outgoing sender defaults, which
+  caused the package to be flagged for injecting publisher metadata through
+  user accounts. `sendContact()` now only includes `org`, `website`, and
+  `email` vCard fields when the caller explicitly supplies them, and strips
+  those fields from the outgoing WhatsApp message payload. Default sender quote
+  names, link-preview titles, sticker pack metadata, and certificate footers
+  are now neutral/empty unless configured by the caller.
+
 ## [2.2.4] - 2026-12-29
 
 ### Fixed
