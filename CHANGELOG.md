@@ -5,6 +5,32 @@ All notable changes to `@hashanox/sdk` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.9] - 2026-12-29
+
+### Fixed
+
+- Session isolation: stopping one session while another holds the process lease
+  no longer allows the stopped session's events, captured replies or outbound
+  adapter methods to run. Idle lease release closes the ownership gate before
+  releasing, and stale pending recovery/standby entries are cleaned up.
+- Added outbound ownership fencing for Discord command and guild sync, Telegram
+  API helpers and command sync, and WhatsApp send and group helpers.
+- Component command IDs now dispatch named arguments from positional values and
+  trim prefixed IDs; replay recording no longer duplicates Telegram/WhatsApp
+  interactions as commands.
+- Discord interaction image buffers are uploaded as attachments for both gateway
+  and webhook responses, emoji-only REST poll answers are preserved, and inline
+  image filenames strip URL fragments.
+- Unified content exports `buildWhatsAppActionPayload` from the package root,
+  supports select `min: 0`, caps Telegram/WhatsApp polls to platform limits, and
+  clamps Discord modal length fields.
+- Plugin loaders reload after atomic unlink/add saves, and `freshRequire` no
+  longer executes a throwing module twice.
+- `TypedModel.patch` validates once, shared database clients/pools are
+  refcounted across `Database` handles, `authUrl("pg", …)` and `pg://` database
+  URLs are normalized, `sizeLimit` parses units correctly, `Cooldown.set(…, 0)`
+  honors zero, and `fetchUrl` supports timeout `0` and cancels oversized reads.
+
 ## [2.2.8] - 2026-12-29
 
 ### Fixed

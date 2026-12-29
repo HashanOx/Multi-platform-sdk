@@ -67,8 +67,10 @@ export async function fetchUrl(url: string, opts: RequestInit = {}): Promise<Res
     throw new Error("Fetch blocked: URL must be http/https and not point to a private/internal address.");
   const controller = new AbortController();
   const { timeout: _timeout, ...fetchOpts } = opts as RequestInit & { timeout?: number };
-  const timeoutMs = Number((opts as any).timeout) || 30000;
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const rawTimeout = (opts as any).timeout;
+  const parsedTimeout = rawTimeout === undefined ? 30000 : Number(rawTimeout);
+  const timeoutMs = Number.isFinite(parsedTimeout) ? Math.max(0, parsedTimeout) : 30000;
+  const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     const callerSignal = fetchOpts.signal;
     const signal =
@@ -127,8 +129,12 @@ export async function fetchUrl(url: string, opts: RequestInit = {}): Promise<Res
       throw new Error("Fetch blocked: redirected to a private/internal address.");
     if (!res.ok) throw new Error("Fetch failed: HTTP " + res.status);
     const contentLength = res.headers.get("content-length");
-    if (contentLength && Number(contentLength) > MAX_FETCH_SIZE)
+    if (contentLength && Number(contentLength) > MAX_FETCH_SIZE) {
+      try {
+        await res.body?.cancel();
+      } catch {}
       throw new Error("Fetch blocked: response exceeds 50 MB size limit.");
+    }
     const chunks: Uint8Array[] = [];
     let total = 0;
     const reader = res.body?.getReader();
@@ -138,7 +144,12 @@ export async function fetchUrl(url: string, opts: RequestInit = {}): Promise<Res
       if (done) break;
       if (value) {
         total += value.length;
-        if (total > MAX_FETCH_SIZE) throw new Error("Fetch blocked: response exceeds 50 MB size limit.");
+        if (total > MAX_FETCH_SIZE) {
+          try {
+            await reader.cancel();
+          } catch {}
+          throw new Error("Fetch blocked: response exceeds 50 MB size limit.");
+        }
         chunks.push(value);
       }
     }
@@ -148,7 +159,7 @@ export async function fetchUrl(url: string, opts: RequestInit = {}): Promise<Res
       headers: res.headers as unknown as HeadersInit
     });
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
   }
 }
 

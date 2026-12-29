@@ -40,7 +40,8 @@ import { buildNamedArgs } from "./commands/define.js";
 function parseComponentCommandId(raw: unknown): { command: string; args: string[] } | null {
   const text = String(raw == null ? "" : raw)
     .trim()
-    .replace(/^[^\p{L}\p{N}_]+/u, "");
+    .replace(/^[^\p{L}\p{N}_]+/u, "")
+    .trim();
   if (!text) return null;
   const [first, ...rest] = text.split(/\s+/);
   const command = first.toLowerCase();
@@ -702,9 +703,11 @@ export class HashanBot extends EventEmitter {
       }
     }
     const adapter = this.session.getSession(msg.sessionId);
+    const parsedNamed = (parsed as { named?: Record<string, unknown> }).named;
     const named =
-      (parsed as { named?: Record<string, unknown> }).named ||
-      buildNamedArgs(cmd?.options || undefined, parsed.args);
+      parsedNamed && Object.keys(parsedNamed).length > 0
+        ? parsedNamed
+        : buildNamedArgs(cmd?.options || undefined, parsed.args);
     let botAdmin: boolean | undefined;
     if (cmd && cmd.botAdminOnly) {
       try {

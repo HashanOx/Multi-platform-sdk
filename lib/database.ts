@@ -187,6 +187,22 @@ function sqliteDriver(file: string): DatabaseDriver {
 }
 
 const mongoClients = new Map<string, Promise<any>>();
+const mongoRefs = new Map<string, number>();
+
+function retainRef(refs: Map<string, number>, url: string): void {
+  refs.set(url, (refs.get(url) || 0) + 1);
+}
+
+/** Returns true when this was the last holder for the shared resource. */
+function releaseRef(refs: Map<string, number>, url: string): boolean {
+  const next = (refs.get(url) || 0) - 1;
+  if (next > 0) {
+    refs.set(url, next);
+    return false;
+  }
+  refs.delete(url);
+  return true;
+}
 
 function mongoDb(url: string): Promise<any> {
   let p = mongoClients.get(url);
@@ -204,6 +220,8 @@ function mongoDb(url: string): Promise<any> {
 }
 
 function mongoDriver(url: string, name?: string): DatabaseDriver {
+  retainRef(mongoRefs, url);
+  let closed = false;
   const coll = async () => (await mongoDb(url)).db().collection("sdk_" + (name || "sdk"));
   const tracker = createDeltaTracker();
   return {
@@ -239,6 +257,9 @@ function mongoDriver(url: string, name?: string): DatabaseDriver {
       tracker.commit(delta.next);
     },
     async close() {
+      if (closed) return;
+      closed = true;
+      if (!releaseRef(mongoRefs, url)) return;
       const p = mongoClients.get(url);
       if (p) {
         mongoClients.delete(url);
@@ -249,6 +270,7 @@ function mongoDriver(url: string, name?: string): DatabaseDriver {
 }
 
 const redisClients = new Map<string, any>();
+const redisRefs = new Map<string, number>();
 
 function redisConn(url: string): any {
   let client = redisClients.get(url);
@@ -262,6 +284,8 @@ function redisConn(url: string): any {
 }
 
 function redisDriver(url: string, name?: string): DatabaseDriver {
+  retainRef(redisRefs, url);
+  let closed = false;
   const key = "sdk:" + (name || "sdk");
   const tracker = createDeltaTracker();
   return {
@@ -295,14 +319,18 @@ function redisDriver(url: string, name?: string): DatabaseDriver {
       tracker.commit(delta.next);
     },
     async close() {
+      if (closed) return;
+      closed = true;
+      if (!releaseRef(redisRefs, url)) return;
       const client = redisClients.get(url);
-      if (client) { try { await client.quit(); } catch {} redisClients.delete(url); }
+      if (client) { redisClients.delete(url); try { await client.quit(); } catch {} }
     }
   };
 }
 
 const mysqlPools = new Map<string, Promise<any>>();
 const mysqlTables = new Set<string>();
+const mysqlRefs = new Map<string, number>();
 
 function tableName(name?: string): string {
   return "kv_" + String(name || "sdk").replace(/[^A-Za-z0-9_]/g, "_");
@@ -331,6 +359,8 @@ function mysqlPool(url: string, name?: string): Promise<any> {
 }
 
 function mysqlDriver(url: string, name?: string): DatabaseDriver {
+  retainRef(mysqlRefs, url);
+  let closed = false;
   const table = tableName(name);
   const tracker = createDeltaTracker();
   return {
@@ -381,6 +411,9 @@ function mysqlDriver(url: string, name?: string): DatabaseDriver {
       tracker.commit(delta.next);
     },
     async close() {
+      if (closed) return;
+      closed = true;
+      if (!releaseRef(mysqlRefs, url)) return;
       const p = mysqlPools.get(url);
       if (p) {
         mysqlPools.delete(url);
@@ -393,6 +426,7 @@ function mysqlDriver(url: string, name?: string): DatabaseDriver {
 
 const pgPools = new Map<string, Promise<any>>();
 const pgTables = new Set<string>();
+const pgRefs = new Map<string, number>();
 
 function pgPool(url: string, name?: string): Promise<any> {
   let p = pgPools.get(url);
@@ -417,6 +451,8 @@ function pgPool(url: string, name?: string): Promise<any> {
 }
 
 function pgDriver(url: string, name?: string): DatabaseDriver {
+  retainRef(pgRefs, url);
+  let closed = false;
   const table = tableName(name);
   const tracker = createDeltaTracker();
   return {
@@ -467,6 +503,9 @@ function pgDriver(url: string, name?: string): DatabaseDriver {
       tracker.commit(delta.next);
     },
     async close() {
+      if (closed) return;
+      closed = true;
+      if (!releaseRef(pgRefs, url)) return;
       const p = pgPools.get(url);
       if (p) {
         pgPools.delete(url);
@@ -531,7 +570,10 @@ export const Database = {
     if (proto === "mongodb") return { database: mongoDriver(url, n), session: null };
     if (proto === "redis") return { database: redisDriver(url, n), session: null };
     if (proto === "mysql") return { database: mysqlDriver(url, n), session: null };
-    if (proto === "pg") return { database: pgDriver(url, n), session: null };
+    if (proto === "pg") {
+      const normalized = /^pg:\/\//i.test(url) ? "postgres://" + url.slice(5) : url;
+      return { database: pgDriver(normalized, n), session: null };
+    }
     throw new Error("Unknown database protocol for URL: " + url);
   },
 

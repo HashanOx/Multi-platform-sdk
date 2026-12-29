@@ -405,18 +405,23 @@ export class CommandLoader {
     if (!this.isAllowedFile(file)) return;
     const pending = this.watchTimers.get(file);
     if (pending) clearTimeout(pending.timer);
+    // An atomic save can surface as unlink+add (or reload+add) within the
+    // debounce window. The old commands are still registered, so the final
+    // load must reload rather than plain-add and leave stale entries behind.
+    const effective: "load" | "reload" | "unload" =
+      action === "load" && pending && pending.action !== "load" ? "reload" : action;
     const timer = setTimeout(() => {
       this.watchTimers.delete(file);
       try {
-        if (action === "load") this.safeLoadFile(file);
-        else if (action === "reload") this.reloadFile(file);
+        if (effective === "load") this.safeLoadFile(file);
+        else if (effective === "reload") this.reloadFile(file);
         else this.unloadFile(file);
       } catch (error) {
         this.reportError(file, error);
       }
     }, this.watchDebounceMs);
     if (typeof timer.unref === "function") timer.unref();
-    this.watchTimers.set(file, { timer, action });
+    this.watchTimers.set(file, { timer, action: effective });
   }
 
   private startWatch(): void {

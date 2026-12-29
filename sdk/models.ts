@@ -336,7 +336,7 @@ export class TypedModel<T = Record<string, unknown>> {
       throw new ModelValidationError(this.name, ["patch requires an object model value"]);
     }
     const merged = { ...(current as Record<string, unknown>), ...(changes as Record<string, unknown>) };
-    return this.set(id, this.normalize(merged), options);
+    return this.set(id, merged as T, options);
   }
 
   delete(id: unknown): boolean {

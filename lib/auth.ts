@@ -393,5 +393,6 @@ export function authUrl(protocol: AuthProtocol, target: string): string {
   if (p === "json" || !target) return "";
   if (/:\/\//.test(target)) return target;
   if (p === "sqlite") return `sqlite://${target}`;
+  if (p === "pg" || p === "postgres" || p === "postgresql") return `postgres://${target}`;
   return `${p}://${target}`;
 }

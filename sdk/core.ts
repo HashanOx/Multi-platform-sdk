@@ -617,16 +617,18 @@ export function sizeLimit(size: unknown, maxMB: number): SizeLimit {
     const mb = size / (1024 * 1024);
     return { oversize: mb > max, size: `${parseFloat(mb.toFixed(1))}MB`, bytes: size };
   }
-  const upperStr = String(size ?? "")
-    .toUpperCase()
-    .trim();
-  if (!upperStr) return { oversize: true };
-  if (/G(B)?|T(B)?/.test(upperStr)) return { oversize: true };
-  const num = parseFloat(upperStr.replace(/MB|M|KB|K|B/gi, "").trim());
-  if (isNaN(num)) return { oversize: true };
-  let mb = num;
-  if (/K(B)?/.test(upperStr)) mb = num / 1024;
-  else if (!/M(B)?/.test(upperStr)) mb = num / (1024 * 1024);
+  const raw = String(size ?? "").trim();
+  if (!raw) return { oversize: true };
+  const match = raw.match(/^([0-9]+(?:\.[0-9]+)?)\s*(TB|TIB|GB|GIB|MB|MIB|KB|KIB|BYTES?|B)?$/i);
+  if (!match) return { oversize: true };
+  const num = Number(match[1]);
+  if (!Number.isFinite(num)) return { oversize: true };
+  const unit = (match[2] || "B").toUpperCase();
+  let mb = num / (1024 * 1024);
+  if (unit === "TB" || unit === "TIB") mb = num * 1024 * 1024;
+  else if (unit === "GB" || unit === "GIB") mb = num * 1024;
+  else if (unit === "MB" || unit === "MIB") mb = num;
+  else if (unit === "KB" || unit === "KIB") mb = num / 1024;
   return { oversize: mb > max, size: `${parseFloat(mb.toFixed(1))}MB`, bytes: Math.round(mb * 1024 * 1024) };
 }
 

@@ -120,6 +120,7 @@ export {
   buildTelegramContent,
   buildDiscordContent,
   buildWhatsAppContent,
+  buildWhatsAppActionPayload,
   resolveMediaBuffer
 } from "./content.js";
 export type {
@@ -135,7 +136,13 @@ export type {
   MediaKind,
   NormalizedContent,
   TelegramPayload,
-  DiscordPayload
+  DiscordPayload,
+  WhatsAppActionButton,
+  WhatsAppActionRow,
+  WhatsAppActionSection,
+  WhatsAppActionSelect,
+  WhatsAppActionMedia,
+  WhatsAppActionPayloadOptions
 } from "./content.js";
 
 export { InteractionRouter, createInteractionRouter } from "./interactions.js";

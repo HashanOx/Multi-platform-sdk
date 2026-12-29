@@ -29,6 +29,7 @@ interface SessionEntry {
   info: SessionInfo;
   opts: SessionOptions;
   startedAt?: number;
+  everStarted?: boolean;
 }
 
 interface HeldLease {
@@ -125,6 +126,7 @@ export class SessionManager extends EventEmitter {
   private adapterListeners = new WeakMap<PlatformAdapter, Map<string, (data: unknown) => void>>();
   /** Session closes currently in flight; the lease is not released until this reaches 0. */
   private closingOperations = 0;
+  private idleReleaseInFlight = false;
 
   constructor(opts: SessionManagerOptions = {}) {
     super();
@@ -1019,10 +1021,13 @@ export class SessionManager extends EventEmitter {
     this.emitLease("standby:acquired", { epoch: (this.lease as HeldLease | null)?.epoch });
 
     const pending = [...this.pendingRecoveries.entries()];
-    this.pendingRecoveries.clear();
     for (const [id, spec] of pending) {
       if (this.shuttingDown || !this.lease || !this.gateOpen) break;
-      if (this.sessions.has(id)) continue;
+      if (this.sessions.has(id)) {
+        this.pendingRecoveries.delete(id);
+        this.standbyDesired.delete(id);
+        continue;
+      }
       try {
         const adapter = await this.createAdapter(id, spec.platform, spec.accountId, spec.opts);
         if (this.shuttingDown) {
@@ -1052,11 +1057,12 @@ export class SessionManager extends EventEmitter {
         } catch (e: any) {
           const msg = String(e?.message || e);
           this.emitSession(id, "error", { message: "standby recover failed: " + msg });
-          if (this.isLeaseConflict(e) && !this.lease) {
+          if (this.isLeaseConflict(e)) {
             this.pendingRecoveries.set(id, spec);
             this.standbyDesired.add(id);
-          } else if (entry.startedAt === undefined && !this.isLeaseConflict(e)) {
-            this.emitSession(id, "failed", { error: msg });
+          } else {
+            this.pendingRecoveries.delete(id);
+            if (entry.startedAt === undefined) this.emitSession(id, "failed", { error: msg });
           }
         }
       } catch (e: any) {
@@ -1097,28 +1103,74 @@ export class SessionManager extends EventEmitter {
         }
       }
     }
-    if (!this.shuttingDown && (this.standbyDesired.size || this.pendingRecoveries.size)) this.armStandby();
+    const active = [...this.sessions.values()].some((e) => e.startedAt !== undefined);
+    if (!this.shuttingDown && !active) {
+      await this.maybeReleaseIdleLease();
+      return;
+    }
+    if (!this.shuttingDown && (this.standbyDesired.size || this.pendingRecoveries.size) && !this.lease) {
+      this.armStandby();
+    }
+  }
+
+  private sessionInboundAllowed(sessionId: string): boolean {
+    const entry = this.sessions.get(sessionId);
+    if (!entry) return false;
+    if (entry.startedAt !== undefined) return true;
+    // Preserve direct-adapter usage with locking disabled for sessions that
+    // have never been started; once a session has been started it is always
+    // fenced when stopped, even if another session keeps the gate open.
+    if (!entry.everStarted) return !this.lockSettings.enabled;
+    return false;
+  }
+
+  private sessionEventAllowed(sessionId: string): boolean {
+    const entry = this.sessions.get(sessionId);
+    if (!entry) return false;
+    if (entry.startedAt !== undefined) return true;
+    if (!entry.everStarted) return true;
+    const status = entry.info.status;
+    return status === "starting" || status === "connecting" || status === "stopping";
+  }
+
+  private sessionOutboundAllowed(sessionId: string, purpose: "send" | "write" = "send"): boolean {
+    const entry = this.sessions.get(sessionId);
+    if (!entry) return false;
+    if (entry.startedAt !== undefined) return true;
+    if (!entry.everStarted) {
+      return !this.lockSettings.enabled && purpose === "send";
+    }
+    if (purpose === "write") {
+      const status = entry.info.status;
+      return status === "starting" || status === "connecting" || status === "stopping";
+    }
+    return false;
   }
 
   private async maybeReleaseIdleLease(): Promise<void> {
-    if (!this.lockSettings.enabled || this.leaseTransition !== "none") return;
+    if (!this.lockSettings.enabled || this.leaseTransition !== "none" || this.idleReleaseInFlight) return;
     if (this.closingOperations > 0) return;
     const active = [...this.sessions.values()].some((e) => e.startedAt !== undefined);
     if (active) return;
     const lease = this.lease;
     if (lease) {
+      // Close the gate before the async release so no inbound events or
+      // outbound sends can slip through while the lease is being handed off.
+      this.idleReleaseInFlight = true;
+      this.closeGate();
       let released = false;
       try {
         released = await this.releaseLeaseRecord(lease);
       } catch (e: any) {
         this.emitLease("release:error", { error: String(e?.message || e) });
-      }
-      if (this.lease === lease) {
-        this.closeGate();
-        this.clearLeaseTimers();
-        this.lease = null;
-        this.gateOpen = false;
-        this.emitLease(released ? "released" : "lost", { reason: "idle", epoch: lease.epoch });
+      } finally {
+        if (this.lease === lease) {
+          this.clearLeaseTimers();
+          this.lease = null;
+          this.gateOpen = false;
+          this.emitLease(released ? "released" : "lost", { reason: "idle", epoch: lease.epoch });
+        }
+        this.idleReleaseInFlight = false;
       }
     }
     if (this.standbyDesired.size === 0 && this.pendingRecoveries.size === 0) this.cancelStandbyTimer();
@@ -1126,24 +1178,27 @@ export class SessionManager extends EventEmitter {
   }
 
   private installAdapterGuards(sessionId: string, adapter: PlatformAdapter): void {
-    if (!this.lockSettings.enabled || this.guardedAdapters.has(adapter)) return;
+    if (this.guardedAdapters.has(adapter)) return;
     this.guardedAdapters.add(adapter);
     const maybe = adapter as any;
     if (typeof maybe.setOutboundGuard === "function") {
-      maybe.setOutboundGuard((purpose?: "send" | "write") => this.ownershipAllowedSync(purpose === "write"));
+      maybe.setOutboundGuard(
+        (purpose?: "send" | "write") =>
+          this.ownershipAllowedSync(purpose === "write") &&
+          this.sessionOutboundAllowed(sessionId, purpose === "write" ? "write" : "send")
+      );
     }
     const original = adapter.sendMessage.bind(adapter);
     adapter.sendMessage = (async (chatId: string, content: unknown, opts?: unknown) => {
-      if (!this.ownershipAllowedSync(true)) {
+      if (!this.ownershipAllowedSync(true) || !this.sessionOutboundAllowed(sessionId, "send")) {
         throw new Error("Session ownership lost: send dropped");
       }
       return original(chatId, content, opts);
     }) as PlatformAdapter["sendMessage"];
-    void sessionId;
   }
 
-  private guardIncomingActions<T extends Record<string, any>>(obj: T): T {
-    if (!this.lockSettings.enabled || !obj || typeof obj !== "object") return obj;
+  private guardIncomingActions<T extends Record<string, any>>(obj: T, sessionId?: string): T {
+    if (!obj || typeof obj !== "object") return obj;
     const copy: any = { ...obj };
     let changed = false;
     for (const key of [
@@ -1162,7 +1217,10 @@ export class SessionManager extends EventEmitter {
       const fn = copy[key];
       if (typeof fn === "function") {
         copy[key] = (...args: unknown[]) => {
-          if (!this.ownershipAllowedSync(true)) {
+          if (
+            !this.ownershipAllowedSync(true) ||
+            (sessionId !== undefined && !this.sessionOutboundAllowed(sessionId, "send"))
+          ) {
             throw new Error("Session ownership lost: action dropped");
           }
           return fn.apply(obj, args);
@@ -1171,7 +1229,7 @@ export class SessionManager extends EventEmitter {
       }
     }
     if (copy.interaction && typeof copy.interaction === "object") {
-      copy.interaction = this.guardIncomingActions(copy.interaction);
+      copy.interaction = this.guardIncomingActions(copy.interaction, sessionId);
       changed = true;
     }
     return changed ? copy : obj;
@@ -1327,7 +1385,7 @@ export class SessionManager extends EventEmitter {
     };
 
     on("status", (data: unknown) => {
-      if (!this.ownershipAllowedSync(false)) return;
+      if (!this.ownershipAllowedSync(false) || !this.sessionEventAllowed(sessionId)) return;
       const info = data as SessionInfo;
       const status = info && (info as any).status;
       if (typeof status === "string") {
@@ -1351,7 +1409,7 @@ export class SessionManager extends EventEmitter {
       this.emitSession(sessionId, "status", info);
     });
     on("error", (data: any) => {
-      if (!this.ownershipAllowedSync(false)) return;
+      if (!this.ownershipAllowedSync(false) || !this.sessionEventAllowed(sessionId)) return;
       const entry = this.sessions.get(sessionId);
       const before = entry?.info.status;
       const online = entry && (before === "online" || before === "reconnecting");
@@ -1369,35 +1427,43 @@ export class SessionManager extends EventEmitter {
       this.emitSession(sessionId, "error", data);
     });
     on("ready", (data: unknown) => {
-      if (!this.ownershipAllowedSync(false)) return;
+      if (!this.ownershipAllowedSync(false) || !this.sessionEventAllowed(sessionId)) return;
       this.emitSession(sessionId, "ready", data);
     });
     on("prepare", (data: unknown) => {
-      if (!this.ownershipAllowedSync(false)) return;
+      if (!this.ownershipAllowedSync(false) || !this.sessionEventAllowed(sessionId)) return;
       this.emitSession(sessionId, "prepare", data);
     });
     on("connect", (data: unknown) => {
-      if (!this.ownershipAllowedSync(false)) return;
+      if (!this.ownershipAllowedSync(false) || !this.sessionEventAllowed(sessionId)) return;
       this.emitSession(sessionId, "connect", data);
     });
     on("reconnecting", (data: unknown) => {
-      if (!this.ownershipAllowedSync(false)) return;
+      if (!this.ownershipAllowedSync(false) || !this.sessionEventAllowed(sessionId)) return;
       this.emitSession(sessionId, "reconnecting", data);
     });
     on("disconnected", (data: unknown) => {
-      if (!this.ownershipAllowedSync(false)) return;
+      if (!this.ownershipAllowedSync(false) || !this.sessionEventAllowed(sessionId)) return;
       this.emitSession(sessionId, "disconnected", data);
     });
     on("message", (data: unknown) => {
-      if (!this.ownershipAllowedSync(true)) return;
-      this.emitSession(sessionId, "message", this.guardIncomingActions(data as Record<string, any>));
+      if (!this.ownershipAllowedSync(true) || !this.sessionInboundAllowed(sessionId)) return;
+      this.emitSession(
+        sessionId,
+        "message",
+        this.guardIncomingActions(data as Record<string, any>, sessionId)
+      );
     });
     on("interaction", (data: unknown) => {
-      if (!this.ownershipAllowedSync(true)) return;
-      this.emitSession(sessionId, "interaction", this.guardIncomingActions(data as Record<string, any>));
+      if (!this.ownershipAllowedSync(true) || !this.sessionInboundAllowed(sessionId)) return;
+      this.emitSession(
+        sessionId,
+        "interaction",
+        this.guardIncomingActions(data as Record<string, any>, sessionId)
+      );
     });
     on("message_update", (data: unknown) => {
-      if (!this.ownershipAllowedSync(false)) return;
+      if (!this.ownershipAllowedSync(false) || !this.sessionInboundAllowed(sessionId)) return;
       this.emitSession(sessionId, "message_update", data);
     });
     this.adapterListeners.set(adapter, handlers);
@@ -1431,6 +1497,7 @@ export class SessionManager extends EventEmitter {
       await this.ensureLease(sessionId);
       if (this.shuttingDown) throw new Error("SessionManager is shut down");
       entry.startedAt = Date.now();
+      entry.everStarted = true;
       this.updateInfo(sessionId, { status: "starting", error: undefined });
       await entry.adapter.initialize();
       if (!this.ownershipAllowedSync(false)) {
@@ -1447,6 +1514,7 @@ export class SessionManager extends EventEmitter {
         this.updateInfo(sessionId, { status: "online", error: undefined });
       }
       this.standbyDesired.delete(sessionId);
+      this.pendingRecoveries.delete(sessionId);
       this.emitSession(sessionId, "started", {});
     } catch (e: any) {
       const error = String((e as Error)?.message || e);
@@ -1508,6 +1576,7 @@ export class SessionManager extends EventEmitter {
     if (!this.sessions.has(sessionId)) throw new Error(`Session not found: ${sessionId}`);
     this.cancelReconnect(sessionId);
     this.standbyDesired.delete(sessionId);
+    this.pendingRecoveries.delete(sessionId);
     return this.withLock(sessionId, async () => {
       const entry = this.sessions.get(sessionId);
       if (!entry) throw new Error(`Session not found: ${sessionId}`);
@@ -1521,6 +1590,7 @@ export class SessionManager extends EventEmitter {
     if (!this.sessions.has(sessionId)) return false;
     this.cancelReconnect(sessionId);
     this.standbyDesired.delete(sessionId);
+    this.pendingRecoveries.delete(sessionId);
     if (this.standbyDesired.size === 0 && this.pendingRecoveries.size === 0) this.cancelStandbyTimer();
     return this.withLock(sessionId, async () => {
       const entry = this.sessions.get(sessionId);
@@ -1576,6 +1646,7 @@ export class SessionManager extends EventEmitter {
       this.closingOperations++;
       try {
         entry.startedAt = undefined;
+        this.updateInfo(sessionId, { status: "stopping" });
         try {
           await this.settleWithin([entry.adapter.destroy()], this.lockSettings.hardCloseMs);
         } catch {}
@@ -1807,6 +1878,7 @@ export class SessionManager extends EventEmitter {
           try {
             this.reconnectAttempts.delete(sessionId);
             entry.startedAt = Date.now();
+            entry.everStarted = true;
             this.updateInfo(sessionId, { status: "starting" });
             await adapter.initialize();
             if (this.shuttingDown) {

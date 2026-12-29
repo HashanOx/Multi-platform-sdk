@@ -605,6 +605,7 @@ export class TelegramAdapter extends BaseAdapter {
 
   /** Push the bot command menu to Telegram (`setMyCommands`). */
   async syncCommands(commands: SyncCommand[]): Promise<{ count: number }> {
+    this.assertOutboundAllowed();
     if (!this.bot) await this.initialize();
     if (!this.bot) throw new Error("Telegram not connected");
     const payload = (commands || []).map((c) => ({
@@ -643,6 +644,7 @@ export class TelegramAdapter extends BaseAdapter {
   }
 
   private async requireApi(): Promise<any> {
+    this.assertOutboundAllowed();
     if (!this.bot) await this.initialize();
     if (!this.bot) throw new Error("Telegram not connected");
     return this.bot.api as any;

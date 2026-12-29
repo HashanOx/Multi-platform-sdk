@@ -37,7 +37,7 @@ export class Cooldown {
   }
 
   set(userId: string, command: string, ms?: number): void {
-    this.cooldowns.set(`${userId}:${command}`, Date.now() + (ms || this.ms));
+    this.cooldowns.set(`${userId}:${command}`, Date.now() + (ms === undefined ? this.ms : ms));
     // Expired entries for users who never send another command would otherwise
     // stay in the map forever; prune periodically as entries are written.
     if (++this.writes % 256 === 0) this.prune();

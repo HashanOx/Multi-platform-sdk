@@ -420,11 +420,13 @@ export class WhatsAppAdapter extends BaseAdapter {
   }
 
   private requireConn(): Connection {
+    this.assertOutboundAllowed();
     if (!this._conn) throw new Error("WhatsApp not connected");
     return this._conn;
   }
 
   private requireSock(): any {
+    this.assertOutboundAllowed();
     const sock = this._conn?.conn;
     if (!sock) throw new Error("WhatsApp not connected");
     return sock;
@@ -432,6 +434,7 @@ export class WhatsAppAdapter extends BaseAdapter {
 
   /** True when the bot account is an admin in the given WhatsApp group. */
   async isBotAdmin(chatId: string): Promise<boolean> {
+    if (!this.ownershipAllowed()) return false;
     const sock = this.sock;
     if (!sock || !/@g\.us$/.test(String(chatId))) return false;
     try {

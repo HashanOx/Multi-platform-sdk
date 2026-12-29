@@ -78,16 +78,23 @@ export function freshRequire(file: string): any {
   }
   // ESM host: use the shared require chain and clear its cache entry so
   // edited files are really reloaded.
+  let resolved: string;
   try {
-    const resolved = reqChain.resolve ? reqChain.resolve(file) : file;
-    try {
-      if (reqChain.cache) delete reqChain.cache[resolved];
-    } catch {}
-    return reqChain(resolved);
+    resolved = reqChain.resolve ? reqChain.resolve(file) : file;
   } catch {
     const local = createRequire(file);
-    return local(file);
+    try {
+      resolved = local.resolve ? local.resolve(file) : file;
+      if (local.cache) delete local.cache[resolved];
+    } catch {
+      resolved = file;
+    }
+    return local(resolved);
   }
+  try {
+    if (reqChain.cache) delete reqChain.cache[resolved];
+  } catch {}
+  return reqChain(resolved);
 }
 
 export function chainRequire(): RequireFn {

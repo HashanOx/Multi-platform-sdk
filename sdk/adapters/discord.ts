@@ -130,23 +130,25 @@ function discordRestPoll(poll: any): Record<string, unknown> | undefined {
         typeof answer.poll_media === "object"
       ) {
         const media = answer.poll_media;
-        return {
-          poll_media: {
-            ...media,
-            ...(media.text !== undefined ? { text: String(media.text).slice(0, 55) } : {})
-          }
-        };
+        const pollMedia: Record<string, unknown> = { ...media };
+        const text = media.text === undefined || media.text === null ? "" : String(media.text).slice(0, 55);
+        if (text.trim()) pollMedia.text = text;
+        else delete pollMedia.text;
+        return { poll_media: pollMedia };
       }
       const text = typeof answer === "string" ? answer : (answer?.text ?? "");
       const emoji = answer && typeof answer === "object" ? answer.emoji : undefined;
-      return {
-        poll_media: {
-          text: String(text).slice(0, 55),
-          ...(emoji !== undefined ? { emoji } : {})
-        }
-      };
+      const pollMedia: Record<string, unknown> = {};
+      if (String(text).trim()) pollMedia.text = String(text).slice(0, 55);
+      if (emoji !== undefined && emoji !== null) pollMedia.emoji = emoji;
+      return { poll_media: pollMedia };
     })
-    .filter((answer: any) => String(answer.poll_media.text || "").trim());
+    .filter((answer: any) => {
+      const media = answer.poll_media;
+      return (
+        String(media.text || "").trim().length > 0 || (media.emoji !== undefined && media.emoji !== null)
+      );
+    });
   if (!question || !answers.length) return undefined;
   const durationRaw = Number(poll.duration ?? poll.duration_hours ?? 24);
   const duration =
@@ -578,20 +580,48 @@ export class DiscordAdapter extends BaseAdapter {
       }
       return result;
     };
+    const buildWebhookRequest = (content: unknown, opts?: unknown) => {
+      const payload = adapter.discordPayload(content, opts, true);
+      const rawFiles = Array.isArray(payload.files)
+        ? (payload.files as Array<{ attachment: Buffer; name: string }>)
+        : [];
+      const { files: _files, ...rest } = payload;
+      const body = DiscordAdapter.toRestBody(rest) as Record<string, any>;
+      if (!rawFiles.length) {
+        return {
+          headers: { "content-type": "application/json" } as Record<string, string> | undefined,
+          body: JSON.stringify(body) as any
+        };
+      }
+      if (body.attachments === undefined) {
+        body.attachments = rawFiles.map((file, index) => ({
+          id: String(index),
+          filename: file.name
+        }));
+      }
+      const form = new FormData();
+      form.append("payload_json", JSON.stringify(body));
+      rawFiles.forEach((file, index) => {
+        form.append(`files[${index}]`, new Blob([file.attachment as any]), file.name);
+      });
+      return { headers: undefined as Record<string, string> | undefined, body: form as any };
+    };
     const patchOriginal = async (content: unknown, opts?: unknown) => {
+      const request = buildWebhookRequest(content, opts);
       const res = await adapter.webhookFetch(`${apiBase}/webhooks/${appId}/${token}/messages/@original`, {
         method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(DiscordAdapter.toRestBody(adapter.discordPayload(content, opts, false)))
+        ...(request.headers ? { headers: request.headers } : {}),
+        body: request.body
       });
       if (!res.ok) throw new Error(`Discord interaction webhook failed: HTTP ${res.status}`);
       return rememberReply(await res.json().catch(() => undefined), true);
     };
     const followup = async (content: unknown, opts?: unknown) => {
+      const request = buildWebhookRequest(content, opts);
       const res = await adapter.webhookFetch(`${apiBase}/webhooks/${appId}/${token}?wait=true`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(DiscordAdapter.toRestBody(adapter.discordPayload(content, opts, false)))
+        ...(request.headers ? { headers: request.headers } : {}),
+        body: request.body
       });
       if (!res.ok) throw new Error(`Discord interaction webhook failed: HTTP ${res.status}`);
       return rememberReply(await res.json().catch(() => undefined), false);
@@ -892,7 +922,7 @@ export class DiscordAdapter extends BaseAdapter {
     const respond = async (kind: "reply" | "edit" | "followup", content: unknown, opts?: unknown) => {
       adapter.assertOutboundAllowed();
       try {
-        const payload = adapter.discordPayload(content, opts, false);
+        const payload = adapter.discordPayload(content, opts, true);
         if (kind === "reply" && !replied && !interaction.replied && !interaction.deferred) {
           replied = true;
           return rememberResponse(await interaction.reply(payload));
@@ -1071,6 +1101,7 @@ export class DiscordAdapter extends BaseAdapter {
 
   /** Register the last synced payload in a newly joined guild (guild-sync mode only). */
   private async registerGuildCommandsFor(guild: any): Promise<void> {
+    if (!this.ownershipAllowed()) return;
     if (this.commandSyncMode !== "guild" || !this.syncedCommandPayload) return;
     const guildId = String(guild?.id || "");
     if (!guildId) return;
@@ -1114,6 +1145,7 @@ export class DiscordAdapter extends BaseAdapter {
   }
 
   async syncCommands(commands: SyncCommand[], opts: DiscordSyncOptions = {}): Promise<DiscordSyncResult> {
+    this.assertOutboundAllowed();
     if (!this.initialized) await this.initialize();
     const payload = (commands || []).map((c) => ({
       name: String(c.name).toLowerCase().slice(0, 32),

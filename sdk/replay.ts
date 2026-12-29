@@ -154,6 +154,10 @@ export class ScenarioRecorder {
 
   private recordMessage(msg: IncomingMessage): void {
     if (this.stopped || !msg) return;
+    // Telegram/WhatsApp component interactions synthesize a command message
+    // internally; recording it alongside the interaction would run the command
+    // twice on replay.
+    if (msg.platform !== "discord" && msg.interaction) return;
     const event: RecordedMessageEvent = {
       kind: "message",
       at: this.at(),

@@ -280,9 +280,15 @@ export function normalizeSelects(selects: UnifiedContent["selects"]): Normalized
       .slice(0, 25);
     if (!options.length) continue;
     const minRaw = Number(raw.min);
-    const min = Number.isFinite(minRaw) ? Math.max(1, Math.trunc(minRaw)) : 1;
+    const min =
+      raw.min !== undefined && raw.min !== null && Number.isFinite(minRaw)
+        ? Math.max(0, Math.trunc(minRaw))
+        : 1;
     const maxRaw = Number(raw.max);
-    const max = Number.isFinite(maxRaw) ? Math.max(min, Math.trunc(maxRaw)) : min;
+    const max =
+      raw.max !== undefined && raw.max !== null && Number.isFinite(maxRaw)
+        ? Math.max(min, Math.max(1, Math.trunc(maxRaw)))
+        : Math.max(min, 1);
     out.push({
       id: String(raw.id || `select-${index + 1}`),
       ...(raw.placeholder ? { placeholder: String(raw.placeholder) } : {}),
@@ -368,33 +374,37 @@ export function buildDiscordModal(modal: UnifiedModal): Record<string, unknown> 
   return {
     custom_id: String(modal.id || "modal").slice(0, 100),
     title: String(modal.title || "Form").slice(0, 45),
-    components: fields.map((field) => ({
-      type: 1,
-      components: [
-        {
-          type: 4,
-          custom_id: String(field.id).slice(0, 100),
-          label: String(field.label || field.id).slice(0, 45),
-          style: styles[String(field.type || "short")] || 1,
-          required: field.required !== false,
-          ...(field.placeholder ? { placeholder: String(field.placeholder).slice(0, 100) } : {}),
-          ...(field.value ? { value: String(field.value).slice(0, 4000) } : {}),
-          ...(Number.isFinite(Number(field.minLength))
-            ? { min_length: Math.max(0, Math.trunc(Number(field.minLength))) }
-            : {}),
-          ...(Number.isFinite(Number(field.maxLength))
-            ? { max_length: Math.min(4000, Math.max(1, Math.trunc(Number(field.maxLength)))) }
-            : {})
-        }
-      ]
-    }))
+    components: fields.map((field) => {
+      const hasMin = Number.isFinite(Number(field.minLength));
+      const hasMax = Number.isFinite(Number(field.maxLength));
+      const minLength = hasMin ? Math.min(4000, Math.max(0, Math.trunc(Number(field.minLength)))) : undefined;
+      const maxLength = hasMax ? Math.min(4000, Math.max(1, Math.trunc(Number(field.maxLength)))) : undefined;
+      return {
+        type: 1,
+        components: [
+          {
+            type: 4,
+            custom_id: String(field.id).slice(0, 100),
+            label: String(field.label || field.id).slice(0, 45),
+            style: styles[String(field.type || "short")] || 1,
+            required: field.required !== false,
+            ...(field.placeholder ? { placeholder: String(field.placeholder).slice(0, 100) } : {}),
+            ...(field.value ? { value: String(field.value).slice(0, 4000) } : {}),
+            ...(minLength !== undefined ? { min_length: minLength } : {}),
+            ...(maxLength !== undefined
+              ? { max_length: minLength !== undefined ? Math.max(maxLength, minLength) : maxLength }
+              : {})
+          }
+        ]
+      };
+    })
   };
 }
 
 function filenameFromSource(source: MediaSource, fallback: string): string {
   if (typeof source === "string") {
     try {
-      const clean = source.split("?")[0];
+      const clean = source.split(/[?#]/)[0];
       const base = clean.substring(clean.lastIndexOf("/") + 1);
       if (base && base.includes(".")) return base;
     } catch {}
@@ -579,8 +589,10 @@ export function buildTelegramContent(chatId: string, c: NormalizedContent): Tele
     return {
       method: "sendPoll",
       chatId,
-      question: c.poll.question,
-      options: c.poll.options,
+      question: String(c.poll.question ?? "").slice(0, 300),
+      options: (Array.isArray(c.poll.options) ? c.poll.options : [])
+        .slice(0, 10)
+        .map((option) => String(option ?? "").slice(0, 100)),
       extra: pollExtra
     };
   }
@@ -1025,11 +1037,15 @@ export function buildWhatsAppContent(c: NormalizedContent): Record<string, unkno
     return text ? text + "\n\n" + fallbackParts.join("\n\n") : fallbackParts.join("\n\n");
   };
   if (c.poll) {
+    const pollValues = (Array.isArray(c.poll.options) ? c.poll.options : [])
+      .map((option) => String(option ?? "").slice(0, 100))
+      .filter(Boolean)
+      .slice(0, 12);
     return {
       poll: {
-        name: c.poll.question,
-        values: c.poll.options,
-        selectableCount: c.poll.multiple ? c.poll.options.length : 1
+        name: String(c.poll.question ?? "").slice(0, 300),
+        values: pollValues,
+        selectableCount: c.poll.multiple ? pollValues.length : 1
       }
     };
   }
