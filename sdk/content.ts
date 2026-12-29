@@ -79,6 +79,8 @@ export interface UnifiedPoll {
   options: string[];
   multiple?: boolean;
   anonymous?: boolean;
+  /** Discord: poll duration in hours (default 24, max 768). */
+  duration?: number;
 }
 
 export interface UnifiedEmbedField {
@@ -610,6 +612,7 @@ export function buildTelegramContent(chatId: string, c: NormalizedContent): Tele
 export interface DiscordPayload {
   content?: string;
   embeds?: Array<Record<string, unknown>>;
+  poll?: Record<string, unknown>;
   components?: Array<Record<string, unknown>>;
   files?: Array<{ attachment: Buffer; name: string }>;
   flags?: number;
@@ -635,8 +638,30 @@ export function buildDiscordContent(c: NormalizedContent): DiscordPayload {
   }
 
   if (c.poll) {
-    const lines = [`📊 **${c.poll.question}**`, ...c.poll.options.map((o) => `• ${o}`)];
-    content = (content ? content + "\n" : "") + lines.join("\n");
+    const question = String(c.poll.question || "")
+      .trim()
+      .slice(0, 300);
+    const options = (c.poll.options || [])
+      .map((option) => String(option || "").trim())
+      .filter(Boolean)
+      .slice(0, 10);
+    if (question && options.length) {
+      // discord.js expects PollData (camelCase) for gateway sends; the adapter
+      // converts it to the raw snake_case REST shape for webhook requests.
+      const duration = Number(c.poll.duration);
+      payload.poll = {
+        question: { text: question },
+        answers: options.map((text) => ({ text: text.slice(0, 55) })),
+        duration: Number.isFinite(duration) && duration > 0 ? Math.min(768, Math.floor(duration)) : 24,
+        allowMultiselect: !!c.poll.multiple,
+        layoutType: 1
+      };
+      // Avoid repeating the poll question as the message body.
+      if (content && content.trim() === question) content = "";
+    } else {
+      const lines = [`📊 **${c.poll.question}**`, ...c.poll.options.map((o) => `• ${o}`)];
+      content = (content ? content + "\n" : "") + lines.join("\n");
+    }
   }
 
   for (const e of c.embeds) {
@@ -732,6 +757,215 @@ function whatsappMedia(source: MediaSource): unknown {
   throw new Error("Invalid media source");
 }
 
+/** Generic WhatsApp button input shared by unified content and WA.buttons(). */
+export interface WhatsAppActionButton {
+  text: string;
+  id?: string;
+  url?: string;
+  copy?: string;
+  call?: string;
+  rawName?: string;
+  rawParams?: string;
+}
+
+export interface WhatsAppActionRow {
+  id: string;
+  title: string;
+  description?: string;
+}
+
+export interface WhatsAppActionSection {
+  title?: string;
+  rows: WhatsAppActionRow[];
+}
+
+export interface WhatsAppActionSelect {
+  id?: string;
+  placeholder?: string;
+  options: Array<{ label: string; value: string; description?: string; emoji?: string }>;
+}
+
+export interface WhatsAppActionMedia {
+  image?: unknown;
+  video?: unknown;
+  gif?: boolean;
+  title?: string;
+  location?: { lat?: number; lng?: number; latitude?: number; longitude?: number; lon?: number };
+}
+
+export interface WhatsAppActionPayloadOptions {
+  text?: string;
+  footer?: string | null;
+  buttons?: WhatsAppActionButton[];
+  /** Pre-built list sections (low-level WA.buttons() sections/rows input). */
+  listSections?: WhatsAppActionSection[];
+  selects?: WhatsAppActionSelect[];
+  media?: WhatsAppActionMedia | null;
+  flow?: { messageParamsJson?: string };
+  /** Extra fallback content (e.g. formatted embeds) included in the message body. */
+  fallbackText?: string;
+}
+
+function whatsappInteractiveHeader(media: WhatsAppActionMedia): Record<string, unknown> {
+  const header: Record<string, unknown> = {};
+  if (media.title) header.title = String(media.title);
+  if (media.location) {
+    const loc = media.location;
+    header.location = {
+      degreesLatitude: Number(loc.lat ?? loc.latitude),
+      degreesLongitude: Number(loc.lng ?? loc.lon ?? loc.longitude)
+    };
+    return header;
+  }
+  let src: unknown = media.video || media.image;
+  if (!src) throw new Error("media needs { image } or { video }.");
+  if (typeof src === "string" && /^https?:\/\//.test(src)) src = { url: src };
+  if (media.video) header.video = src;
+  else header.image = src;
+  return header;
+}
+
+/**
+ * Single WhatsApp action-message builder: sends a native `list` when selects
+ * or list sections are present (WhatsApp Web/iPhone hide single_select), and a
+ * native-flow `interactive` message for quick replies / CTA buttons. Baileys
+ * `sock.sendMessage()` turns this into the message plus required binary nodes.
+ */
+export function buildWhatsAppActionPayload(
+  opts: WhatsAppActionPayloadOptions
+): Record<string, unknown> | null {
+  const quick: Array<Record<string, unknown>> = [];
+  const cta: Array<Record<string, unknown>> = [];
+  const ctaText: string[] = [];
+  const raw: Array<Record<string, unknown>> = [];
+  for (const button of opts.buttons || []) {
+    if (!button) continue;
+    if (button.rawName) {
+      raw.push({
+        name: String(button.rawName),
+        ...(button.rawParams !== undefined ? { buttonParamsJson: String(button.rawParams) } : {})
+      });
+      continue;
+    }
+    const label = String(button.text || button.id || button.url || "");
+    if (button.url) {
+      cta.push({ type: "cta_url", text: label || String(button.url), url: String(button.url) });
+      ctaText.push(`${label || button.url}: ${button.url}`);
+      continue;
+    }
+    if (button.copy) {
+      cta.push({ type: "cta_copy", text: label || "Copy", code: String(button.copy) });
+      ctaText.push(`${label || button.copy}: ${button.copy}`);
+      continue;
+    }
+    if (button.call) {
+      const phone = String(button.call).replace(/\D/g, "");
+      cta.push({ type: "cta_call", text: label || "Call", phoneNumber: phone });
+      ctaText.push(`${label || button.call}: ${button.call}`);
+      continue;
+    }
+    const id = String(button.id ?? label);
+    quick.push({ type: "quick_reply", id, text: label || id });
+  }
+
+  // Build list rows from explicit sections and selects. Lists are capped at
+  // 10 rows total, measured across all sections.
+  const selectSections: WhatsAppActionSection[] = [];
+  let remainingRows = 10;
+  const pushSection = (title: string | undefined, rows: WhatsAppActionRow[]) => {
+    if (remainingRows <= 0) return;
+    const kept = rows
+      .slice(0, remainingRows)
+      .map((row) => ({
+        id: String(row.id).slice(0, 200),
+        title: String(row.title || row.id).slice(0, 24),
+        ...(row.description ? { description: String(row.description).slice(0, 72) } : {})
+      }))
+      .filter((row) => row.id && row.title);
+    if (!kept.length) return;
+    remainingRows -= kept.length;
+    selectSections.push({ ...(title ? { title: String(title).slice(0, 24) } : {}), rows: kept });
+  };
+  for (const section of opts.listSections || []) {
+    pushSection(section.title, section.rows || []);
+  }
+  for (const select of opts.selects || []) {
+    const rows: WhatsAppActionRow[] = (select.options || []).slice(0, remainingRows).map((option) => ({
+      id: encodeSelectCallback(select.id || "select", option.value),
+      title: `${option.emoji ? option.emoji + " " : ""}${option.label}`,
+      ...(option.description ? { description: option.description } : {})
+    }));
+    pushSection(select.placeholder || "Options", rows);
+  }
+
+  const baseBody = [String(opts.text ?? ""), String(opts.fallbackText || "")].filter(Boolean).join("\n\n");
+
+  // Native list message for selects/sections without media or raw flows.
+  if (selectSections.length && !opts.media && !raw.length) {
+    const sections = selectSections.slice();
+    if (quick.length && remainingRows > 0) {
+      sections.push({
+        title: "Actions",
+        rows: quick.slice(0, remainingRows).map((button) => ({
+          id: String(button.id).slice(0, 200),
+          title: String(button.text).slice(0, 24)
+        }))
+      });
+    }
+    const body = [baseBody, ...ctaText].filter(Boolean).join("\n\n");
+    return {
+      list: {
+        title: String(selectSections[0]?.title || "Choose an option").slice(0, 60),
+        body: body || "Choose an option:",
+        buttonText: "Choose an option",
+        ...(opts.footer ? { footer: String(opts.footer) } : {}),
+        sections
+      }
+    };
+  }
+
+  let body = baseBody;
+  const buttonsOut: Array<Record<string, unknown>> = [];
+  if (quick.length) {
+    buttonsOut.push(...quick.slice(0, 10));
+    if (cta.length) {
+      const fallback = ctaText.join("\n");
+      body = body ? body + "\n" + fallback : fallback;
+    }
+    if (raw.length) buttonsOut.push(...raw.slice(0, Math.max(0, 10 - buttonsOut.length)));
+  } else if (cta.length) {
+    buttonsOut.push(...cta.slice(0, 3));
+    if (raw.length && buttonsOut.length < 3) {
+      buttonsOut.push(...raw.slice(0, 3 - buttonsOut.length));
+    }
+  } else if (raw.length) {
+    buttonsOut.push(...raw.slice(0, 10));
+  }
+  if (selectSections.length) {
+    const listSections = selectSections.map((section) => ({
+      ...(section.title ? { title: section.title } : {}),
+      rows: section.rows
+    }));
+    buttonsOut.push({
+      type: "single_select",
+      title: String(selectSections[0]?.title || "Choose an option"),
+      sections: listSections
+    });
+  }
+  if (!buttonsOut.length) return null;
+
+  const nativeFlow: Record<string, unknown> = { buttons: buttonsOut };
+  if (opts.flow?.messageParamsJson) nativeFlow.messageParamsJson = opts.flow.messageParamsJson;
+  return {
+    interactive: {
+      ...(body ? { body } : {}),
+      ...(opts.footer ? { footer: String(opts.footer) } : {}),
+      ...(opts.media ? { header: whatsappInteractiveHeader(opts.media) } : {}),
+      nativeFlow
+    }
+  };
+}
+
 export function buildWhatsAppContent(c: NormalizedContent): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const embedFallback = c.embeds.length ? embedToText(c.embeds) : "";
@@ -752,6 +986,18 @@ export function buildWhatsAppContent(c: NormalizedContent): Record<string, unkno
   }
   if (c.media) {
     const kind = c.media.kind === "sticker" ? "sticker" : c.media.kind;
+    if ((c.media.kind === "image" || c.media.kind === "video") && c.buttons.length && !c.selects.length) {
+      const actions = buildWhatsAppActionPayload({
+        text: c.caption || c.text || "",
+        buttons: c.buttons
+          .flat()
+          .filter((b) => b && b.text)
+          .map((b) => ({ text: b.text, id: b.id, url: b.url })),
+        media: { [kind]: whatsappMedia(c.media.source) },
+        fallbackText: embedFallback
+      });
+      if (actions) return actions;
+    }
     out[kind] = whatsappMedia(c.media.source);
     if (c.media.kind === "document" && c.media.filename) {
       out.fileName = c.media.filename;
@@ -759,26 +1005,27 @@ export function buildWhatsAppContent(c: NormalizedContent): Record<string, unkno
     const caption = withFallback(c.caption || c.text);
     if (caption) out.caption = caption;
     if (c.buttons.length) {
-      // WhatsApp media messages cannot carry reply buttons — append them as text.
+      // Media types without an interactive header (audio/sticker/document) and
+      // select+media messages fall back to appending labels to the caption.
       const inline = c.buttons.map((row) => row.map((b) => b.text).join(" | ")).join("\n");
       out.caption = (out.caption ? String(out.caption) + "\n" : "") + inline;
     }
     return out;
   }
-  if (c.buttons.length) {
-    out.text = withFallback(c.text || c.caption || "");
-    out.footer = "";
-    out.buttons = c.buttons
+  const actions = buildWhatsAppActionPayload({
+    text: c.text || c.caption || "",
+    buttons: c.buttons
       .flat()
-      .slice(0, 3)
-      .map((b) => ({
-        buttonId: String(b.id ?? b.text).slice(0, 64),
-        buttonText: { displayText: b.text.slice(0, 20) },
-        type: 1,
-        ...(b.url ? { url: b.url } : {})
-      }));
-    return out;
-  }
+      .filter((b) => b && b.text)
+      .map((b) => ({ text: b.text, id: b.id, url: b.url })),
+    selects: c.selects.map((select) => ({
+      id: select.id,
+      placeholder: select.placeholder,
+      options: select.options
+    })),
+    fallbackText: embedFallback
+  });
+  if (actions) return actions;
   out.text = withFallback(c.text || c.caption || "");
   return out;
 }

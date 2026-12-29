@@ -7,14 +7,7 @@ import type { IncomingMessageFields, IncomingMedia, IncomingMediaKind, Downloade
 import { textOf } from "../message.js";
 import { scheduleTyping } from "../actions.js";
 import { resolveEncryptionKey } from "../crypto.js";
-import {
-  isUnifiedContent,
-  normalizeContent,
-  buildWhatsAppContent,
-  unifiedText,
-  encodeSelectCallback,
-  parseSelectCallback
-} from "../content.js";
+import { isUnifiedContent, normalizeContent, buildWhatsAppContent, parseSelectCallback } from "../content.js";
 import * as WA from "../whatsapp.js";
 import { boundedGet, boundedSet } from "../common/lru.js";
 
@@ -385,33 +378,6 @@ export class WhatsAppAdapter extends BaseAdapter {
     let quoted = (optObj as any).quoted;
     if (!quoted && c.replyTo) quoted = this.quotedFor(String(chatId), c.replyTo);
     const sendOpts = quoted ? { ...optObj, quoted } : opts;
-    if (c.selects.length && !c.media && !c.poll) {
-      const list: WA.ButtonInput[] = [];
-      for (const row of c.buttons) {
-        for (const b of row) {
-          list.push(b.url ? { url: b.url, text: b.text } : { id: String(b.id ?? b.text), text: b.text });
-        }
-      }
-      for (const select of c.selects) {
-        list.push({
-          title: select.placeholder || "Choose an option",
-          sections: [
-            {
-              title: select.placeholder || "Options",
-              rows: select.options.map((option) => ({
-                id: encodeSelectCallback(select.id || "select", option.value),
-                title: option.label,
-                description: option.description || ""
-              }))
-            }
-          ]
-        });
-      }
-      const text = unifiedText(content, "whatsapp") || c.caption || c.text;
-      const result = await this._conn.sendButtons(chatId, text, list, "", quoted);
-      this.rememberSent(String(chatId), result);
-      return result;
-    }
     const payload = buildWhatsAppContent(c);
     const result = await this._conn.sendMessage(chatId, payload, sendOpts);
     this.rememberSent(String(chatId), result);

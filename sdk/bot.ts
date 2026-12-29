@@ -32,6 +32,21 @@ import type { Interaction } from "./interactions.js";
 import { InteractionRouter, createInteractionRouter } from "./interactions.js";
 import { buildNamedArgs } from "./commands/define.js";
 
+/**
+ * Component/button ids can name a command, sometimes with the active prefix
+ * baked in (`!ping`, `/ping`). Strip leading prefix punctuation so the command
+ * registry can resolve it, and keep any whitespace-separated arguments.
+ */
+function parseComponentCommandId(raw: unknown): { command: string; args: string[] } | null {
+  const text = String(raw == null ? "" : raw)
+    .trim()
+    .replace(/^[^\p{L}\p{N}_]+/u, "");
+  if (!text) return null;
+  const [first, ...rest] = text.split(/\s+/);
+  const command = first.toLowerCase();
+  return command ? { command, args: rest } : null;
+}
+
 export interface PluginOptions {
   /** Directory containing drop-in plugin files (default: `./plugins`). */
   dir?: string;
@@ -413,6 +428,10 @@ export class HashanBot extends EventEmitter {
 
     // Incoming messages from any platform flow into the command registry.
     this.session.on("message", (msg: IncomingMessage) => {
+      // Telegram callbacks and WhatsApp taps arrive as both a message and an
+      // interaction event. Their message text is the raw button/select id, so
+      // leave handling to the interaction event to avoid running it twice.
+      if (msg.interaction && msg.platform !== "discord") return;
       this.dispatch(msg).catch((err) => this.safeError(err));
     });
     this.session.on("interaction", (interaction: Interaction) => {
@@ -536,10 +555,54 @@ export class HashanBot extends EventEmitter {
       try {
         this.emitSafe("interaction", interaction);
       } catch {}
-      return await this.interactions.handle(interaction);
+      const result = await this.interactions.handle(interaction);
+      if (result.matched) return result;
+      // Telegram callbacks and WhatsApp taps emit only an interaction (no
+      // command message). A button whose id names a command (e.g. "!ping")
+      // runs that command; Discord already handles it through msg.command.
+      if (interaction.kind === "button" && interaction.platform !== "discord") {
+        const dispatched = await this.dispatchButtonCommand(interaction);
+        if (dispatched && dispatched.matched) return dispatched;
+      }
+      return result;
     } finally {
       this.finishDispatch();
     }
+  }
+
+  private dispatchButtonCommand(interaction: Interaction): Promise<{
+    matched: boolean;
+    result?: unknown;
+    error?: Error;
+  } | null> {
+    const parsed = parseComponentCommandId(interaction.id);
+    if (!parsed || !this.commands.registry.resolveCommand(parsed.command)) return Promise.resolve(null);
+    const text = "/" + parsed.command + (parsed.args.length ? " " + parsed.args.join(" ") : "");
+    const synthetic: IncomingMessage = {
+      platform: interaction.platform,
+      sessionId: interaction.sessionId,
+      accountId: interaction.accountId,
+      chat: interaction.chat,
+      sender: interaction.sender,
+      message: {
+        id: interaction.messageId || String(interaction.id || ""),
+        text,
+        timestamp: Date.now()
+      },
+      command: { name: parsed.command, args: parsed.args, named: {} },
+      reply: interaction.reply,
+      send: interaction.send,
+      edit: interaction.edit,
+      delete: interaction.delete,
+      react: async () => undefined,
+      typing: async () => undefined,
+      read: async () => undefined,
+      forward: async () => undefined,
+      ...(interaction.showModal ? { showModal: interaction.showModal } : {}),
+      interaction,
+      raw: interaction.raw
+    };
+    return this.dispatchMessage(synthetic);
   }
 
   /** Dispatch a normalized incoming message through the command registry. */
@@ -609,7 +672,7 @@ export class HashanBot extends EventEmitter {
     }
     this.emitSafe("message", msg);
 
-    const parsed = msg.command
+    let parsed = msg.command
       ? {
           command: String(msg.command.name).toLowerCase(),
           args: Array.isArray(msg.command.args) ? msg.command.args.map(String) : [],
@@ -620,7 +683,24 @@ export class HashanBot extends EventEmitter {
       : this.commands.registry.parse(msg.message.text, prefix);
     if (!parsed) return null;
 
-    const cmd = this.commands.registry.resolveCommand(parsed.command);
+    let cmd = this.commands.registry.resolveCommand(parsed.command);
+    if (!cmd && msg.command) {
+      // Discord component custom_ids sometimes carry the active prefix
+      // ("!ping", "/ping"). Retry with the prefix stripped.
+      const normalized = parseComponentCommandId(msg.command.name);
+      if (normalized) {
+        const normalizedCmd = this.commands.registry.resolveCommand(normalized.command);
+        if (normalizedCmd) {
+          cmd = normalizedCmd;
+          parsed = {
+            ...parsed,
+            command: normalized.command,
+            args: parsed.args.length ? parsed.args : normalized.args,
+            raw: "/" + normalized.command
+          };
+        }
+      }
+    }
     const adapter = this.session.getSession(msg.sessionId);
     const named =
       (parsed as { named?: Record<string, unknown> }).named ||
@@ -951,7 +1031,10 @@ export class HashanBot extends EventEmitter {
       if (!platforms.includes(session.platform)) continue;
       const adapter = this.session.getSession(session.sessionId) as
         | (PlatformAdapter & {
-            syncCommands?: (commands: unknown[], o?: unknown) => Promise<{ count?: number }>;
+            syncCommands?: (
+              commands: unknown[],
+              o?: unknown
+            ) => Promise<{ count?: number; warning?: string }>;
           })
         | null;
       if (!adapter || typeof adapter.syncCommands !== "function") {
@@ -968,7 +1051,15 @@ export class HashanBot extends EventEmitter {
         const out = await adapter.syncCommands(commands, opts);
         const count = out && typeof out.count === "number" ? out.count : commands.length;
         this.logger.info("commands synced", { sessionId: session.sessionId, count });
-        results.push({ sessionId: session.sessionId, platform: session.platform, ok: true, count });
+        const warning = out && typeof out.warning === "string" ? out.warning : undefined;
+        if (warning) this.logger.warn("command sync warning", { sessionId: session.sessionId, warning });
+        results.push({
+          sessionId: session.sessionId,
+          platform: session.platform,
+          ok: true,
+          count,
+          ...(warning ? { warning } : {})
+        });
       } catch (e: any) {
         const error = String(e?.message || e);
         this.logger.warn("command sync failed", { sessionId: session.sessionId, error });

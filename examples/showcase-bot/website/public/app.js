@@ -633,6 +633,8 @@ async function handleSync() {
           "success"
         );
       }
+      const warned = ok.find((entry) => entry.warning);
+      if (warned) toast(warned.warning, "info");
       if (failed.length) {
         toast(`Sync failed for ${failed[0].sessionId}: ${failed[0].error || "unknown error"}`, "error");
       }
@@ -705,7 +707,7 @@ function selectAddPlatform(platform) {
     if (tokenInput) tokenInput.placeholder = "Discord bot token from Developer Portal";
     if (tokenHint) {
       tokenHint.innerHTML =
-        'From the <a href="https://discord.com/developers/applications" target="_blank" rel="noopener">Discord Developer Portal</a> → your app → Bot → Reset Token. Enable the Message Content intent for text commands.';
+        'From the <a href="https://discord.com/developers/applications" target="_blank" rel="noopener">Discord Developer Portal</a> → your app → Bot → Reset Token. Enable the Message Content intent for text commands, and invite the bot with the <code>applications.commands</code> scope so slash commands appear when typing <code>/</code>.';
     }
   }
   const submit = $("add-submit");

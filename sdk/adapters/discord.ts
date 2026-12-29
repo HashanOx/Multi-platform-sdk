@@ -10,8 +10,11 @@ import { boundedGet, boundedSet } from "../common/lru.js";
 import { isUnifiedContent, normalizeContent, buildDiscordContent, buildDiscordModal } from "../content.js";
 import type { UnifiedModal } from "../content.js";
 import type { InteractionFields } from "../interactions.js";
-import type { SyncCommand, DiscordSyncOptions } from "../commands/sync.js";
+import type { SyncCommand, DiscordSyncOptions, DiscordSyncResult } from "../commands/sync.js";
 import type { WebhookRequest, WebhookResponse } from "../webhook.js";
+
+/** Above this many guilds, fall back to global slash-command registration. */
+const AUTO_GUILD_SYNC_LIMIT = 25;
 
 export interface DiscordWebhookOptions {
   /** Application public key from the Discord Developer Portal (required for interaction verification). */
@@ -112,6 +115,53 @@ export function extractDiscordMedia(raw: any): IncomingMedia | undefined {
   };
 }
 
+/** Convert discord.js PollData (camelCase) to the raw REST poll object (snake_case). */
+function discordRestPoll(poll: any): Record<string, unknown> | undefined {
+  if (!poll || typeof poll !== "object") return undefined;
+  const question = typeof poll.question === "string" ? poll.question : poll.question?.text;
+  const rawAnswers = Array.isArray(poll.answers) ? poll.answers : [];
+  const answers = rawAnswers
+    .slice(0, 10)
+    .map((answer: any) => {
+      if (
+        answer &&
+        typeof answer === "object" &&
+        answer.poll_media &&
+        typeof answer.poll_media === "object"
+      ) {
+        const media = answer.poll_media;
+        return {
+          poll_media: {
+            ...media,
+            ...(media.text !== undefined ? { text: String(media.text).slice(0, 55) } : {})
+          }
+        };
+      }
+      const text = typeof answer === "string" ? answer : (answer?.text ?? "");
+      const emoji = answer && typeof answer === "object" ? answer.emoji : undefined;
+      return {
+        poll_media: {
+          text: String(text).slice(0, 55),
+          ...(emoji !== undefined ? { emoji } : {})
+        }
+      };
+    })
+    .filter((answer: any) => String(answer.poll_media.text || "").trim());
+  if (!question || !answers.length) return undefined;
+  const durationRaw = Number(poll.duration ?? poll.duration_hours ?? 24);
+  const duration =
+    Number.isFinite(durationRaw) && durationRaw > 0 ? Math.min(768, Math.floor(durationRaw)) : 24;
+  const layoutRaw = Number(poll.layoutType ?? poll.layout_type ?? 1);
+  const layout = Number.isFinite(layoutRaw) && layoutRaw > 0 ? Math.floor(layoutRaw) : 1;
+  return {
+    question: { text: String(question).slice(0, 300) },
+    answers,
+    duration,
+    allow_multiselect: !!(poll.allowMultiselect ?? poll.allow_multiselect ?? poll.multiple),
+    layout_type: layout
+  };
+}
+
 export class DiscordAdapter extends BaseAdapter {
   readonly platform: SessionPlatform = "discord";
   readonly sessionId: string;
@@ -128,6 +178,8 @@ export class DiscordAdapter extends BaseAdapter {
   private readonly proxy?: string;
   private proxyDispatcherCache: unknown | undefined;
   private readonly sentMessages = new Map<string, any>();
+  private commandSyncMode: "global" | "guild" | null = null;
+  private syncedCommandPayload: any[] | null = null;
 
   constructor(sessionId: string, accountId: string, opts: Partial<SessionOptions> = {}) {
     super();
@@ -237,6 +289,12 @@ export class DiscordAdapter extends BaseAdapter {
       } catch (e: any) {
         this.emitEvent("error", { message: "interaction: " + String(e?.message || e) });
       }
+    });
+    client.on("guildCreate", (guild: any) => {
+      if (!this.ownershipAllowed()) return;
+      this.registerGuildCommandsFor(guild).catch((e: any) => {
+        this.emitEvent("error", { message: "slash command sync: " + String(e?.message || e) });
+      });
     });
     client.on("error", (err: Error) => {
       if (this.status === "stopped" || this.status === "stopping") return;
@@ -727,6 +785,8 @@ export class DiscordAdapter extends BaseAdapter {
     this.client = null;
     this.rest = null;
     this.initialized = false;
+    this.commandSyncMode = null;
+    this.syncedCommandPayload = null;
     this.setStatus("stopped");
   }
 
@@ -751,9 +811,14 @@ export class DiscordAdapter extends BaseAdapter {
     return { content: textOf(content), ...extra };
   }
 
-  /** Convert a discord.js payload (reply option) into raw REST JSON (message_reference). */
+  /** Convert a discord.js payload (reply option) into raw REST JSON (message_reference, poll). */
   private static toRestBody(payload: Record<string, unknown>): Record<string, unknown> {
     const { reply, ...rest } = payload;
+    if (rest.poll !== undefined) {
+      const poll = discordRestPoll(rest.poll);
+      if (poll) rest.poll = poll;
+      else delete rest.poll;
+    }
     const ref =
       reply && typeof reply === "object" ? (reply as Record<string, unknown>).messageReference : undefined;
     if (ref !== undefined && ref !== null) rest.message_reference = { message_id: String(ref) };
@@ -994,7 +1059,61 @@ export class DiscordAdapter extends BaseAdapter {
   }
 
   /** Push slash commands to Discord (global by default, or per guild). */
-  async syncCommands(commands: SyncCommand[], opts: DiscordSyncOptions = {}): Promise<{ count: number }> {
+  private resolveApplicationId(opts?: DiscordSyncOptions): string {
+    return String(
+      opts?.applicationId ||
+        this.applicationId ||
+        (this.client as any)?.application?.id ||
+        (this.client as any)?.user?.id ||
+        ""
+    );
+  }
+
+  /** Register the last synced payload in a newly joined guild (guild-sync mode only). */
+  private async registerGuildCommandsFor(guild: any): Promise<void> {
+    if (this.commandSyncMode !== "guild" || !this.syncedCommandPayload) return;
+    const guildId = String(guild?.id || "");
+    if (!guildId) return;
+    const appId = this.resolveApplicationId();
+    if (!appId) return;
+    const rest = this.rest || this.createRest();
+    await rest.put(Routes.applicationGuildCommands(appId, guildId), {
+      body: this.syncedCommandPayload
+    } as any);
+  }
+
+  /**
+   * Find guilds for instant per-server command registration. Returns an empty
+   * list when the bot is in too many guilds (global sync is the right choice
+   * for large bots) or when guilds cannot be determined.
+   */
+  private async discoverGuildIds(rest: REST): Promise<string[]> {
+    const cache = (this.client as any)?.guilds?.cache;
+    let ids: string[] = [];
+    if (cache && typeof cache.size === "number" && cache.size > 0) {
+      if (cache.size > AUTO_GUILD_SYNC_LIMIT) return [];
+      if (typeof cache.keys === "function") ids = Array.from(cache.keys()).map(String);
+      else if (typeof cache.values === "function") {
+        ids = Array.from(cache.values()).map((g: any) => String(g?.id || ""));
+      }
+    } else if (this.client && !this.webhookMode && this.status === "online") {
+      // Gateway ready with no cached guilds means the bot is not in any guild.
+      return [];
+    } else if (typeof (rest as any).get === "function") {
+      try {
+        const raw: any = await (rest as any).get(Routes.userGuilds());
+        const list = Array.isArray(raw) ? raw : Array.isArray(raw?.guilds) ? raw.guilds : [];
+        ids = list.map((g: any) => String(g?.id || ""));
+      } catch {
+        return [];
+      }
+    }
+    ids = Array.from(new Set(ids.filter(Boolean)));
+    if (!ids.length || ids.length > AUTO_GUILD_SYNC_LIMIT) return [];
+    return ids;
+  }
+
+  async syncCommands(commands: SyncCommand[], opts: DiscordSyncOptions = {}): Promise<DiscordSyncResult> {
     if (!this.initialized) await this.initialize();
     const payload = (commands || []).map((c) => ({
       name: String(c.name).toLowerCase().slice(0, 32),
@@ -1003,25 +1122,72 @@ export class DiscordAdapter extends BaseAdapter {
       ...(Array.isArray(c.options) && c.options.length ? { options: c.options } : {})
     }));
     const rest = this.rest || this.createRest();
-    const appId =
-      opts.applicationId ||
-      this.applicationId ||
-      (this.client as any)?.application?.id ||
-      (this.client as any)?.user?.id;
+    const appId = this.resolveApplicationId(opts);
     if (!appId) {
       throw new Error(
         "Discord applicationId is required to sync slash commands (pass applicationId in the session/webhook options or syncCommands options)"
       );
     }
-    const guilds = Array.isArray(opts.guildIds) ? opts.guildIds : opts.guildIds ? [opts.guildIds] : [];
-    if (guilds.length) {
-      for (const gid of guilds) {
-        await rest.put(Routes.applicationGuildCommands(String(appId), String(gid)), { body: payload } as any);
-      }
-    } else {
+    const explicitGuilds = Array.isArray(opts.guildIds)
+      ? opts.guildIds.map(String)
+      : opts.guildIds
+        ? [String(opts.guildIds)]
+        : [];
+    const autoMode = !explicitGuilds.length && opts.autoGuildSync !== false;
+    const guilds = autoMode ? await this.discoverGuildIds(rest) : explicitGuilds;
+    if (!guilds.length) {
       await rest.put(Routes.applicationCommands(String(appId)), { body: payload } as any);
+      this.commandSyncMode = "global";
+      this.syncedCommandPayload = null;
+      return { count: payload.length, scope: "global", guilds: 0 };
     }
-    return { count: payload.length };
+
+    const succeeded: string[] = [];
+    let firstError: unknown = null;
+    for (const gid of guilds) {
+      try {
+        await rest.put(Routes.applicationGuildCommands(String(appId), String(gid)), {
+          body: payload
+        } as any);
+        succeeded.push(String(gid));
+      } catch (error) {
+        if (!autoMode) throw error;
+        if (!firstError) firstError = error;
+      }
+    }
+
+    if (autoMode && !succeeded.length) {
+      // Per-guild registration failed (usually because the bot was invited
+      // without the applications.commands scope). Fall back to global commands.
+      await rest.put(Routes.applicationCommands(String(appId)), { body: payload } as any);
+      this.commandSyncMode = "global";
+      this.syncedCommandPayload = null;
+      const reason =
+        firstError && (firstError as any).message
+          ? String((firstError as any).message)
+          : String(firstError || "unknown error");
+      return {
+        count: payload.length,
+        scope: "global",
+        guilds: 0,
+        warning: `Could not register per-server slash commands (${reason}); registered globally instead. Commands can take up to an hour to appear, and the bot needs the applications.commands scope in the server.`
+      };
+    }
+
+    if (autoMode) {
+      // Guild and global commands with the same name both appear in the picker,
+      // so clear the global list; per-guild registration updates instantly.
+      try {
+        await rest.put(Routes.applicationCommands(String(appId)), { body: [] } as any);
+      } catch {}
+      this.commandSyncMode = "guild";
+      this.syncedCommandPayload = payload;
+      return { count: payload.length, scope: "guild", guilds: succeeded.length };
+    }
+
+    this.commandSyncMode = null;
+    this.syncedCommandPayload = null;
+    return { count: payload.length, scope: "guild", guilds: succeeded.length };
   }
 
   /** True when the bot has administrator/manage-messages permissions in the guild/channel. */

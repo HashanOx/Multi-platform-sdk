@@ -5,6 +5,41 @@ All notable changes to `@hashanox/sdk` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.7] - 2026-12-29
+
+### Added
+
+- Native Discord polls in unified content: `poll` now renders as a real Discord poll
+  (question, up to 10 answers trimmed to Discord's 55-character limit,
+  `allowMultiselect`, and `duration` in hours — default 24, max 768), and the
+  Discord adapter converts discord.js camelCase poll data to the snake_case REST
+  shape for webhook replies.
+- `buildWhatsAppActionPayload()` shared WhatsApp action builder used by unified
+  content and the `WA.buttons()` / `flow()` helpers. It sends quick-reply
+  buttons (up to 10) and CTA URL/call/copy buttons through native-flow
+  interactive messages, sends selects and list sections as native WhatsApp list
+  messages, keeps button ids as tap callbacks, and degrades mixed quick-reply +
+  link messages without losing the links.
+- Automatic per-guild Discord slash-command sync: `syncCommands()` registers
+  per-server commands (for up to 25 guilds) so `/` updates immediately instead of
+  waiting for global propagation, removes duplicate global registration, and
+  registers commands in guilds joined later. `autoGuildSync: false` forces
+  global sync, and `DiscordSyncResult` / `SyncResult.warning` report the scope,
+  guild count and any fallback to global commands.
+- Component button ids that name commands (including prefixed ids such as
+  `!ping` or `/ping`) dispatch that command on Telegram and WhatsApp.
+
+### Fixed
+
+- WhatsApp buttons, selects and polls now all go through the single
+  `buildWhatsAppActionPayload()` → `sock.sendMessage()` path instead of separate
+  legacy helper and adapter branches, fixing native button and select payloads.
+- Telegram callbacks and WhatsApp taps no longer run twice: the message event
+  skips interaction-only messages, and a button interaction whose id is not a
+  registered interaction route falls back to a command dispatch exactly once.
+- Polls no longer repeat the question as the Discord message body, and command
+  sync warnings are logged and returned instead of being swallowed.
+
 ## [2.2.6] - 2026-12-29
 
 ### Changed

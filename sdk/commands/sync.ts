@@ -61,11 +61,29 @@ export interface SyncCommandsOptions {
   guildIds?: string | string[];
   /** Discord: explicit application id (needed in webhook mode). */
   applicationId?: string;
+  /**
+   * Discord: when no `guildIds` are given and the bot is in a small number of
+   * guilds, register per-guild commands (and clear the global list) so the
+   * slash-command picker updates immediately instead of waiting for Discord's
+   * global command propagation. Set to `false` to force global commands.
+   */
+  autoGuildSync?: boolean;
 }
 
 export interface DiscordSyncOptions {
   guildIds?: string | string[];
   applicationId?: string;
+  autoGuildSync?: boolean;
+}
+
+export interface DiscordSyncResult {
+  count: number;
+  /** Where the commands were registered. */
+  scope?: "global" | "guild";
+  /** Number of guilds registered when `scope` is `guild`. */
+  guilds?: number;
+  /** Non-fatal note, e.g. guild registration failed and fell back to global. */
+  warning?: string;
 }
 
 export interface SyncResult {
@@ -74,6 +92,7 @@ export interface SyncResult {
   ok: boolean;
   count?: number;
   error?: string;
+  warning?: string;
 }
 
 export const TELEGRAM_COMMAND_RE = /^[a-z0-9_]{1,32}$/;

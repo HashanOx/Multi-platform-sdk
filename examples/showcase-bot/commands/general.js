@@ -1,5 +1,7 @@
 const { cards } = require("@hashanox/sdk");
 
+const BRAND_EMBED_COLOR = "#2563EB";
+
 module.exports = {
   category: "general",
   description: "General showcase commands",
@@ -56,7 +58,7 @@ module.exports = {
           embed: {
             title: "Deploy #42",
             description: "All checks passed",
-            color: "#2ecc71",
+            color: BRAND_EMBED_COLOR,
             fields: [
               { name: "Duration", value: "42s", inline: true },
               { name: "Environment", value: "production", inline: true }

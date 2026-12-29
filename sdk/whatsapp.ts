@@ -1,3 +1,9 @@
+import {
+  buildWhatsAppActionPayload,
+  type WhatsAppActionButton,
+  type WhatsAppActionRow,
+  type WhatsAppActionSection
+} from "./content.js";
 import { Cooldown, SpamDetection } from "./common/cooldown.js";
 import { sticker as convertSticker } from "./common/converter.js";
 import { need } from "./loader.js";
@@ -327,45 +333,6 @@ export interface ButtonMedia {
   location?: { lat?: number; lng?: number; latitude?: number; longitude?: number; lon?: number };
 }
 
-async function mediaHeader(sock: any, media: ButtonMedia): Promise<Record<string, unknown>> {
-  if (media.location) {
-    const loc = media.location;
-    return {
-      title: String(media.title || ""),
-      locationMessage: {
-        degreesLatitude: Number(loc.lat ?? loc.latitude),
-        degreesLongitude: Number(loc.lng ?? loc.lon ?? loc.longitude)
-      },
-      hasMediaAttachment: false
-    };
-  }
-  const B = baileys();
-  let src: unknown = media.image || media.video;
-  if (typeof src === "string" && /^https?:\/\//.test(src)) src = { url: src };
-  if (!src) throw new Error("media needs { image } or { video }.");
-  if (typeof sock.waUploadToServer !== "function") throw new Error("socket cannot upload media.");
-  if (typeof B.prepareWAMessageMedia !== "function") throw new Error("baileys cannot prepare media.");
-  const kind = media.video ? "video" : "image";
-  const up = await B.prepareWAMessageMedia(
-    { [kind]: src },
-    { upload: (...a: unknown[]) => (sock.waUploadToServer as (...a: unknown[]) => unknown)(...a) }
-  );
-  const msgKey = kind + "Message";
-  const inner = (up && up[msgKey]) || {};
-  if (media.video && media.gif) inner.gifPlayback = true;
-  const header: Record<string, unknown> = { title: String(media.title || ""), hasMediaAttachment: true };
-  header[msgKey] = inner;
-  return header;
-}
-
-function loadHelper(): any {
-  try {
-    return need("baileys_helper");
-  } catch {
-    return null;
-  }
-}
-
 export interface SentKey {
   key: { remoteJid: string; fromMe: boolean; id: string };
 }
@@ -373,6 +340,77 @@ export interface SentKey {
 function sentKey(chat: string, sent: any, fallbackId?: string): SentKey {
   const id = (sent && sent.key && sent.key.id) || (typeof sent === "string" ? sent : fallbackId) || "";
   return { key: { remoteJid: chat, fromMe: true, id: String(id) } };
+}
+
+function actionRow(r: unknown): WhatsAppActionRow {
+  if (Array.isArray(r)) {
+    return {
+      id: String(r[0] ?? ""),
+      title: String(r[1] ?? r[0] ?? ""),
+      ...(r[2] ? { description: String(r[2]) } : {})
+    };
+  }
+  const o = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
+  return {
+    id: String(o.id ?? o.rowId ?? ""),
+    title: String(o.title ?? o.id ?? o.rowId ?? ""),
+    ...(o.description ? { description: String(o.description) } : {})
+  };
+}
+
+function mapButtonInputs(list: ButtonInput[]): {
+  buttons: WhatsAppActionButton[];
+  listSections: WhatsAppActionSection[];
+} {
+  const buttons: WhatsAppActionButton[] = [];
+  const listSections: WhatsAppActionSection[] = [];
+  for (const input of list || []) {
+    if (Array.isArray(input)) {
+      const id = String(input[0] ?? "");
+      buttons.push({ id, text: String(input[1] ?? id) });
+      continue;
+    }
+    if (!input || typeof input !== "object") continue;
+    const b = input as Record<string, any>;
+    const label = String(b.text || b.label || b.title || "");
+    if (b.name && b.buttonParamsJson !== undefined) {
+      buttons.push({
+        text: label,
+        rawName: String(b.name),
+        rawParams:
+          typeof b.buttonParamsJson === "string"
+            ? b.buttonParamsJson
+            : JSON.stringify(b.buttonParamsJson || {})
+      });
+      continue;
+    }
+    if (b.sections || b.rows) {
+      const rawSections = b.sections || [{ title: label || "Menu", rows: b.rows || [] }];
+      for (const section of Array.isArray(rawSections) ? rawSections : []) {
+        const sourceRows: unknown[] = Array.isArray(section?.rows) ? section.rows : [];
+        const rows = sourceRows.map(actionRow).filter((row) => row.id);
+        if (rows.length) {
+          listSections.push({ title: String(section?.title || label || "Menu"), rows });
+        }
+      }
+      continue;
+    }
+    if (b.url) {
+      buttons.push({ text: label || String(b.url), url: String(b.url) });
+      continue;
+    }
+    if (b.copy) {
+      buttons.push({ text: label || "Copy", copy: String(b.copy) });
+      continue;
+    }
+    if (b.call) {
+      buttons.push({ text: label || "Call", call: String(b.call) });
+      continue;
+    }
+    const id = String(b.id ?? label);
+    buttons.push({ id, text: label || id });
+  }
+  return { buttons, listSections };
 }
 
 export async function buttons(
@@ -385,41 +423,19 @@ export async function buttons(
   media?: ButtonMedia | null,
   flow?: { messageParamsJson?: string }
 ): Promise<SentKey> {
-  const btns = (list || []).map(normInteractive).filter(Boolean).slice(0, 10);
-  if (!btns.length) throw new Error("buttons needs at least 1 button.");
-  const interactive: Record<string, unknown> = {
-    body: { text: String(text == null ? "" : text) },
-    nativeFlowMessage: {
-      buttons: btns,
-      ...(flow && flow.messageParamsJson ? { messageParamsJson: flow.messageParamsJson } : {})
-    }
-  };
-  if (footer) interactive.footer = { text: String(footer) };
-  if (media) interactive.header = await mediaHeader(sock, media);
+  const mapped = mapButtonInputs(list);
+  const payload = buildWhatsAppActionPayload({
+    text: String(text == null ? "" : text),
+    footer: footer ?? undefined,
+    buttons: mapped.buttons,
+    listSections: mapped.listSections,
+    media: media || undefined,
+    flow
+  });
+  if (!payload) throw new Error("buttons needs at least 1 button.");
   const options = quoted && quoted.key ? { quoted } : {};
-  const helper = loadHelper();
-  if (helper && helper.sendInteractiveMessage) {
-    const sent = await helper.sendInteractiveMessage(
-      sock,
-      chat,
-      { interactiveMessage: interactive },
-      options
-    );
-    return sentKey(chat, sent);
-  }
-  if (quoted && quoted.key) {
-    interactive.contextInfo = {
-      stanzaId: quoted.key.id,
-      participant: quoted.key.participant || quoted.key.remoteJid
-    };
-    if (quoted.message) (interactive.contextInfo as Record<string, unknown>).quotedMessage = quoted.message;
-  }
-  const B = baileys();
-  const messageId = B.generateMessageID
-    ? B.generateMessageID()
-    : "3EB0" + Math.random().toString(16).slice(2, 10).toUpperCase();
-  const sent = await sock.relayMessage(chat, { interactiveMessage: interactive }, { messageId });
-  return sentKey(chat, sent, messageId);
+  const sent = await sock.sendMessage(chat, payload, options);
+  return sentKey(chat, sent);
 }
 
 export async function flow(

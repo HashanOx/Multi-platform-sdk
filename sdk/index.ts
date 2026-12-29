@@ -70,7 +70,13 @@ export {
   toGenericCommands,
   isSyncableCommand
 } from "./commands/sync.js";
-export type { SyncCommand, SyncCommandsOptions, DiscordSyncOptions, SyncResult } from "./commands/sync.js";
+export type {
+  SyncCommand,
+  SyncCommandsOptions,
+  DiscordSyncOptions,
+  DiscordSyncResult,
+  SyncResult
+} from "./commands/sync.js";
 export type {
   CommandContext,
   CommandDefinition,

@@ -99,9 +99,14 @@ describe("select menus and modals", () => {
     });
 
     const wa = buildWhatsAppContent(normalizeContent(content, "whatsapp"));
-    assert.match(wa.text, /Color/);
-    assert.match(wa.text, /Red/);
-    assert.match(wa.text, /Blue/);
+    assert.equal(wa.list.title, "Color");
+    assert.match(wa.list.body, /Pick \*one\*/);
+    assert.match(wa.list.body, /Docs: https:\/\/x\.test/);
+    assert.equal(wa.list.sections[0].title, "Color");
+    assert.deepEqual(wa.list.sections[0].rows[1], {
+      id: encodeSelectCallback("color", "blue"),
+      title: "🔵 Blue"
+    });
 
     const modal = buildDiscordModal({
       id: "feedback",
@@ -232,6 +237,70 @@ describe("adapter interactions", () => {
     assert.match(tb.lastReply().text, /Thanks/);
     assert.equal(events.length, 3);
     assert.equal(events[0].platform, "telegram");
+  });
+
+  it("runs a command from a prefixed component or button id", async () => {
+    const tb = await createTestBot({ platforms: ["discord", "telegram"], prefix: "!" });
+    bots.push(tb);
+    tb.command("ping", {
+      execute: async (ctx) => ctx.reply("Pong!")
+    });
+
+    // Discord components arrive as a pre-parsed command using the raw custom_id.
+    for (const id of ["!ping", "/ping"]) {
+      const sent = await tb.send({
+        platform: "discord",
+        chatId: "c-cmd-dc",
+        command: { name: id, args: [] }
+      });
+      assert.equal(sent.matched, true, `${id} should resolve`);
+      assert.equal(tb.lastReply("c-cmd-dc").text, "Pong!");
+    }
+
+    // Telegram callbacks only emit an interaction; a button id naming a command runs it.
+    const tapped = await tb.interaction({
+      platform: "telegram",
+      kind: "button",
+      id: "!ping",
+      chatId: "c-cmd-tg",
+      userId: "u1",
+      userName: "Ada"
+    });
+    assert.equal(tapped.matched, true);
+    assert.equal(tb.lastReply("c-cmd-tg").text, "Pong!");
+
+    // WhatsApp taps arrive as both a message and an interaction event; the tap
+    // runs once (through the interaction command fallback), not twice.
+    const wa = await createTestBot({ platforms: ["whatsapp"], prefix: "!" });
+    bots.push(wa);
+    let waRuns = 0;
+    wa.command("ping", {
+      execute: async (ctx) => {
+        waRuns++;
+        return ctx.reply("Pong!");
+      }
+    });
+    const waAdapter = wa.adapters.whatsapp;
+    waAdapter.emitMessage(
+      waAdapter.buildIncoming({
+        text: "!ping",
+        interaction: { kind: "button", id: "!ping" }
+      })
+    );
+    await wa.bot.drain(1000);
+    assert.equal(waRuns, 1, "WhatsApp quick-reply tap runs its command exactly once");
+    assert.equal(wa.outboxFor({ kind: "reply" }).length, 1);
+
+    // Route handlers still win over command fallback.
+    tb.bot.interactions.onButton("yes", (i) => i.reply("routed"));
+    const routed = await tb.interaction({
+      platform: "telegram",
+      kind: "button",
+      id: "yes",
+      chatId: "c-route"
+    });
+    assert.equal(routed.matched, true);
+    assert.equal(tb.lastReply("c-route").text, "routed");
   });
 
   it("emits Telegram callback-query interactions and supports reply/edit/delete", async () => {
@@ -392,7 +461,7 @@ describe("adapter interactions", () => {
     assert.equal(interactions[0].messageId, "M1");
 
     const calls = [];
-    adapter._conn.sendButtons = async (...args) => {
+    adapter._conn.sendMessage = async (...args) => {
       calls.push(args);
       return { key: { id: "sent" } };
     };
@@ -407,9 +476,40 @@ describe("adapter interactions", () => {
     assert.equal(result.key.id, "sent");
     assert.equal(calls.length, 1);
     assert.equal(calls[0][0], "123@s.whatsapp.net");
-    assert.equal(calls[0][1], "Pick a color");
-    assert.equal(calls[0][2][0].title, "Color");
-    assert.equal(calls[0][2][0].sections[0].rows[0].id, encodeSelectCallback("color", "red"));
+    const list = calls[0][1].list;
+    assert.equal(list.title, "Color");
+    assert.equal(list.body, "Pick a color");
+    assert.equal(list.buttonText, "Choose an option");
+    assert.equal(list.sections[0].title, "Color");
+    assert.deepEqual(list.sections[0].rows[0], {
+      id: encodeSelectCallback("color", "red"),
+      title: "Red",
+      description: "Warm"
+    });
+    await adapter.destroy();
+  });
+
+  it("sends WhatsApp buttons as native interactive content", async () => {
+    const adapter = new WhatsAppAdapter("whatsapp:btn", "btn", {
+      session_dir: path.join(tmpDir(), "wa-btn")
+    });
+    await adapter.initialize();
+    const sent = [];
+    adapter._conn.sendMessage = async (chat, payload, opts) => {
+      sent.push([chat, payload, opts]);
+      return { key: { id: "b1" } };
+    };
+    const res = await adapter.sendContent("123@s.whatsapp.net", {
+      text: "Unified buttons",
+      buttons: [[{ text: "Site", url: "https://example.com" }], [{ text: "Run ping", id: "!ping" }]]
+    });
+    assert.equal(res.key.id, "b1");
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0][1].interactive.body, "Unified buttons\nSite: https://example.com");
+    assert.deepEqual(sent[0][1].interactive.nativeFlow.buttons, [
+      { type: "quick_reply", id: "!ping", text: "Run ping" }
+    ]);
+    assert.equal(sent[0][1].buttons, undefined);
     await adapter.destroy();
   });
 });

@@ -10,6 +10,7 @@ import {
 } from "../dist/cjs/sdk/content.js";
 import { createMemoryAdapter } from "../dist/cjs/sdk/testing.js";
 import { createTestBot } from "../dist/cjs/sdk/testing.js";
+import { DiscordAdapter } from "../dist/cjs/sdk/adapters/discord.js";
 
 const bots = [];
 afterEach(async () => {
@@ -216,9 +217,72 @@ describe("Discord content builder", () => {
     const poll = buildDiscordContent(
       normalizeContent({ poll: { question: "Q?", options: ["A", "B"] } }, "discord")
     );
-    assert.match(poll.content, /Q\?/);
-    assert.match(poll.content, /• A/);
-    assert.match(poll.content, /• B/);
+    assert.equal(poll.content, undefined);
+    assert.deepEqual(poll.poll, {
+      question: { text: "Q?" },
+      answers: [{ text: "A" }, { text: "B" }],
+      duration: 24,
+      allowMultiselect: false,
+      layoutType: 1
+    });
+    const titledPoll = buildDiscordContent(
+      normalizeContent(
+        { text: "Vote now", poll: { question: "Q?", options: ["A", "B"], multiple: true, duration: 48 } },
+        "discord"
+      )
+    );
+    assert.equal(titledPoll.content, "Vote now");
+    assert.equal(titledPoll.poll.duration, 48);
+    assert.equal(titledPoll.poll.allowMultiselect, true);
+    const sameTextPoll = buildDiscordContent(
+      normalizeContent(
+        { text: "What should we eat?", poll: { question: "What should we eat?", options: ["A", "B"] } },
+        "discord"
+      )
+    );
+    assert.equal(sameTextPoll.content, undefined);
+    assert.equal(sameTextPoll.poll.question.text, "What should we eat?");
+    const fallbackPoll = buildDiscordContent(
+      normalizeContent({ poll: { question: "Q?", options: [] } }, "discord")
+    );
+    assert.equal(fallbackPoll.poll, undefined);
+    assert.match(fallbackPoll.content, /Q\?/);
+  });
+
+  it("converts Discord polls to the raw REST shape for webhook sends", async () => {
+    const adapter = new DiscordAdapter("discord:poll-rest", "poll-rest", {
+      token: "fake-token",
+      mode: "webhook",
+      applicationId: "app-123",
+      webhook: { publicKey: "00".repeat(32) }
+    });
+    await adapter.initialize();
+    const calls = [];
+    adapter.rest = {
+      post: async (route, opts) => {
+        calls.push([route, opts]);
+        return { id: "m1" };
+      }
+    };
+    await adapter.sendContent("chan-1", {
+      text: "What should we eat?",
+      poll: { question: "What should we eat?", options: ["Pizza", "Sushi", "Salad"] }
+    });
+    assert.equal(calls.length, 1);
+    assert.match(String(calls[0][0]), /\/channels\/chan-1\/messages$/);
+    assert.equal(calls[0][1].body.content, undefined);
+    assert.deepEqual(calls[0][1].body.poll, {
+      question: { text: "What should we eat?" },
+      answers: [
+        { poll_media: { text: "Pizza" } },
+        { poll_media: { text: "Sushi" } },
+        { poll_media: { text: "Salad" } }
+      ],
+      duration: 24,
+      allow_multiselect: false,
+      layout_type: 1
+    });
+    await adapter.destroy();
   });
 });
 
@@ -254,10 +318,54 @@ describe("WhatsApp content builder", () => {
     const buttons = buildWhatsAppContent(
       normalizeContent({ text: "Pick?", buttons: [{ text: "Yes", id: "yes" }] }, "whatsapp")
     );
-    assert.equal(buttons.text, "Pick?");
-    assert.equal(buttons.buttons.length, 1);
-    assert.equal(buttons.buttons[0].buttonId, "yes");
-    assert.deepEqual(buttons.buttons[0].buttonText, { displayText: "Yes" });
+    assert.deepEqual(buttons, {
+      interactive: {
+        body: "Pick?",
+        nativeFlow: { buttons: [{ type: "quick_reply", id: "yes", text: "Yes" }] }
+      }
+    });
+
+    const urlButtons = buildWhatsAppContent(
+      normalizeContent(
+        {
+          text: "Links",
+          buttons: [
+            [
+              { text: "Site", url: "https://e.com" },
+              { text: "Docs", url: "https://e.com/docs" }
+            ]
+          ]
+        },
+        "whatsapp"
+      )
+    );
+    assert.deepEqual(urlButtons, {
+      interactive: {
+        body: "Links",
+        nativeFlow: {
+          buttons: [
+            { type: "cta_url", text: "Site", url: "https://e.com" },
+            { type: "cta_url", text: "Docs", url: "https://e.com/docs" }
+          ]
+        }
+      }
+    });
+
+    const mixed = buildWhatsAppContent(
+      normalizeContent(
+        {
+          text: "Unified buttons",
+          buttons: [[{ text: "Site", url: "https://e.com" }], [{ text: "Run ping", id: "!ping" }]]
+        },
+        "whatsapp"
+      )
+    );
+    assert.deepEqual(mixed, {
+      interactive: {
+        body: "Unified buttons\nSite: https://e.com",
+        nativeFlow: { buttons: [{ type: "quick_reply", id: "!ping", text: "Run ping" }] }
+      }
+    });
 
     const mediaButtons = buildWhatsAppContent(
       normalizeContent(
@@ -265,7 +373,13 @@ describe("WhatsApp content builder", () => {
         "whatsapp"
       )
     );
-    assert.equal(mediaButtons.caption, "cap\nOpen");
+    assert.deepEqual(mediaButtons, {
+      interactive: {
+        body: "cap",
+        header: { image: { url: "https://e.com/a.png" } },
+        nativeFlow: { buttons: [{ type: "quick_reply", id: "Open", text: "Open" }] }
+      }
+    });
   });
 });
 

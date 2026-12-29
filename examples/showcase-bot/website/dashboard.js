@@ -497,11 +497,30 @@ class ShowcaseManager {
         try {
           const out = await adapter.syncCommands(commands, {});
           const count = out && typeof out.count === "number" ? out.count : commands.length;
-          results.push({ sessionId: session.sessionId, platform, ok: true, count });
-          this._log("info", `Synced ${count} commands to ${session.sessionId}`, {
+          const warning = out && typeof out.warning === "string" ? out.warning : "";
+          results.push({
+            sessionId: session.sessionId,
             platform,
-            sessionId: session.sessionId
+            ok: true,
+            count,
+            ...(warning ? { warning } : {})
           });
+          this._log(
+            "info",
+            `Synced ${count} commands to ${session.sessionId}${
+              out && out.scope === "guild" && out.guilds ? ` (${out.guilds} server${out.guilds === 1 ? "" : "s"})` : ""
+            }`,
+            {
+              platform,
+              sessionId: session.sessionId
+            }
+          );
+          if (warning) {
+            this._log("warn", `Command sync note for ${session.sessionId}: ${truncate(warning, 200)}`, {
+              platform,
+              sessionId: session.sessionId
+            });
+          }
         } catch (error) {
           const message = truncate((error && error.message) || String(error), 200);
           results.push({ sessionId: session.sessionId, platform, ok: false, error: message });

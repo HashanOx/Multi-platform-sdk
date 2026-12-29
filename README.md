@@ -70,7 +70,7 @@ Forked from *kutashiakanocanzy*
 | Media | `ffmpeg` + `ffprobe` in PATH (sticker, PTT, video, voice) |
 | WhatsApp | 1x QR scan (or pairing code), session auto-persist |
 | Telegram | Token from [@BotFather](https://t.me/BotFather), needs `grammy` |
-| Discord | Token from [Developer Portal](https://discord.com/developers), needs `discord.js`, intent `Guilds` minimum |
+| Discord | Token from [Developer Portal](https://discord.com/developers), needs `discord.js`, intent `Guilds` minimum; invite with `bot` + `applications.commands` for `/` slash commands |
 | Optional DB | `better-sqlite3`, `ioredis`, `mysql2`, `pg`, or `mongodb` (peer deps, install only what you use) |
 
 ## Install
@@ -576,8 +576,8 @@ await ctx.reply({
 | `markdown` | string | GitHub-style markdown, formatted per platform (`parseMode` overrides Telegram) |
 | `caption` | string | Media caption (falls back to text/markdown) |
 | `image` / `video` / `document` / `audio` / `sticker` | URL string, `Buffer`, `{ url }`, `{ path }`, `{ buffer, filename }` | First media field wins |
-| `buttons` | `ContentButton[]` or `ContentButton[][]` | `{ text, id?, url?, style? }` — Telegram inline keyboards, Discord components, WhatsApp reply buttons |
-| `poll` | `{ question, options, multiple?, anonymous? }` | Native poll on Telegram + WhatsApp; formatted text on Discord |
+| `buttons` | `ContentButton[]` or `ContentButton[][]` | `{ text, id?, url?, style? }` — Telegram inline keyboards, Discord components, WhatsApp native quick-reply / CTA buttons |
+| `poll` | `{ question, options, multiple?, anonymous?, duration? }` | Native poll on Telegram, WhatsApp and Discord (Discord `duration` is in hours, default 24, max 768) |
 | `embed` | `UnifiedEmbed \| UnifiedEmbed[]` | Native Discord embeds; formatted text fallback on Telegram/WhatsApp |
 | `replyTo` | message id / `true` | Quote the message |
 | `silent` | boolean | Suppress notification (Telegram `disable_notification`, Discord `SUPPRESS_NOTIFICATIONS`) |
@@ -585,8 +585,8 @@ await ctx.reply({
 Rendering details per platform:
 
 - **Telegram** — `sendPhoto` / `sendVideo` / `sendDocument` / `sendAudio` / `sendSticker` / `sendPoll`, inline keyboard from `buttons` (`callback_data` = button `id` or text, `url` for links), captions + `parse_mode: "MarkdownV2"` when `markdown` is used.
-- **Discord** — `embed` becomes native embeds (title/description/fields/color/image/thumbnail/footer/author/timestamp), image URLs become embeds, buffers/`{ path }` become attachments, `buttons` become action rows (link buttons = style 5), poll renders as a formatted list; works in gateway, REST (webhook) and interaction replies.
-- **WhatsApp** — media message (`image`/`video`/`document`/`audio`/`sticker` + `caption`), native `poll`, or text + reply `buttons` (up to 3; with media, button labels are appended to the caption).
+- **Discord** — `embed` becomes native embeds (title/description/fields/color/image/thumbnail/footer/author/timestamp), image URLs become embeds, buffers/`{ path }` become attachments, `buttons` become action rows (link buttons = style 5), poll becomes a native Discord poll (question, up to 10 answers, `allow_multiselect`, `duration` in hours; longer answer text is trimmed to Discord's 55-character limit); works in gateway, REST (webhook) and interaction replies.
+- **WhatsApp** — media message (`image`/`video`/`document`/`audio`/`sticker` + `caption`), native `poll`, native `list` for `selects`, or an interactive `buttons` message: quick-reply buttons (up to 10; button `id` is sent as the tap callback) and URL buttons (up to 3 CTA links; when a message mixes both, links are placed in the body text so the quick replies stay clickable). Select options become list rows; extra quick-reply buttons become an `Actions` row section, and URL buttons are added to the body text. With media, button labels are appended to the caption.
 
 Pure builders are exported for custom pipelines: `normalizeContent`, `unifiedText`,
 `buildTelegramContent`, `buildDiscordContent`, `buildWhatsAppContent`,
@@ -640,7 +640,7 @@ Platform behavior:
 
 - **Telegram** — `selects` become inline option rows using callback data (`__s:<selectId>:<value>`); `callback_query` updates emit `interaction` events and auto-answer the callback. `i.reply`, `i.edit`, and `i.delete` work on the callback message.
 - **Discord** — `selects` become native string-select components (`type: 3`); buttons/selects and modal submits emit `interaction` events in gateway and webhook modes (modal submit payloads are interaction type `5`).
-- **WhatsApp** — button/list replies (`tapId`) emit `interaction` events; when `selects` are present (without media/poll), `sendContent()` uses the native WhatsApp list/interactive sender, with row ids encoded the same way. Media/fallback content renders options as text.
+- **WhatsApp** — button/list replies (`tapId`) emit `interaction` events; when `selects` are present (without media/poll), `sendContent()` sends a native WhatsApp list message (the only select UI supported on WhatsApp Web and iPhone), with row ids encoded the same way. Media/fallback content renders options as text.
 
 Interaction object fields: `kind` (`"button" | "select" | "submit"`), `id`,
 `value`, `values`, `fields`, `messageId`, `chat`, `sender`, `platform`,
@@ -890,6 +890,7 @@ const results = await bot.syncCommands()
 await bot.syncCommands({
   platforms: ["discord"],
   guildIds: ["123456789012345678"],   // guild commands instead of global
+  autoGuildSync: true,                // default true: per-server commands for instant `/` updates
   applicationId: "1234567890",        // needed in Discord webhook mode
   includeOwnerOnly: false,            // default false
   includeHidden: false                // default false
@@ -901,6 +902,17 @@ await bot.syncCommands({
   (max 100, descriptions ≤100).
 - Commands hidden with `hidden: true`, owner-only commands (unless
   `includeOwnerOnly: true`) and commands restricted to other platforms are skipped.
+- **Discord instant `/` visibility:** by default (`autoGuildSync: true`), when no
+  `guildIds` are given and the bot is in 25 or fewer servers, the adapter
+  registers the commands per server and clears the global command list. Guild
+  commands update in Discord's `/` picker immediately, whereas global commands
+  can take up to an hour to propagate (and having both global and guild commands
+  with the same name shows duplicates). Servers the bot joins later get the
+  commands automatically on the gateway. Set `autoGuildSync: false` to force
+  global registration, or pass `guildIds` to target specific servers only.
+  Invite the bot with the **`applications.commands`** scope (plus `bot`);
+  without it, Discord cannot show slash commands in that server and per-server
+  registration falls back to global with a warning.
 - On Discord, the adapter now also handles **gateway** slash commands and
   message components (`interactionCreate`) the same way as webhook
   interactions: they become normalized messages with a pre-parsed `command`,

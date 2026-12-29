@@ -70,24 +70,19 @@ describe("buttons extras", () => {
 
   it("sends overflow params", async () => {
     let sent = null;
-    const fakeHelper = {
-      sendInteractiveMessage: async (sock, chat, content) => {
+    const sock = {
+      sendMessage: async (chat, content) => {
         sent = content;
         return { key: { id: "M" } };
       }
     };
     const b = sdk.buttons.buttons().setBody("Hi").addReply("a", "A").addReply("c", "C").setButtonLimit(1);
-    const helperPath = require.resolve("baileys_helper");
-    const orig = require.cache[helperPath]?.exports;
-    require.cache[helperPath] = { exports: fakeHelper };
-    try {
-      await b.sendWhatsApp({ relayMessage: async () => ({}) }, "c@s.whatsapp.net");
-    } finally {
-      if (orig) require.cache[helperPath] = { exports: orig };
-      else delete require.cache[helperPath];
-    }
-    assert.ok(sent && sent.interactiveMessage);
-    assert.equal(sent.interactiveMessage.body.text, "Hi");
+    await b.sendWhatsApp(sock, "c@s.whatsapp.net");
+    assert.ok(sent && sent.interactive);
+    assert.equal(sent.interactive.body, "Hi");
+    assert.equal(sent.interactive.nativeFlow.buttons.length, 2);
+    assert.equal(sent.interactive.nativeFlow.buttons[0].type, "quick_reply");
+    assert.match(sent.interactive.nativeFlow.messageParamsJson, /in_thread_buttons_limit/);
   });
 });
 

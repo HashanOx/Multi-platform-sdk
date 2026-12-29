@@ -198,4 +198,112 @@ describe("adapter syncCommands payloads", () => {
     await assert.rejects(() => adapter.syncCommands([{ name: "ping", description: "p" }]), /applicationId/);
     await adapter.destroy();
   });
+
+  it("Discord adapter auto-registers commands per guild and clears global commands", async () => {
+    const adapter = new DiscordAdapter("discord:auto", "auto", {
+      token: "fake-token",
+      mode: "webhook",
+      applicationId: "app-123",
+      webhook: { publicKey: "00".repeat(32) }
+    });
+    await adapter.initialize();
+    const calls = [];
+    adapter.rest = {
+      get: async (route) => {
+        calls.push(["get", route]);
+        return [{ id: "g1" }, { id: "g2" }];
+      },
+      put: async (route, opts) => {
+        calls.push(["put", route, opts]);
+        return {};
+      }
+    };
+    const res = await adapter.syncCommands([{ name: "Ping", description: "Ping" }]);
+    assert.deepEqual(res, { count: 1, scope: "guild", guilds: 2 });
+    assert.equal(String(calls[0][1]), "/users/@me/guilds");
+    const puts = calls.filter((c) => c[0] === "put");
+    assert.equal(puts.length, 3);
+    assert.match(String(puts[0][1]), /\/applications\/app-123\/guilds\/g1\/commands$/);
+    assert.match(String(puts[1][1]), /\/applications\/app-123\/guilds\/g2\/commands$/);
+    assert.match(String(puts[2][1]), /\/applications\/app-123\/commands$/);
+    assert.deepEqual(puts[2][2].body, []);
+    assert.equal(puts[0][2].body[0].name, "ping");
+    await adapter.destroy();
+  });
+
+  it("Discord adapter can force global sync or fall back when guild registration fails", async () => {
+    const adapter = new DiscordAdapter("discord:fallback", "fallback", {
+      token: "fake-token",
+      mode: "webhook",
+      applicationId: "app-123",
+      webhook: { publicKey: "00".repeat(32) }
+    });
+    await adapter.initialize();
+    const calls = [];
+    let failGuild = false;
+    adapter.rest = {
+      get: async () => [{ id: "g1" }],
+      put: async (route, opts) => {
+        calls.push(["put", route, opts]);
+        if (failGuild && String(route).includes("/guilds/")) throw new Error("Missing Access");
+        return {};
+      }
+    };
+    const forced = await adapter.syncCommands([{ name: "Ping", description: "Ping" }], {
+      autoGuildSync: false
+    });
+    assert.deepEqual(forced, { count: 1, scope: "global", guilds: 0 });
+    assert.equal(calls.length, 1);
+    assert.match(String(calls[0][1]), /\/applications\/app-123\/commands$/);
+
+    calls.length = 0;
+    failGuild = true;
+    const fallback = await adapter.syncCommands([{ name: "Ping", description: "Ping" }]);
+    assert.equal(fallback.scope, "global");
+    assert.equal(fallback.guilds, 0);
+    assert.match(String(fallback.warning), /applications\.commands/);
+    assert.equal(calls.length, 2);
+    assert.match(String(calls[0][1]), /\/guilds\/g1\/commands$/);
+    assert.match(String(calls[1][1]), /\/applications\/app-123\/commands$/);
+    assert.equal(calls[1][2].body[0].name, "ping");
+
+    // More than the auto-guild limit falls back to global registration.
+    calls.length = 0;
+    failGuild = false;
+    adapter.rest.get = async () => Array.from({ length: 26 }, (_, i) => ({ id: `g${i}` }));
+    const large = await adapter.syncCommands([{ name: "Ping", description: "Ping" }]);
+    assert.deepEqual(large, { count: 1, scope: "global", guilds: 0 });
+    assert.equal(calls.length, 1);
+    assert.match(String(calls[0][1]), /\/applications\/app-123\/commands$/);
+    await adapter.destroy();
+  });
+
+  it("Discord gateway syncs commands to newly joined guilds", async () => {
+    const adapter = new DiscordAdapter("discord:gw-sync", "gw-sync", {
+      token: "fake-token",
+      applicationId: "app-gw"
+    });
+    await adapter.initialize();
+    const client = adapter.clientInstance;
+    client.guilds.cache.set("g1", { id: "g1" });
+    const calls = [];
+    adapter.rest = {
+      put: async (route, opts) => {
+        calls.push(["put", route, opts]);
+        return {};
+      }
+    };
+    const res = await adapter.syncCommands([{ name: "Ping", description: "Ping" }]);
+    assert.deepEqual(res, { count: 1, scope: "guild", guilds: 1 });
+    assert.match(String(calls[0][1]), /\/applications\/app-gw\/guilds\/g1\/commands$/);
+    assert.match(String(calls[1][1]), /\/applications\/app-gw\/commands$/);
+
+    calls.length = 0;
+    client.emit("guildCreate", { id: "g2" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(calls.length, 1);
+    assert.match(String(calls[0][1]), /\/applications\/app-gw\/guilds\/g2\/commands$/);
+    assert.equal(calls[0][2].body[0].name, "ping");
+    await adapter.destroy();
+  });
 });

@@ -222,49 +222,71 @@ describe("WhatsApp senders", () => {
     assert.equal(WA.normInteractive({}).name, "quick_reply");
   });
 
-  it("sends buttons through baileys_helper when available and relayMessage otherwise", async () => {
+  it("sends native interactive and list button payloads through sendMessage", async () => {
     const sock = makeSock();
-    stubBaileys({}, { sendInteractiveMessage: async () => ({ key: { id: "helper-1" } }) });
-    const viaHelper = await WA.buttons(sock, "c", "Choose", [WA.quick("a", "A")], "footer", {
-      key: { id: "q" }
-    });
-    assert.equal(viaHelper.key.id, "helper-1");
-
-    stubBaileys();
     const sent = await WA.buttons(
       sock,
       "c",
       "Choose",
       Array.from({ length: 12 }, (_, i) => WA.quick("b" + i, "B" + i)),
       "footer",
-      { key: { id: "q", remoteJid: "chat-x" }, message: { x: 1 } }
+      { key: { id: "q" } }
     );
-    assert.equal(sent.key.id, "r1");
-    const payload = sock.calls.at(-1)[2].interactiveMessage;
-    assert.equal(payload.nativeFlowMessage.buttons.length, 10);
-    assert.deepEqual(payload.footer, { text: "footer" });
-    assert.equal(payload.contextInfo.stanzaId, "q");
-    assert.equal(payload.contextInfo.participant, "chat-x");
-    assert.deepEqual(payload.contextInfo.quotedMessage, { x: 1 });
+    assert.equal(sent.key.id, "s1");
+    const call = sock.calls.at(-1);
+    assert.equal(call[0], "sendMessage");
+    assert.equal(call[1], "c");
+    assert.equal(call[2].interactive.body, "Choose");
+    assert.equal(call[2].interactive.footer, "footer");
+    assert.equal(call[2].interactive.nativeFlow.buttons.length, 10);
+    assert.deepEqual(call[2].interactive.nativeFlow.buttons[0], {
+      type: "quick_reply",
+      id: "b0",
+      text: "B0"
+    });
+    assert.deepEqual(call[3], { quoted: { key: { id: "q" } } });
 
     await assert.rejects(WA.buttons(sock, "c", "none", []), /at least 1 button/);
 
-    // Media header via upload + prepareWAMessageMedia
+    // List message for selects/rows (the only select UI WhatsApp shows everywhere).
+    await WA.buttons(sock, "c", "Pick", [
+      WA.quick("confirm", "Confirm"),
+      WA.section("Colours", [["red", "Red", "Warm"]])
+    ]);
+    const listCall = sock.calls.at(-1);
+    assert.equal(listCall[0], "sendMessage");
+    assert.equal(listCall[2].list.body, "Pick");
+    assert.equal(listCall[2].list.buttonText, "Choose an option");
+    assert.equal(listCall[2].list.sections[0].title, "Colours");
+    assert.deepEqual(listCall[2].list.sections[0].rows[0], {
+      id: "red",
+      title: "Red",
+      description: "Warm"
+    });
+    assert.deepEqual(listCall[2].list.sections[1].rows[0], { id: "confirm", title: "Confirm" });
+
+    // Mixed quick + CTA keeps quick replies native and puts links in the body.
+    await WA.buttons(sock, "c", "Links", [WA.quick("a", "A"), WA.url("https://x.test", "Docs")]);
+    const mixed = sock.calls.at(-1)[2].interactive;
+    assert.match(mixed.body, /Links\nDocs: https:\/\/x\.test/);
+    assert.deepEqual(mixed.nativeFlow.buttons, [{ type: "quick_reply", id: "a", text: "A" }]);
+
+    // Media headers are passed to Baileys as interactive header options.
     await WA.buttons(sock, "c", "pic", [WA.quick("a", "A")], undefined, undefined, {
       image: Buffer.from("img"),
       title: "Title"
     });
-    const mediaHeader = sock.calls.at(-1)[2].interactiveMessage.header;
-    assert.equal(mediaHeader.hasMediaAttachment, true);
+    const mediaHeader = sock.calls.at(-1)[2].interactive.header;
     assert.equal(mediaHeader.title, "Title");
-    assert.equal(mediaHeader.imageMessage.toString(), "img");
+    assert.equal(mediaHeader.image.toString(), "img");
 
-    // Location header needs no upload
     await WA.buttons(sock, "c", "loc", [WA.quick("a", "A")], undefined, undefined, {
       location: { lat: 1.5, lng: 2.5 },
       title: "Where"
     });
-    assert.equal(sock.calls.at(-1)[2].interactiveMessage.header.locationMessage.degreesLatitude, 1.5);
+    const locHeader = sock.calls.at(-1)[2].interactive.header;
+    assert.equal(locHeader.location.degreesLatitude, 1.5);
+    assert.equal(locHeader.location.degreesLongitude, 2.5);
 
     await assert.rejects(
       WA.buttons(sock, "c", "bad", [WA.quick("a", "A")], undefined, undefined, { title: "x" }),
@@ -272,7 +294,7 @@ describe("WhatsApp senders", () => {
     );
 
     await WA.flow(sock, "c", "flow", [WA.quick("f", "F")]);
-    assert.ok(sock.calls.at(-1)[2].interactiveMessage);
+    assert.ok(sock.calls.at(-1)[2].interactive.nativeFlow.buttons.length);
 
     await WA.sendIAMessage(sock, "c", [WA.quick("v", "V")], undefined, {
       content: "watch",
@@ -280,12 +302,14 @@ describe("WhatsApp senders", () => {
       media: { filename: "clip.mp4" },
       gif: true
     });
-    assert.ok(sock.calls.at(-1)[2].interactiveMessage.header.videoMessage);
+    assert.equal(sock.calls.at(-1)[2].interactive.header.video.filename, "clip.mp4");
     await WA.sendIAMessage(sock, "c", [WA.quick("i", "I")], undefined, {
       content: "look",
       media: "https://cdn.test/pic.png"
     });
-    assert.ok(sock.calls.at(-1)[2].interactiveMessage.header.imageMessage);
+    assert.deepEqual(sock.calls.at(-1)[2].interactive.header.image, {
+      url: "https://cdn.test/pic.png"
+    });
   });
 });
 
