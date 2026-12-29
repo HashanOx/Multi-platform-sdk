@@ -207,6 +207,25 @@ describe("Discord content builder", () => {
     assert.equal(buffer.files.length, 1);
     assert.equal(buffer.files[0].name, "pic.png");
     assert.ok(Buffer.isBuffer(buffer.files[0].attachment));
+    assert.deepEqual(buffer.embeds, [{ image: { url: "attachment://pic.png" } }]);
+
+    const png = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      Buffer.from("qr-data")
+    ]);
+    const rawBuffer = buildDiscordContent(normalizeContent({ image: png, caption: "QR code" }, "discord"));
+    assert.equal(rawBuffer.files.length, 1);
+    assert.equal(rawBuffer.files[0].name, "image.png");
+    assert.deepEqual(rawBuffer.embeds, [{ image: { url: "attachment://image.png" } }]);
+
+    const jpegBuffer = buildDiscordContent(
+      normalizeContent(
+        { image: { buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0]), filename: "my photo" }, caption: "photo" },
+        "discord"
+      )
+    );
+    assert.equal(jpegBuffer.files[0].name, "my_photo.jpg");
+    assert.deepEqual(jpegBuffer.embeds, [{ image: { url: "attachment://my_photo.jpg" } }]);
 
     const video = buildDiscordContent(
       normalizeContent({ video: "https://e.com/v.mp4", caption: "watch" }, "discord")

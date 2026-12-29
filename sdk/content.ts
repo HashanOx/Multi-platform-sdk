@@ -8,7 +8,7 @@ import type { MarkdownFormat } from "./format.js";
  * adapter renders it with that platform's native features:
  *
  * - Telegram: sendPhoto/sendVideo/sendDocument/sendAudio/sendSticker/sendPoll + inline keyboards
- * - Discord: embeds (image URLs), attachments (buffers), components/buttons
+ * - Discord: embeds (image URLs), inline image attachment embeds, attachments (buffers), components/buttons
  * - WhatsApp: media messages, native polls, reply buttons
  */
 
@@ -618,6 +618,49 @@ export interface DiscordPayload {
   flags?: number;
 }
 
+const DISCORD_MEDIA_EXTENSIONS: Record<MediaKind, string> = {
+  image: ".png",
+  video: ".mp4",
+  document: ".bin",
+  audio: ".mp3",
+  sticker: ".png"
+};
+
+function bufferImageExtension(buffer: Buffer): string | null {
+  if (
+    buffer.length >= 8 &&
+    buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  ) {
+    return ".png";
+  }
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return ".jpg";
+  if (buffer.length >= 6 && buffer.subarray(0, 4).toString("ascii") === "GIF8") return ".gif";
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buffer.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return ".webp";
+  }
+  if (buffer.length >= 2 && buffer[0] === 0x42 && buffer[1] === 0x4d) return ".bmp";
+  return null;
+}
+
+function discordFilename(name: string | undefined, kind: MediaKind, buffer?: Buffer): string {
+  const base = String(name || "")
+    .split(/[\\/]/)
+    .pop()!
+    .trim()
+    .replace(/\s+/g, "_")
+    .replace(/[^A-Za-z0-9._-]/g, "_");
+  let clean = base && base !== "file" && base !== kind ? base : kind;
+  if (!/\.[A-Za-z0-9]{2,5}$/.test(clean)) {
+    const sniffed = (kind === "image" || kind === "sticker") && buffer ? bufferImageExtension(buffer) : null;
+    clean += sniffed || DISCORD_MEDIA_EXTENSIONS[kind];
+  }
+  return clean.slice(0, 120);
+}
+
 export function buildDiscordContent(c: NormalizedContent): DiscordPayload {
   const payload: DiscordPayload = {};
   let content = c.media ? c.caption : c.text;
@@ -627,7 +670,13 @@ export function buildDiscordContent(c: NormalizedContent): DiscordPayload {
   if (c.media) {
     const resolved = resolveMediaBuffer(c.media.source);
     if (resolved.buffer) {
-      files.push({ attachment: resolved.buffer, name: resolved.filename });
+      const filename = discordFilename(resolved.filename, c.media.kind, resolved.buffer);
+      files.push({ attachment: resolved.buffer, name: filename });
+      if (c.media.kind === "image" || c.media.kind === "sticker") {
+        // Reference the uploaded buffer from an embed so Discord renders it
+        // inline as an image instead of showing a downloadable attachment.
+        embeds.push({ image: { url: "attachment://" + filename } });
+      }
     } else if (resolved.url) {
       if (c.media.kind === "image") {
         embeds.push({ image: { url: resolved.url } });
