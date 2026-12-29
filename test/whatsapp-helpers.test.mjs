@@ -158,6 +158,12 @@ describe("WhatsApp senders", () => {
     await WA.file(sock, "c", Buffer.from("audio"), "song.mp3");
     assert.equal(sock.calls.at(-1)[2].audio.toString(), "audio");
     assert.equal(sock.calls.at(-1)[2].mimetype, "audio/mpeg");
+    await WA.file(sock, "c", "https://cdn.test/download", "song.mp3");
+    assert.deepEqual(sock.calls.at(-1)[2].audio, { url: "https://cdn.test/download" });
+    assert.equal(sock.calls.at(-1)[2].mimetype, "audio/mpeg");
+    assert.equal(sock.calls.at(-1)[2].audio.mimetype, undefined);
+    await WA.file(sock, "c", "https://cdn.test/download", "clip.mp4");
+    assert.deepEqual(sock.calls.at(-1)[2].video, { url: "https://cdn.test/download" });
     await WA.file(sock, "c", Buffer.from("doc"), "notes.txt", "cap");
     assert.equal(sock.calls.at(-1)[2].fileName, "notes.txt");
     await WA.file(sock, "c", "https://cdn.test/clip.mp4");

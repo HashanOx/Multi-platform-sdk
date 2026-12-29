@@ -21,7 +21,7 @@ Forked from *kutashiakanocanzy*
 
 </div>
 
-> **v2.1 — modern root with v1 parity, legacy and tools subpaths.** `@hashanox/sdk`
+> **v2.2 — modern root with v1 parity, legacy and tools subpaths.** `@hashanox/sdk`
 > exports the modern `createBot`/`SessionManager` API plus modern equivalents for
 > v1 features (command options/gates/`defineCommand`, plugin-file loading, media
 > download, embeds, WhatsApp/Telegram/Discord helper methods, utility namespaces
@@ -1438,9 +1438,9 @@ await m.reply('Hello!')
 Events: `connected`, `playing`, `idle`, `stopped`, `error`, `ended`.
 
 ```javascript
-const { DiscordVoice } = require('@hashanox/sdk/tools')
+const { discordVoice } = require('@hashanox/sdk/tools')
 
-const vc = new DiscordVoice()
+const vc = new discordVoice.DiscordVoice()
 vc.join({ channelId, guildId, adapterCreator: interaction.guild.voiceAdapterCreator })
 vc.play('https://example.com/song.mp3')
 vc.on('idle', () => vc.leave())
@@ -2371,7 +2371,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full guide. Quick reference:
 | `npm run lint` / `npm run lint:fix` | ESLint over `sdk/`, `lib/`, `legacy/`, `tools/`, `test/`, `bin/` |
 | `npm run format` / `npm run format:check` | Prettier for maintained sources (`sdk/`, `lib/`, `legacy/`, `tools/`, `test/`, `bin/`) |
 | `npm test` | Build + all tests (`node --test`) |
-| `npm run test:coverage` | Tests + coverage gate for `dist/cjs/sdk` including platform helpers and tools (lines ≥ 80%, functions ≥ 78%, branches ≥ 68%) |
+| `npm run test:coverage` | Tests + coverage gate for `dist/cjs/sdk` and `dist/cjs/lib` (lines ≥ 80%, functions ≥ 78%, branches ≥ 68%) |
 | `npm run verify` | lint + format check + typecheck + coverage — what CI runs |
 
 CI ([`.github/workflows/ci.yml`](./.github/workflows/ci.yml)) runs lint, format

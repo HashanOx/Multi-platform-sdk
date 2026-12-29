@@ -204,9 +204,9 @@ describe("discord poll helper", () => {
     const p = dc.poll("Best?", ["A", "B"], { duration: 12, multiselect: true });
     assert.equal(p.question.text, "Best?");
     assert.equal(p.answers.length, 2);
-    assert.equal(p.answers[0].poll_media.text, "A");
+    assert.equal(p.answers[0].text, "A");
     assert.equal(p.duration, 12);
-    assert.equal(p.allow_multiselect, true);
+    assert.equal(p.allowMultiselect, true);
   });
 });
 

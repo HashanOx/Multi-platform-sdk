@@ -331,12 +331,14 @@ describe("discord helpers", () => {
     const p1 = Discord.poll("Question?", ["A", "B"], { multiselect: true, duration: 60 });
     assert.equal(p1.question.text, "Question?");
     assert.equal(p1.answers.length, 2);
-    assert.equal(p1.answers[0].answer_id, 1);
-    assert.equal(p1.allow_multiselect, true);
+    assert.deepEqual(p1.answers[0], { text: "A" });
+    assert.equal(p1.allowMultiselect, true);
+    assert.equal(p1.allow_multiselect, undefined);
     assert.equal(p1.duration, 60);
-    const p2 = Discord.poll({ text: "Q" }, [{ answer_id: 9, text: "T" }], { layoutType: 2 });
-    assert.equal(p2.answers[0].answer_id, 9);
-    assert.equal(p2.layout_type, 2);
+    const p2 = Discord.poll({ text: "Q" }, [{ emoji: "👍", poll_media: { text: "T" } }], { layoutType: 2 });
+    assert.deepEqual(p2.answers[0], { text: "T", emoji: "👍" });
+    assert.equal(p2.layoutType, 2);
+    assert.equal(p2.layout_type, undefined);
     assert.throws(() => Discord.poll("", ["A"]), /question is required/);
     assert.throws(() => Discord.poll("Q", []), /at least one answer/);
 

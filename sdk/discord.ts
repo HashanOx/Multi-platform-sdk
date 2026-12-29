@@ -191,28 +191,35 @@ export async function followUp(target: any, content: unknown): Promise<unknown> 
 }
 
 export function poll(question: any, answers: any, opts: any = {}): any {
-  // discord.js v14 takes a plain PollData object in `message.reply({ poll })`.
+  // discord.js v14 takes a PollData object in `message.reply({ poll })`:
+  // answers are `{ text, emoji? }`, flags use camelCase (`allowMultiselect`).
   const q =
     typeof question === "string"
       ? { text: question }
       : { ...(question || {}), text: String((question && question.text) || "") };
   const list = (Array.isArray(answers) ? answers : [answers])
     .filter((a: any) => a !== undefined && a !== null)
-    .map((a: any) => (typeof a === "string" ? { text: a } : { ...a, text: String(a.text ?? "") }))
-    .map((a: any, i: number) => ({
-      answer_id: a.answer_id ?? i + 1,
-      poll_media: a.poll_media || { text: a.text }
-    }));
+    .map((a: any) => {
+      if (typeof a === "string") return { text: a };
+      const text = a.text ?? a.poll_media?.text ?? "";
+      const emoji = a.emoji ?? a.poll_media?.emoji;
+      return { text: String(text), ...(emoji !== undefined ? { emoji } : {}) };
+    });
   if (!q.text) throw new Error("Poll question is required.");
   if (list.length < 1) throw new Error("Poll needs at least one answer.");
-  const multi = opts.multiselect !== undefined ? opts.multiselect : opts.multi;
+  const multi =
+    opts.multiselect !== undefined
+      ? opts.multiselect
+      : opts.multi !== undefined
+        ? opts.multi
+        : opts.allowMultiselect;
   const data: Record<string, unknown> = {
     question: { text: q.text },
     answers: list,
     duration: Number(opts.duration) > 0 ? Number(opts.duration) : 24,
-    allow_multiselect: !!multi,
-    layout_type: opts.layoutType !== undefined ? opts.layoutType : 1
+    allowMultiselect: !!multi
   };
+  if (opts.layoutType !== undefined) data.layoutType = opts.layoutType;
   return data;
 }
 

@@ -196,6 +196,7 @@ describe("Telegram adapter fixtures", () => {
 
     await msg.reply("plain reply");
     await msg.reply({ text: "unified reply" });
+    await msg.reply({ text: "unified true", replyTo: true });
     await msg.send("direct");
     await msg.edit("edited");
     await msg.edit("edited by id", "77");
@@ -214,6 +215,24 @@ describe("Telegram adapter fixtures", () => {
 
     assert.ok(
       apiCalls.some((c) => c[0] === "sendMessage" && String(c[1]) === "42" && c[2] === "plain reply")
+    );
+    assert.ok(
+      apiCalls.some(
+        (c) =>
+          c[0] === "sendMessage" &&
+          String(c[1]) === "42" &&
+          c[2] === "unified reply" &&
+          c[3]?.reply_parameters?.message_id === 50
+      )
+    );
+    assert.ok(
+      apiCalls.some(
+        (c) =>
+          c[0] === "sendMessage" &&
+          String(c[1]) === "42" &&
+          c[2] === "unified true" &&
+          c[3]?.reply_parameters?.message_id === 50
+      )
     );
     assert.ok(apiCalls.some((c) => c[0] === "edit" && c[1] === "42" && c[3] === "edited"));
     assert.ok(apiCalls.some((c) => c[0] === "edit" && c[2] === 77));
@@ -452,6 +471,14 @@ describe("Discord adapter fixtures", () => {
     await slashMsg.typing();
     await slashMsg.read();
     await slashMsg.forward("elsewhere");
+    await slashMsg.send({ text: "quoted followup", replyTo: "orig-9" });
+
+    const quotedCall = fetchCalls.find(
+      (c) => c.opts.method === "POST" && JSON.parse(c.opts.body).content === "quoted followup"
+    );
+    assert.ok(quotedCall, "followup should be posted");
+    assert.deepEqual(JSON.parse(quotedCall.opts.body).message_reference, { message_id: "orig-9" });
+    assert.equal(JSON.parse(quotedCall.opts.body).reply, undefined);
 
     assert.match(fetchCalls[0].url, /\/webhooks\/app1\/tok\/messages\/@original$/);
     assert.equal(fetchCalls[0].opts.method, "PATCH");
@@ -607,8 +634,10 @@ describe("Discord adapter fixtures", () => {
 
     await msg.reply("plain");
     await msg.reply({ text: "unified" });
+    await msg.reply({ text: "unified true", replyTo: true });
     await msg.send("direct");
     await msg.send({ text: "unified send", replyTo: "m0" });
+    await msg.send({ text: "unified true send", replyTo: true });
     await msg.edit("last edited");
     await msg.edit("by id", "m1");
     await msg.react("🔥");
@@ -620,6 +649,30 @@ describe("Discord adapter fixtures", () => {
 
     assert.ok(msgCalls.some((c) => c[0] === "reply" && c[1].content === "plain"));
     assert.ok(msgCalls.some((c) => c[0] === "reply" && c[1].content === "unified"));
+    assert.ok(
+      msgCalls.some(
+        (c) => c[0] === "reply" && c[1].content === "unified" && c[1].reply?.messageReference === "m1"
+      )
+    );
+    assert.ok(
+      msgCalls.some(
+        (c) => c[0] === "reply" && c[1].content === "unified true" && c[1].reply?.messageReference === "m1"
+      )
+    );
+    assert.ok(
+      msgCalls.some(
+        (c) =>
+          c[0] === "channel.send" && c[1].content === "unified send" && c[1].reply?.messageReference === "m0"
+      )
+    );
+    assert.ok(
+      msgCalls.some(
+        (c) =>
+          c[0] === "channel.send" &&
+          c[1].content === "unified true send" &&
+          c[1].reply?.messageReference === "m1"
+      )
+    );
     assert.ok(
       msgCalls.some(
         (c) => c[0] === "channel.send" && (c[1].content === "direct" || c[1].content === "unified send")
@@ -841,8 +894,10 @@ describe("WhatsApp adapter fixtures", () => {
 
     await msg.reply("plain reply");
     await msg.reply({ text: "unified reply" });
+    await msg.reply({ text: "unified true", replyTo: true });
     await msg.send("direct");
     await msg.send({ text: "unified send", replyTo: "q" });
+    await msg.send({ text: "unified true send", replyTo: true });
     await msg.edit("edited");
     await msg.edit("edited by id", "M2");
     await msg.edit("edited obj", { messageId: "M3" });
@@ -856,6 +911,22 @@ describe("WhatsApp adapter fixtures", () => {
     assert.equal(downloaded.filename, "x.png");
 
     assert.ok(connCalls.some((c) => c[0] === "send" && c[2] === "plain reply"));
+    assert.ok(
+      connCalls.some(
+        (c) => c[0] === "send" && c[2].text === "unified reply" && c[3]?.quoted?.key?.id === "M1"
+      )
+    );
+    assert.ok(
+      connCalls.some((c) => c[0] === "send" && c[2].text === "unified true" && c[3]?.quoted?.key?.id === "M1")
+    );
+    assert.ok(
+      connCalls.some((c) => c[0] === "send" && c[2].text === "unified send" && c[3]?.quoted?.key?.id === "q")
+    );
+    assert.ok(
+      connCalls.some(
+        (c) => c[0] === "send" && c[2].text === "unified true send" && c[3]?.quoted?.key?.id === "M1"
+      )
+    );
     assert.ok(connCalls.some((c) => c[0] === "send" && c[2].text === "edited"));
     assert.ok(connCalls.some((c) => c[0] === "send" && c[2].edit?.id === "M2"));
     assert.ok(connCalls.some((c) => c[0] === "send" && c[2].edit?.id === "M3"));

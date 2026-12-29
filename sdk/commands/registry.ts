@@ -45,7 +45,7 @@ export class CommandRegistry extends EventEmitter {
     this.admins = opts.admins || [];
     this.premium = opts.premium || [];
     this.isRegistered = opts.isRegistered;
-    this.cooldowns = new Cooldown(5000);
+    this.cooldowns = new Cooldown(5000, opts.cooldowns);
   }
 
   setPrefix(prefix: string): void {
@@ -129,11 +129,13 @@ export class CommandRegistry extends EventEmitter {
   registerCategory(cat: CommandCategory): void {
     if (!cat || !cat.category || !Array.isArray(cat.commands)) return;
     const existing = this.categories.get(cat.category);
-    if (existing) existing.description = cat.description || existing.description;
+    if (existing && cat.description) existing.description = cat.description;
     for (const cmd of cat.commands) {
       if (this.has(cmd.name)) continue;
       this.register(cmd, cat.category);
     }
+    const current = this.categories.get(cat.category);
+    if (current && cat.description && !current.description) current.description = cat.description;
     this.safeEmit("category", cat);
   }
 

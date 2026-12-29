@@ -302,15 +302,18 @@ export class DiscordAdapter extends BaseAdapter {
       reply: async (content: unknown, opts?: unknown) => {
         const extra = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
         if (isUnifiedContent(content)) {
-          const merged = content.replyTo === undefined ? { ...content, replyTo: msgId } : content;
-          try {
-            if (typeof msg.reply === "function") {
-              const payload = adapter.discordPayload(merged, opts);
-              const r = await msg.reply(payload);
-              adapter.rememberSent(chatId, r);
-              return r;
-            }
-          } catch {}
+          const wantsIncoming = content.replyTo === undefined || content.replyTo === true;
+          const merged = wantsIncoming && msgId ? { ...content, replyTo: msgId } : content;
+          if (wantsIncoming) {
+            try {
+              if (typeof msg.reply === "function") {
+                const payload = adapter.discordPayload(merged, opts);
+                const r = await msg.reply(payload);
+                adapter.rememberSent(chatId, r);
+                return r;
+              }
+            } catch {}
+          }
           return adapter.sendContent(chatId, merged, opts);
         }
         try {
@@ -323,9 +326,13 @@ export class DiscordAdapter extends BaseAdapter {
         return adapter.sendMessage(chatId, content, opts);
       },
       send: async (content: unknown, opts?: unknown) => {
-        const r = isUnifiedContent(content)
-          ? await adapter.sendContent(chatId, content, opts)
-          : await adapter.sendChannel(channel || chatId, content, opts);
+        const resolved =
+          isUnifiedContent(content) && content.replyTo === true && msgId
+            ? { ...content, replyTo: msgId }
+            : content;
+        const r = isUnifiedContent(resolved)
+          ? await adapter.sendContent(chatId, resolved, opts)
+          : await adapter.sendChannel(channel || chatId, resolved, opts);
         adapter.rememberSent(chatId, r);
         return r;
       },
@@ -500,7 +507,7 @@ export class DiscordAdapter extends BaseAdapter {
       const res = await adapter.webhookFetch(`${apiBase}/webhooks/${appId}/${token}/messages/@original`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(adapter.discordPayload(content, opts, false))
+        body: JSON.stringify(DiscordAdapter.toRestBody(adapter.discordPayload(content, opts, false)))
       });
       if (!res.ok) throw new Error(`Discord interaction webhook failed: HTTP ${res.status}`);
       return rememberReply(await res.json().catch(() => undefined), true);
@@ -509,7 +516,7 @@ export class DiscordAdapter extends BaseAdapter {
       const res = await adapter.webhookFetch(`${apiBase}/webhooks/${appId}/${token}?wait=true`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(adapter.discordPayload(content, opts, false))
+        body: JSON.stringify(DiscordAdapter.toRestBody(adapter.discordPayload(content, opts, false)))
       });
       if (!res.ok) throw new Error(`Discord interaction webhook failed: HTTP ${res.status}`);
       return rememberReply(await res.json().catch(() => undefined), false);
@@ -710,11 +717,20 @@ export class DiscordAdapter extends BaseAdapter {
     if (isUnifiedContent(content)) {
       const c = normalizeContent(content, "discord");
       const payload = buildDiscordContent(c) as Record<string, unknown>;
-      if (c.replyTo) payload.messageReference = String(c.replyTo);
+      if (c.replyTo) payload.reply = { messageReference: String(c.replyTo) };
       if (!keepFiles && payload.files) delete payload.files;
       return { ...payload, ...extra };
     }
     return { content: textOf(content), ...extra };
+  }
+
+  /** Convert a discord.js payload (reply option) into raw REST JSON (message_reference). */
+  private static toRestBody(payload: Record<string, unknown>): Record<string, unknown> {
+    const { reply, ...rest } = payload;
+    const ref =
+      reply && typeof reply === "object" ? (reply as Record<string, unknown>).messageReference : undefined;
+    if (ref !== undefined && ref !== null) rest.message_reference = { message_id: String(ref) };
+    return rest;
   }
 
   /** Send unified rich content (text/markdown/media/buttons) on Discord. */
@@ -734,7 +750,8 @@ export class DiscordAdapter extends BaseAdapter {
         allowFiles && Array.isArray(payload.files)
           ? (payload.files as Array<{ attachment: Buffer; name: string }>)
           : [];
-      const { files: _files, ...body } = payload;
+      const { files: _files, ...rest } = payload;
+      const body = DiscordAdapter.toRestBody(rest);
       const request: any = { body };
       if (files.length) request.files = files.map((f) => ({ name: f.name, data: f.attachment }));
       return this.rest.post(Routes.channelMessages(channelId), request);

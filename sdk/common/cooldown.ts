@@ -16,12 +16,14 @@ export interface SpamRecord {
 }
 
 export class Cooldown {
-  private cooldowns = new Map<string, number>();
+  private cooldowns: Map<string, number>;
   private ms: number;
   private writes = 0;
 
-  constructor(ms = 5000) {
+  /** `store` lets callers share or pre-seed the expiry map (`"user:command"` → timestamp). */
+  constructor(ms = 5000, store?: Map<string, number>) {
     this.ms = ms;
+    this.cooldowns = store || new Map();
   }
 
   get(userId: string, command: string): number {

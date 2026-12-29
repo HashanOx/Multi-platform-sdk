@@ -160,6 +160,27 @@ describe("ScenarioRecorder and replay", () => {
     assert.deepEqual(replies, ["confirmed:yes", "feedback:Ada"]);
   });
 
+  it("preserves shared non-circular raw values and marks true cycles", async () => {
+    const source = await createTestBot({ platforms: ["discord"], prefix: "!" });
+    bots.push(source);
+    const shared = { n: 1 };
+    const loop = { name: "loop" };
+    loop.self = loop;
+    const recorder = new ScenarioRecorder(source, { includeRaw: true });
+    await source.send({
+      platform: "discord",
+      text: "!ping",
+      raw: { a: shared, b: shared, loop, big: 5n, fn: () => {} }
+    });
+    const scenario = recorder.stop();
+    const raw = scenario.events[0].raw;
+    assert.deepEqual(raw.a, { n: 1 });
+    assert.deepEqual(raw.b, { n: 1 });
+    assert.equal(raw.loop.self, "[Circular]");
+    assert.equal(raw.big, "5");
+    assert.equal(raw.fn, undefined);
+  });
+
   it("records pre-parsed commands and raw payloads when requested, and replays into a supplied bot", async () => {
     const source = await createTestBot({ platforms: ["discord"], prefix: "!" });
     bots.push(source);

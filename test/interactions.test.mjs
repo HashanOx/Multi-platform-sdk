@@ -198,6 +198,14 @@ describe("InteractionRouter", () => {
     assert.equal((await waiting).id, "menu");
     assert.equal(routed, false, "waiters consume the interaction before route handlers");
   });
+
+  it("rejects pending waitFor collectors when cleared", async () => {
+    const router = createInteractionRouter();
+    const waiting = router.waitFor("button", "confirm", { timeoutMs: 0 });
+    router.clear();
+    await assert.rejects(waiting, /cleared/i);
+    assert.equal(router.size, 0);
+  });
 });
 
 describe("adapter interactions", () => {

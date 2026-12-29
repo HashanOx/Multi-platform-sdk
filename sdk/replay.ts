@@ -78,18 +78,37 @@ export interface RecorderOptions {
 
 function safeRaw(value: unknown, include: boolean): unknown {
   if (!include || value === undefined) return undefined;
-  const seen = new WeakSet<object>();
-  try {
-    const text = JSON.stringify(value, (_key, val) => {
-      if (typeof val === "function") return undefined;
-      if (typeof val === "bigint") return String(val);
-      if (val && typeof val === "object") {
-        if (seen.has(val)) return "[Circular]";
-        seen.add(val);
+  const ancestors = new Set<object>();
+  const clean = (val: any): unknown => {
+    if (typeof val === "function") return undefined;
+    if (typeof val === "bigint") return String(val);
+    if (!val || typeof val !== "object") return val;
+    if (typeof val.toJSON === "function") {
+      try {
+        const converted = val.toJSON();
+        if (converted !== val) return clean(converted);
+      } catch {
+        return undefined;
       }
-      return val;
-    });
-    return text === undefined ? undefined : JSON.parse(text);
+    }
+    if (ancestors.has(val)) return "[Circular]";
+    ancestors.add(val);
+    try {
+      if (Array.isArray(val)) return val.map((item) => clean(item));
+      const out: Record<string, unknown> = {};
+      for (const key of Object.keys(val)) {
+        const cleaned = clean(val[key]);
+        if (cleaned !== undefined) out[key] = cleaned;
+      }
+      return out;
+    } finally {
+      ancestors.delete(val);
+    }
+  };
+  try {
+    const cleaned = clean(value);
+    if (cleaned === undefined) return undefined;
+    return JSON.parse(JSON.stringify(cleaned));
   } catch {
     return undefined;
   }

@@ -69,11 +69,21 @@ export class WhatsAppAdapter extends BaseAdapter {
   private initialized = false;
   private readonly opts: Partial<SessionOptions>;
   private readonly lastSent = new Map<string, any>();
+  private readonly recentIncoming = new Map<string, any>();
 
   private rememberSent(chatId: string, result: any): void {
     if (!result || typeof result !== "object") return;
     if (result.key && typeof result.key === "object") boundedSet(this.lastSent, chatId, result.key);
     else if (typeof result.id === "string") boundedSet(this.lastSent, chatId, result);
+  }
+
+  private quotedFor(chatId: string, messageId: string): any {
+    const cached = boundedGet(this.recentIncoming, `${chatId}:${messageId}`);
+    if (cached) return cached;
+    return {
+      key: { remoteJid: chatId, fromMe: false, id: messageId },
+      message: { conversation: "" }
+    };
   }
 
   constructor(sessionId: string, accountId: string, opts: Partial<SessionOptions> = {}) {
@@ -167,6 +177,12 @@ export class WhatsAppAdapter extends BaseAdapter {
     const messageId = String(m.id || m.key?.id || "");
     const text = typeof m.text === "string" ? m.text : "";
     const rawKey = m.key;
+    if (rawKey && messageId) {
+      boundedSet(this.recentIncoming, `${chatId}:${messageId}`, {
+        key: rawKey,
+        message: m.message && typeof m.message === "object" ? m.message : { conversation: text || "" }
+      });
+    }
     const adapter = this;
     const media = extractWhatsAppMedia(m);
     const download = async (): Promise<DownloadedMedia | null> => {
@@ -195,7 +211,11 @@ export class WhatsAppAdapter extends BaseAdapter {
     const actions = {
       reply: async (content: unknown, opts?: unknown) => {
         if (isUnifiedContent(content)) {
-          const r = await adapter.sendContent(chatId, content, opts);
+          const merged =
+            (content.replyTo === undefined || content.replyTo === true) && messageId
+              ? { ...content, replyTo: messageId }
+              : content;
+          const r = await adapter.sendContent(chatId, merged, opts);
           adapter.rememberSent(chatId, r);
           return r;
         }
@@ -207,9 +227,13 @@ export class WhatsAppAdapter extends BaseAdapter {
         return adapter.sendMessage(chatId, content);
       },
       send: async (content: unknown, opts?: unknown) => {
-        const r = isUnifiedContent(content)
-          ? await adapter.sendContent(chatId, content, opts)
-          : await adapter.sendMessage(chatId, content, opts);
+        const resolved =
+          isUnifiedContent(content) && content.replyTo === true && messageId
+            ? { ...content, replyTo: messageId }
+            : content;
+        const r = isUnifiedContent(resolved)
+          ? await adapter.sendContent(chatId, resolved, opts)
+          : await adapter.sendMessage(chatId, resolved, opts);
         adapter.rememberSent(chatId, r);
         return r;
       },
@@ -344,6 +368,10 @@ export class WhatsAppAdapter extends BaseAdapter {
   async sendContent(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
     if (!this._conn) throw new Error("WhatsApp not connected");
     const c = normalizeContent(content, "whatsapp");
+    const optObj = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
+    let quoted = (optObj as any).quoted;
+    if (!quoted && c.replyTo) quoted = this.quotedFor(String(chatId), c.replyTo);
+    const sendOpts = quoted ? { ...optObj, quoted } : opts;
     if (c.selects.length && !c.media && !c.poll) {
       const list: WA.ButtonInput[] = [];
       for (const row of c.buttons) {
@@ -367,13 +395,12 @@ export class WhatsAppAdapter extends BaseAdapter {
         });
       }
       const text = unifiedText(content, "whatsapp") || c.caption || c.text;
-      const quoted = opts && typeof opts === "object" ? (opts as any).quoted : undefined;
       const result = await this._conn.sendButtons(chatId, text, list, "", quoted);
       this.rememberSent(String(chatId), result);
       return result;
     }
     const payload = buildWhatsAppContent(c);
-    const result = await this._conn.sendMessage(chatId, payload, opts);
+    const result = await this._conn.sendMessage(chatId, payload, sendOpts);
     this.rememberSent(String(chatId), result);
     return result;
   }

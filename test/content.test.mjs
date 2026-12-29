@@ -125,6 +125,24 @@ describe("Telegram content builder", () => {
     assert.equal(photo.media, "https://e.com/a.png");
     assert.equal(photo.caption, "cap");
 
+    const photoEmbed = buildTelegramContent(
+      "c1",
+      normalizeContent(
+        {
+          text: "look",
+          image: "https://e.com/a.png",
+          embed: { title: "T", fields: [{ name: "k", value: "v" }] }
+        },
+        "telegram"
+      )
+    );
+    assert.equal(photoEmbed.caption, "look\n\nT\nk: v");
+    const onlyEmbed = buildTelegramContent(
+      "c1",
+      normalizeContent({ image: "https://e.com/a.png", embed: { description: "D" } }, "telegram")
+    );
+    assert.equal(onlyEmbed.caption, "D");
+
     const poll = buildTelegramContent(
       "c1",
       normalizeContent({ poll: { question: "Q?", options: ["A", "B"], multiple: true } }, "telegram")

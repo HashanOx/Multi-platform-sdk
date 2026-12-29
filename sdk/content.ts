@@ -556,17 +556,16 @@ export function buildTelegramContent(chatId: string, c: NormalizedContent): Tele
   }
   if (inlineKeyboard.length) extra.reply_markup = { inline_keyboard: inlineKeyboard };
   const fallback = c.embeds.length ? embedToText(c.embeds) : "";
+  const fb = fallback
+    ? c.parseMode === "MarkdownV2"
+      ? escapeTelegramMarkdownV2(fallback)
+      : c.parseMode === "HTML"
+        ? fallback.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        : fallback
+    : "";
   let messageText = c.text;
-  if (fallback) {
-    const fb =
-      c.parseMode === "MarkdownV2"
-        ? escapeTelegramMarkdownV2(fallback)
-        : c.parseMode === "HTML"
-          ? fallback.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-          : fallback;
-    messageText = messageText ? messageText + "\n\n" + fb : fb;
-  }
-  const caption = c.caption && fallback && !c.text ? c.caption + "\n\n" + fallback : c.caption;
+  if (fb) messageText = messageText ? messageText + "\n\n" + fb : fb;
+  const caption = fb ? (c.caption ? c.caption + "\n\n" + fb : fb) : c.caption;
   if (c.poll) {
     const pollExtra: Record<string, unknown> = {
       ...extra,

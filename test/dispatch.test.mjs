@@ -125,6 +125,42 @@ describe("CommandRegistry fixes", () => {
     assert.equal(reg.has("ping"), true);
   });
 
+  it("keeps category descriptions and honors a shared cooldown map", async () => {
+    const store = new Map();
+    const reg = createCommandRegistry({ cooldowns: store });
+    reg.registerCategory({
+      category: "tools",
+      description: "Helpful tools",
+      commands: [{ name: "tool-a", execute: async () => {} }]
+    });
+    assert.equal(reg.listCategories().find((c) => c.category === "tools").description, "Helpful tools");
+    // Re-registering without a description must not wipe the existing one.
+    reg.registerCategory({ category: "tools", commands: [{ name: "tool-b", execute: async () => {} }] });
+    assert.equal(reg.listCategories().find((c) => c.category === "tools").description, "Helpful tools");
+
+    reg.register({ name: "slow", cooldown: 30, execute: async () => {} }, "general");
+    const ctx = {
+      platform: "telegram",
+      sessionId: "telegram:a",
+      accountId: "a",
+      sender: { id: "u1", name: "U" },
+      chat: { id: "c", type: "private" },
+      message: { id: "m", text: "!slow", timestamp: Date.now(), raw: {} },
+      args: [],
+      command: { name: "slow", aliases: [] },
+      prefix: "!",
+      reply: async () => {},
+      send: async () => {},
+      react: async () => {},
+      delete: async () => {},
+      raw: {}
+    };
+    assert.equal((await reg.execute(ctx)).error, undefined);
+    assert.ok(store.has("telegram:a:u1:slow"), "cooldown should be written to the shared map");
+    const second = await reg.execute(ctx);
+    assert.match(second.error.message, /wait 30s/);
+  });
+
   it("runs per-command middleware", async () => {
     const reg = createCommandRegistry();
     const order = [];

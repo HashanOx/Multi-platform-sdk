@@ -227,7 +227,10 @@ export class TelegramAdapter extends BaseAdapter {
       },
       reply: async (content: unknown, opts?: unknown) => {
         if (isUnifiedContent(content)) {
-          const merged = content.replyTo === undefined ? { ...content, replyTo: msgId } : content;
+          const merged =
+            (content.replyTo === undefined || content.replyTo === true) && msgId
+              ? { ...content, replyTo: msgId }
+              : content;
           return adapter.sendContent(chatId, merged, opts);
         }
         try {
@@ -239,7 +242,14 @@ export class TelegramAdapter extends BaseAdapter {
         } catch {}
         return adapter.sendMessage(chatId, content, opts);
       },
-      send: (content: unknown, opts?: unknown) => adapter.sendMessage(chatId, content, opts),
+      send: (content: unknown, opts?: unknown) =>
+        adapter.sendMessage(
+          chatId,
+          isUnifiedContent(content) && content.replyTo === true && msgId
+            ? { ...content, replyTo: msgId }
+            : content,
+          opts
+        ),
       edit: async (content: unknown, opts?: unknown) => {
         if (!api) return undefined;
         try {

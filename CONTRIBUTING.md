@@ -69,12 +69,11 @@ any `npm publish`.
 - Use temporary directories (`fs.mkdtempSync(path.join(os.tmpdir(), ...))`) and
   clean them up in `afterEach`; never write inside the repo during tests.
 - Add a regression test for every bug fix.
-- Coverage gate (`npm run test:coverage`): lines ≥ 70%, functions ≥ 70%,
-  branches ≥ 65% across `dist/cjs/sdk/**` (modern core + shared engine); the
-  large platform helper modules (`telegram`, `discord`, `senders`, `exif`,
-  `voip`) are excluded from the gate. Legacy code under `legacy/` and tools
-  under `tools/` are exercised by the legacy suites; new modern modules in
-  `sdk/` are expected to be well covered (most are > 90%).
+- Coverage gate (`npm run test:coverage`): lines ≥ 80%, functions ≥ 78%,
+  branches ≥ 68% across `dist/cjs/sdk/**` and `dist/cjs/lib/**` (modern core,
+  platform adapters/helpers and shared engine). Legacy code under `legacy/`
+  and tools under `tools/` are exercised by the legacy suites; new modern
+  modules in `sdk/` are expected to be well covered (most are > 90%).
 
 ### Code style
 

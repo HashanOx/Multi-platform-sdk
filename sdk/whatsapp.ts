@@ -150,15 +150,18 @@ export async function file(
   quoted?: unknown
 ): Promise<unknown> {
   const name = filename || "file";
-  const kind = kindOf(typeof src === "string" && /^https?:\/\//.test(src) ? src : name);
+  const isUrl = typeof src === "string" && /^https?:\/\//.test(src);
+  const kind = kindOf(filename || (isUrl ? src : name));
   const content: Record<string, unknown> = {};
-  if (typeof src === "string" && /^https?:\/\//.test(src)) content[kind] = { url: src };
+  if (isUrl) content[kind] = { url: src };
   else content[kind] = src;
   if (kind === "audio") {
-    const media = content[kind] as Record<string, unknown> | null;
-    if (typeof media === "object" && media !== null && !Buffer.isBuffer(media)) {
-      content[kind] = { ...media, mimetype: media.mimetype || "audio/mpeg" };
-    } else if (Buffer.isBuffer(content[kind]) && !content.mimetype) {
+    const media = content[kind];
+    if (media && typeof media === "object" && !Buffer.isBuffer(media)) {
+      const { mimetype, ...rest } = media as Record<string, unknown>;
+      content[kind] = rest;
+      content.mimetype = mimetype || "audio/mpeg";
+    } else if (!content.mimetype) {
       content.mimetype = "audio/mpeg";
     }
   }

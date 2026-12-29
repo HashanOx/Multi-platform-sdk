@@ -131,6 +131,7 @@ export class InteractionRouter {
     this.routes = [];
     for (const waiter of this.waiters) {
       if (waiter.timer) clearTimeout(waiter.timer);
+      waiter.reject(new Error("Interaction router cleared"));
     }
     this.waiters = [];
     return this;
