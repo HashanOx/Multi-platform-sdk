@@ -102,7 +102,8 @@ export class WhatsAppAdapter extends BaseAdapter {
     const encKey = resolveEncryptionKey(this.opts.encryption);
     if (encKey) {
       sessionDir = await createAuthState(`json://${path.join(String(baseDir), "auth.enc.json")}`, "auth", {
-        key: encKey
+        key: encKey,
+        assertWritable: () => this.assertWriteAllowed()
       });
     }
     const pairing = this.opts.pairing || { state: false, number: "", code: "" };
@@ -117,7 +118,8 @@ export class WhatsAppAdapter extends BaseAdapter {
       prefix: this.opts.prefix || ".",
       ...(typeof this.opts.proxy === "string" && this.opts.proxy ? { proxy: this.opts.proxy } : {}),
       reconnectBaseMs: this.opts.reconnectBaseMs || 1000,
-      reconnectMaxMs: this.opts.reconnectMaxMs || 30000
+      reconnectMaxMs: this.opts.reconnectMaxMs || 30000,
+      writeGuard: () => this.assertWriteAllowed()
     } as any);
     this._conn = conn;
 
@@ -210,6 +212,7 @@ export class WhatsAppAdapter extends BaseAdapter {
     const sender = { id: senderId, name: senderName };
     const actions = {
       reply: async (content: unknown, opts?: unknown) => {
+        adapter.assertOutboundAllowed();
         if (isUnifiedContent(content)) {
           const merged =
             (content.replyTo === undefined || content.replyTo === true) && messageId
@@ -227,6 +230,7 @@ export class WhatsAppAdapter extends BaseAdapter {
         return adapter.sendMessage(chatId, content);
       },
       send: async (content: unknown, opts?: unknown) => {
+        adapter.assertOutboundAllowed();
         const resolved =
           isUnifiedContent(content) && content.replyTo === true && messageId
             ? { ...content, replyTo: messageId }
@@ -238,6 +242,7 @@ export class WhatsAppAdapter extends BaseAdapter {
         return r;
       },
       edit: async (content: unknown, opts?: unknown) => {
+        adapter.assertOutboundAllowed();
         if (!adapter._conn) return undefined;
         let targetKey = rawKey;
         if (typeof opts === "string" || typeof opts === "number") {
@@ -259,22 +264,27 @@ export class WhatsAppAdapter extends BaseAdapter {
         }
       },
       react: async (emoji: string) => {
+        adapter.assertOutboundAllowed();
         if (typeof m.react === "function") return m.react(emoji);
         if (!adapter._conn) return undefined;
         return adapter._conn.sendMessage(chatId, { react: { text: emoji, key: rawKey } });
       },
       delete: async (messageIdOverride?: string) => {
+        adapter.assertOutboundAllowed();
         if (!adapter._conn) return undefined;
         const key = messageIdOverride ? { ...(rawKey || {}), id: messageIdOverride } : rawKey;
         return adapter._conn.sendMessage(chatId, { delete: key });
       },
       typing: async (durationMs?: number) => {
+        adapter.assertOutboundAllowed();
         const sock = adapter._conn?.conn;
         if (!sock) return undefined;
-        const fire = () =>
-          typeof sock.sendPresenceUpdate === "function"
+        const fire = () => {
+          if (!adapter.ownershipAllowed("send")) return undefined;
+          return typeof sock.sendPresenceUpdate === "function"
             ? sock.sendPresenceUpdate("composing", chatId)
             : undefined;
+        };
         let first: unknown;
         try {
           first = await fire();
@@ -283,6 +293,7 @@ export class WhatsAppAdapter extends BaseAdapter {
         return loop ? { sent: true, loop } : first;
       },
       read: async () => {
+        adapter.assertOutboundAllowed();
         try {
           const sock = adapter._conn?.conn;
           if (sock && rawKey && typeof sock.readMessages === "function") {
@@ -292,6 +303,7 @@ export class WhatsAppAdapter extends BaseAdapter {
         return undefined;
       },
       forward: async (targetChatId: string) => {
+        adapter.assertOutboundAllowed();
         if (!adapter._conn) return undefined;
         try {
           const r = await adapter._conn.sendMessage(String(targetChatId), { forward: m });
@@ -366,6 +378,7 @@ export class WhatsAppAdapter extends BaseAdapter {
 
   /** Send unified rich content (text/media/poll/buttons/selects) on WhatsApp. */
   async sendContent(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
+    this.assertOutboundAllowed();
     if (!this._conn) throw new Error("WhatsApp not connected");
     const c = normalizeContent(content, "whatsapp");
     const optObj = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
@@ -406,6 +419,7 @@ export class WhatsAppAdapter extends BaseAdapter {
   }
 
   async sendMessage(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
+    this.assertOutboundAllowed();
     if (!this._conn) throw new Error("WhatsApp not connected");
     if (isUnifiedContent(content)) return this.sendContent(chatId, content, opts);
     const result = await this._conn.sendMessage(chatId, content, opts);

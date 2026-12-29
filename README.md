@@ -452,32 +452,43 @@ await bot.telegram.add({ id: "support", token, proxy: "http://proxy:8080" })
 | `dir` / `directory` | string | Root directory for session data |
 | `encryption` | boolean \| string \| object | Encrypt `session.json` and auth state at rest |
 | `customPlatforms` | `Record<string, PlatformAdapterFactory>` | Register custom adapters before recovery |
-| `lock` | boolean \| `{ enabled?, stealStale?, staleMs? }` | Cross-process session lock (default enabled) |
+| `lock` | boolean \| `SessionLockOptions` | Cross-process process lease (default enabled, stored in MongoDB Atlas when configured) |
 | `reconnect` | boolean \| `{ enabled?, maxAttempts?, baseDelayMs?, maxDelayMs?, jitter? }` | Auto-reconnect policy for unexpected `failed`/`offline` states |
 | `adapterFactory` | `PlatformAdapterFactory` | Override adapter creation (used by tests/custom setups) |
 
-Active sessions hold `<sessions dir>/<platform>/<accountId>/.session.lock` (PID,
-host, process start marker, token, timestamp) so two processes cannot open the
-same account and corrupt credentials. Locks from dead PIDs or recycled PIDs on
-the same host, and old corrupt lock files, are removed automatically
-(`stealStale: false` disables that; `staleMs` handles unknown hosts). `stop()`,
-`destroy()` and `shutdown()` release the lock.
+A process that runs sessions holds **one exclusive process lease** for the
+whole deployment namespace, persisted in MongoDB Atlas (owner token, expiry,
+PID/host, and a persistent `epoch` that increments on every takeover). The
+lease is renewed every 30s (`renewMs`) by an atomic MongoDB update and expires
+90s (`ttlMs`) after the last successful renewal, so a killed/hibernated process
+is automatically replaceable after expiry even when its hostname changes.
+`epoch` is preserved across graceful release and used to fence stale
+credential/session-state writes.
 
-Unexpected `failed`/`offline` states, adapter `error` events and plain
-`connect()` throws are retried with exponential backoff and jitter (`reconnect`
-defaults: 5 attempts, 1s base, 30s max, 0.2 jitter). `reconnecting`/`online`
-from the adapter cancels the timer, `stop()` cancels it too, and sessions that
-were never started or explicitly stopped are never auto-started. `reconnect`
-events report `scheduled`, `attempt`, `recovered` and `exhausted`. Pass
-`reconnect: false` to disable.
+When no MongoDB connection is configured (or `lock.store: "file"` is selected),
+the lease is stored at `<sessions dir>/.process.lease` (same fields). Use
+`lock.mongo` to point at a MongoDB Atlas cluster: `uri` (or the `MONGODB_URI`
+env var, or a `DATABASE_URL` starting with `mongodb://` / `mongodb+srv://`)
+sets the connection string, `dbName` (defaults to `MONGODB_DB` or the database
+in the URI), `collection` (default `sdk_process_leases`, or
+`${MONGODB_COLLECTION_PREFIX}process_leases` when that env var is set), and
+`key` (default `"default"`). Set `lock.store` to `"auto"` (default) or `"mongo"`
+to select MongoDB; `"file"` forces the local file backend.
 
-During `shutdown()` (or `drain()`), in-flight command dispatches are allowed to
-finish (replies still go out before sessions stop) up to `shutdownTimeoutMs`
-(default `5000`).
+Every inbound callback, outbound send/action and reconnect checks a fail-closed
+ownership gate synchronously. If wall-clock vs monotonic time diverges (for
+example after suspend/hibernate resume), the gate closes and ownership is
+revalidated from the lease store before reopening; stale validations cannot
+reopen it. If ownership is lost, sessions are hard-closed immediately and the
+lease is not released. Near expiry (`guardMs`, default 45s before expiry) the
+process closes the gate, gracefully closes sessions (`gracefulShutdownMs`,
+default 30s), falls back to a hard close (`hardCloseMs`, default 5s), and only
+then conditionally releases the lease. `shutdown()` follows the same sequence.
+Standby processes poll (`pollMs`, default 60s) and take over pending starts or
+recoveries when the lease becomes free. Pass `lock: false` to disable the
+lease and ownership gate.
 
-Session `session.json` read/write failures are reported as `storage:error`
-session events (forwarded by the bot as `session:storage:error`) instead of
-being ignored.
+
 
 ## Unified Actions & Markdown
 

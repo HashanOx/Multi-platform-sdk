@@ -182,8 +182,9 @@ describe("custom platform adapters", () => {
 
     await bot.platform("slack").stop("team1");
     assert.equal(bot.getStatus("slack:team1"), "stopped");
-    const lockFile = path.join(dir, "slack", "team1", ".session.lock");
-    assert.equal(fs.existsSync(lockFile), false);
+    const lease = JSON.parse(fs.readFileSync(path.join(dir, ".process.lease"), "utf8"));
+    assert.equal(lease.owner, null);
+    assert.equal(fs.existsSync(path.join(dir, "slack", "team1", ".session.lock")), false);
 
     const destroyed = await bot.platform("slack").destroy("team1");
     assert.equal(destroyed, true);

@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
   BUILTIN_PLATFORMS,
@@ -9,6 +8,7 @@ import {
   SessionStatus,
   SessionInfo,
   SessionOptions,
+  SessionLockOptions,
   SessionManagerOptions,
   PlatformAdapter,
   PlatformAdapterFactory,
@@ -19,6 +19,10 @@ import {
   validatePlatformName
 } from "./session-types.js";
 import { resolveEncryptionKey, encryptJSON, decryptJSON, isEncrypted } from "./crypto.js";
+import { FileLeaseStore, MongoLeaseStore, PROCESS_LEASE_FILE, processStartMarker } from "./lease-store.js";
+import type { LeaseRecord, ProcessLeaseStore } from "./lease-store.js";
+
+export { PROCESS_LEASE_FILE };
 
 interface SessionEntry {
   adapter: PlatformAdapter;
@@ -27,15 +31,45 @@ interface SessionEntry {
   startedAt?: number;
 }
 
-interface ProcessLock {
-  file: string;
+interface HeldLease {
   token: string;
+  epoch: number;
+  ttlMs: number;
+  expiresAt: number;
+  guardAt: number;
+  acquiredAt: number;
+  anchorWall: number;
+  anchorMono: number;
+  lastFileCheckMono: number;
 }
 
 interface LockSettings {
   enabled: boolean;
-  stealStale: boolean;
-  staleMs: number;
+  renewMs: number;
+  ttlMs: number;
+  retryMs: number;
+  startupRetryMs: number;
+  renewTimeoutMs: number;
+  guardMs: number;
+  pollMs: number;
+  gracefulShutdownMs: number;
+  hardCloseMs: number;
+  resumeSkewMs: number;
+  fileCheckMs: number;
+}
+
+type LeaseTransition = "none" | "guard" | "loss";
+
+interface PendingRecovery {
+  platform: SessionPlatform;
+  accountId: string;
+  opts: SessionOptions;
+}
+
+function monotonicNow(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function"
+    ? performance.now()
+    : Date.now();
 }
 
 interface RequiredReconnectPolicy {
@@ -47,24 +81,9 @@ interface RequiredReconnectPolicy {
 }
 
 const META_FILE = "session.json";
+/** @deprecated Per-session lock files are no longer used; see `PROCESS_LEASE_FILE`. */
 export const SESSION_LOCK_FILE = ".session.lock";
-
-/** Linux process start time (field 22 of /proc/<pid>/stat), used to detect PID reuse. */
-function processStartMarker(pid: number): string | null {
-  if (!Number.isInteger(pid) || pid <= 0) return null;
-  try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
-    const close = stat.lastIndexOf(")");
-    if (close < 0) return null;
-    const fields = stat
-      .slice(close + 2)
-      .trim()
-      .split(/\s+/);
-    return fields[19] || null;
-  } catch {
-    return null;
-  }
-}
+const LEASE_LOCK_CODE = "LEASE_LOCKED";
 
 export class SessionManager extends EventEmitter {
   readonly dir: string;
@@ -81,11 +100,31 @@ export class SessionManager extends EventEmitter {
     failed: { sessionId: string; error: string }[];
   }> | null = null;
   private opLocks = new Map<string, Promise<void>>();
-  private processLocks = new Map<string, ProcessLock>();
   private lockSettings: LockSettings;
+  private leaseStore: ProcessLeaseStore;
   private reconnectPolicy: RequiredReconnectPolicy;
   private reconnectTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private reconnectAttempts = new Map<string, number>();
+
+  // Process-level lease and fail-closed ownership gate.
+  private lease: HeldLease | null = null;
+  private gateOpen = false;
+  private gateGeneration = 0;
+  private leaseTransition: LeaseTransition = "none";
+  private leaseShutdownPromise: Promise<void> | null = null;
+  private leaseRenewTimer: ReturnType<typeof setTimeout> | null = null;
+  private leaseGuardTimer: ReturnType<typeof setTimeout> | null = null;
+  private leaseRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private leaseValidationPromise: Promise<void> | null = null;
+  private leaseValidationSerial = 0;
+  private validationPending = false;
+  private standbyTimer: ReturnType<typeof setTimeout> | null = null;
+  private standbyDesired = new Set<string>();
+  private pendingRecoveries = new Map<string, PendingRecovery>();
+  private guardedAdapters = new WeakSet<PlatformAdapter>();
+  private adapterListeners = new WeakMap<PlatformAdapter, Map<string, (data: unknown) => void>>();
+  /** Session closes currently in flight; the lease is not released until this reaches 0. */
+  private closingOperations = 0;
 
   constructor(opts: SessionManagerOptions = {}) {
     super();
@@ -96,17 +135,64 @@ export class SessionManager extends EventEmitter {
     this.encryptionKey = resolveEncryptionKey(opts.encryption);
 
     const lockOpts = typeof opts.lock === "object" && opts.lock ? opts.lock : {};
-    this.lockSettings = {
-      enabled: opts.lock === false ? false : lockOpts.enabled !== false,
-      stealStale: lockOpts.stealStale !== false,
-      staleMs: Math.max(0, Number(lockOpts.staleMs) || 0)
-    };
-
-    const rc = typeof opts.reconnect === "object" && opts.reconnect ? opts.reconnect : {};
     const finite = (value: unknown, fallback: number): number => {
       const n = Number(value);
       return Number.isFinite(n) ? n : fallback;
     };
+    const customTtl = lockOpts.ttlMs !== undefined;
+    const ttlMs = Math.max(10, finite(lockOpts.ttlMs ?? 90_000, 90_000));
+    const renewMs = Math.max(
+      1,
+      Math.min(
+        ttlMs - 1,
+        finite(lockOpts.renewMs ?? (customTtl ? Math.max(1, Math.floor(ttlMs / 3)) : 30_000), 30_000)
+      )
+    );
+    const retryMs = Math.max(
+      1,
+      finite(lockOpts.retryMs ?? (customTtl ? Math.max(1, Math.min(5_000, renewMs)) : 5_000), 5_000)
+    );
+    const startupRetryMs = Math.max(1, finite(lockOpts.startupRetryMs ?? 30_000, 30_000));
+    const renewTimeoutMs = Math.max(1, finite(lockOpts.renewTimeoutMs ?? 3_000, 3_000));
+    const hardCloseMs = Math.max(
+      0,
+      finite(lockOpts.hardCloseMs ?? (customTtl ? Math.max(1, Math.floor(ttlMs * 0.05)) : 5_000), 5_000)
+    );
+    const gracefulShutdownMs = Math.max(
+      0,
+      finite(
+        lockOpts.gracefulShutdownMs ?? (customTtl ? Math.max(0, Math.floor(ttlMs * 0.3)) : 30_000),
+        30_000
+      )
+    );
+    const guardDefault = Math.max(
+      0,
+      Math.min(
+        customTtl ? Math.floor(ttlMs / 2) : 45_000,
+        Math.max(0, ttlMs - gracefulShutdownMs - hardCloseMs)
+      )
+    );
+    const guardMs = Math.max(0, Math.min(ttlMs - 1, finite(lockOpts.guardMs ?? guardDefault, guardDefault)));
+    this.lockSettings = {
+      enabled: opts.lock === false ? false : lockOpts.enabled !== false,
+      renewMs,
+      ttlMs,
+      retryMs,
+      startupRetryMs,
+      renewTimeoutMs,
+      guardMs,
+      pollMs: Math.max(1, finite(lockOpts.pollMs ?? (customTtl ? Math.max(1, ttlMs) : 60_000), 60_000)),
+      gracefulShutdownMs,
+      hardCloseMs,
+      resumeSkewMs: Math.max(
+        1,
+        finite(lockOpts.resumeSkewMs ?? (customTtl ? Math.max(1, Math.floor(ttlMs / 4)) : 1_000), 1_000)
+      ),
+      fileCheckMs: Math.max(1, Math.min(1_000, Math.floor(ttlMs / 4)))
+    };
+    this.leaseStore = this.resolveLeaseStore(lockOpts);
+
+    const rc = typeof opts.reconnect === "object" && opts.reconnect ? opts.reconnect : {};
     this.reconnectPolicy = {
       enabled: opts.reconnect === false ? false : rc.enabled !== false,
       maxAttempts: Math.max(0, Math.trunc(finite(rc.maxAttempts ?? 5, 5))),
@@ -297,153 +383,798 @@ export class SessionManager extends EventEmitter {
     }
   }
 
-  // --- cross-process session locks --------------------------------------
+  // --- process-level session lease ---------------------------------------
 
-  private lockFilePath(platform: SessionPlatform, accountId: string): string {
-    return path.join(this.sessionPath(platform, accountId), SESSION_LOCK_FILE);
+  /**
+   * Select the lease backend. MongoDB is used when configured explicitly or,
+   * in `auto` mode, when a MongoDB connection string is present in the
+   * environment (`MONGODB_URI`, or a MongoDB `DATABASE_URL`). Otherwise the
+   * local `.process.lease` file is used.
+   */
+  private resolveLeaseStore(lockOpts: SessionLockOptions): ProcessLeaseStore {
+    if (lockOpts.leaseStore) return lockOpts.leaseStore;
+    const mode = lockOpts.store || "auto";
+    const mongoOpts = lockOpts.mongo || {};
+    const envUri = (process.env.MONGODB_URI || "").trim();
+    const databaseUrl = (process.env.DATABASE_URL || "").trim();
+    const fallbackUri = /^mongodb(\+srv)?:\/\//.test(databaseUrl) ? databaseUrl : "";
+    const uri = (mongoOpts.uri || envUri || fallbackUri).trim();
+    if (mode === "file") return new FileLeaseStore(this.dir);
+    const useMongo = mode === "mongo" || (mode === "auto" && !!uri);
+    if (!useMongo) return new FileLeaseStore(this.dir);
+    if (!uri) {
+      throw new Error(
+        "Session lock store is set to 'mongo' but no MongoDB URI is configured. Set lock.mongo.uri, MONGODB_URI, or DATABASE_URL."
+      );
+    }
+    const prefix = (process.env.MONGODB_COLLECTION_PREFIX || "").trim();
+    const collection =
+      mongoOpts.collection || (prefix ? `${prefix.replace(/_*$/, "_")}process_leases` : "sdk_process_leases");
+    const dbName = mongoOpts.dbName || (process.env.MONGODB_DB || "").trim() || undefined;
+    const key = mongoOpts.key || "default";
+    return new MongoLeaseStore({ ...mongoOpts, uri, dbName, collection, key });
   }
 
-  private isPidAlive(pid: number): boolean {
-    if (!Number.isInteger(pid) || pid <= 0) return false;
-    if (pid === process.pid) return true;
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch (e: any) {
-      return e?.code === "EPERM";
-    }
+  private leaseConflictError(record: LeaseRecord | null, sessionId?: string): Error {
+    const who =
+      record && record.pid ? ` (pid ${record.pid}${record.hostname ? " on " + record.hostname : ""})` : "";
+    const err = new Error(
+      `Session is locked by another process${who}${sessionId ? ": " + sessionId : ""}`
+    ) as Error & { code?: string };
+    err.code = LEASE_LOCK_CODE;
+    return err;
   }
 
-  private acquireProcessLock(sessionId: string, platform: SessionPlatform, accountId: string): void {
-    if (!this.lockSettings.enabled) return;
-    if (this.processLocks.has(sessionId)) return;
+  private isLeaseConflict(error: unknown): boolean {
+    const e = error as { code?: string; message?: string } | null;
+    return e?.code === LEASE_LOCK_CODE || /locked by another process/.test(String(e?.message || ""));
+  }
 
-    let dir: string;
-    try {
-      dir = this.sessionPath(platform, accountId);
-      fs.mkdirSync(dir, { recursive: true });
-    } catch (e: any) {
-      throw new Error(`Cannot prepare session directory for lock: ${String(e?.message || e)}`, { cause: e });
-    }
-    const file = path.join(dir, SESSION_LOCK_FILE);
-    const hostname = os.hostname();
-    const token = crypto.randomUUID();
-    const payload = JSON.stringify({
+  private async readLeaseRecord(): Promise<LeaseRecord | null> {
+    return this.leaseStore.read();
+  }
+
+  private async acquireLeaseRecord(sessionId?: string): Promise<LeaseRecord> {
+    const now = Date.now();
+    const result = await this.leaseStore.claim({
       pid: process.pid,
       pidStart: processStartMarker(process.pid),
-      hostname,
-      token,
-      acquiredAt: Date.now()
+      hostname: os.hostname(),
+      now,
+      ttlMs: this.lockSettings.ttlMs
     });
+    if (!result.acquired) throw this.leaseConflictError(result.current, sessionId);
+    return result.record;
+  }
 
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const fd = fs.openSync(file, "wx", 0o600);
-        try {
-          fs.writeFileSync(fd, payload, "utf8");
-        } finally {
-          fs.closeSync(fd);
-        }
-        this.processLocks.set(sessionId, { file, token });
-        return;
-      } catch (e: any) {
-        if (e?.code !== "EEXIST") {
-          throw new Error(`Could not acquire session lock for ${sessionId}: ${String(e?.message || e)}`, {
-            cause: e
-          });
-        }
-      }
+  private async renewLeaseRecord(lease: HeldLease): Promise<LeaseRecord | null> {
+    return this.leaseStore.renew(lease.token, lease.epoch, Date.now(), this.lockSettings.ttlMs);
+  }
 
-      let info: any = null;
-      try {
-        info = JSON.parse(fs.readFileSync(file, "utf8"));
-      } catch {}
-
-      let stale = false;
-      if (!info || typeof info !== "object") {
-        try {
-          const stat = fs.statSync(file);
-          const ageMs = Date.now() - stat.mtimeMs;
-          const threshold = this.lockSettings.staleMs > 0 ? this.lockSettings.staleMs : 5000;
-          // A corrupt/partial lock is only replaced once it is clearly stale,
-          // so a concurrent writer that has just created the file is not raced.
-          stale = this.lockSettings.stealStale && ageMs > threshold;
-        } catch {
-          stale = true;
-        }
-      } else if (String(info.hostname || "") === hostname) {
-        const pid = Number(info.pid);
-        if (!this.isPidAlive(pid)) {
-          stale = this.lockSettings.stealStale;
-        } else if (this.lockSettings.stealStale && info.pidStart) {
-          // Same PID but a different process start time means the PID was reused
-          // (e.g. after a reboot), so the lock belongs to a dead process.
-          const currentStart = processStartMarker(pid);
-          if (currentStart && String(info.pidStart) !== currentStart) stale = true;
-        }
-      } else if (
-        this.lockSettings.staleMs > 0 &&
-        Date.now() - Number(info.acquiredAt || 0) > this.lockSettings.staleMs
-      ) {
-        stale = true;
-      }
-
-      if (stale) {
-        this.removeStaleLock(file, info && typeof info === "object" ? String(info.token || "") : "");
-        continue;
-      }
-
-      const who =
-        info && info.pid
-          ? `pid ${info.pid}${info.hostname ? " on " + info.hostname : ""}`
-          : "another process";
-      throw new Error(`Session is locked by another process (${who}): ${sessionId}`);
+  private async renewLeaseRecordWithTimeout(lease: HeldLease): Promise<LeaseRecord | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        this.renewLeaseRecord(lease),
+        new Promise<null>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error(`Lease renewal timed out after ${this.lockSettings.renewTimeoutMs}ms`)),
+            this.lockSettings.renewTimeoutMs
+          );
+        })
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    throw new Error(`Could not acquire session lock for ${sessionId}`);
+  }
+
+  private async releaseLeaseRecord(lease: HeldLease): Promise<boolean> {
+    return this.leaseStore.release(lease.token, lease.epoch, Date.now());
+  }
+
+  private emitLease(state: string, data: Record<string, unknown> = {}): void {
+    const payload = {
+      state,
+      ...(this.lease ? { epoch: this.lease.epoch } : {}),
+      ...data,
+      at: Date.now()
+    };
+    try {
+      this.emit("lease", payload);
+    } catch {}
+    try {
+      this.emit("lease:" + state, payload);
+    } catch {}
+  }
+
+  private async acquireLease(sessionId?: string): Promise<void> {
+    if (!this.lockSettings.enabled) return;
+    const record = await this.acquireLeaseRecord(sessionId);
+    if (this.shuttingDown) {
+      try {
+        await this.releaseLeaseRecord({
+          token: String(record.owner),
+          epoch: record.epoch,
+          ttlMs: this.lockSettings.ttlMs,
+          expiresAt: Number(record.expiresAt || Date.now()),
+          guardAt: Number(record.expiresAt || Date.now()) - this.lockSettings.guardMs,
+          acquiredAt: Date.now(),
+          anchorWall: Date.now(),
+          anchorMono: monotonicNow(),
+          lastFileCheckMono: monotonicNow()
+        });
+      } catch {}
+      return;
+    }
+    const mono = monotonicNow();
+    const now = Date.now();
+    this.lease = {
+      token: String(record.owner),
+      epoch: record.epoch,
+      ttlMs: this.lockSettings.ttlMs,
+      expiresAt: Number(record.expiresAt || now + this.lockSettings.ttlMs),
+      guardAt: Number(record.expiresAt || now + this.lockSettings.ttlMs) - this.lockSettings.guardMs,
+      acquiredAt: now,
+      anchorWall: now,
+      anchorMono: mono,
+      lastFileCheckMono: mono
+    };
+    this.leaseTransition = "none";
+    this.openGate();
+    this.emitLease("acquired", {
+      sessionId,
+      ttlMs: this.lockSettings.ttlMs,
+      expiresAt: this.lease.expiresAt
+    });
   }
 
   /**
-   * Remove a lock we judged stale. The rename is atomic, and after the rename
-   * we verify nobody replaced the lock with a fresh one in the meantime; if
-   * they did, we put it back instead of stealing their session.
+   * Make sure this process owns the lease before starting a session. Returns
+   * true when this call acquired it, false when it was already held.
    */
-  private removeStaleLock(file: string, expectedToken: string): boolean {
-    const tomb = `${file}.stale.${process.pid}.${crypto.randomUUID()}`;
-    try {
-      fs.renameSync(file, tomb);
-    } catch {
-      return false;
-    }
-    let token = "";
-    try {
-      const parsed = JSON.parse(fs.readFileSync(tomb, "utf8"));
-      if (parsed && typeof parsed === "object") token = String(parsed.token || "");
-    } catch {}
-    if (expectedToken && token && token !== expectedToken) {
-      try {
-        if (!fs.existsSync(file)) fs.renameSync(tomb, file);
-        else fs.unlinkSync(tomb);
-      } catch {
-        try {
-          fs.unlinkSync(tomb);
-        } catch {}
+  private async ensureLease(sessionId?: string): Promise<boolean> {
+    if (!this.lockSettings.enabled) return false;
+    if (this.lease) {
+      if (this.leaseTransition !== "none") {
+        const err = new Error(
+          `Session lease is unavailable while ${this.leaseTransition === "guard" ? "closing" : "lost"}`
+        ) as Error & { code?: string };
+        err.code = LEASE_LOCK_CODE;
+        throw err;
       }
-      return false;
+      if (this.gateOpen && this.ownershipAllowedSync(false)) return false;
+      const err = new Error("Session lease ownership is being validated") as Error & { code?: string };
+      err.code = LEASE_LOCK_CODE;
+      throw err;
     }
-    try {
-      fs.unlinkSync(tomb);
-    } catch {}
+    if (this.leaseTransition !== "none") {
+      const err = new Error("Session lease is temporarily unavailable") as Error & { code?: string };
+      err.code = LEASE_LOCK_CODE;
+      throw err;
+    }
+    await this.acquireLease(sessionId);
     return true;
   }
 
-  private releaseProcessLock(sessionId: string): void {
-    const held = this.processLocks.get(sessionId);
-    if (!held) return;
-    this.processLocks.delete(sessionId);
+  private closeGate(): void {
+    this.gateOpen = false;
+    this.gateGeneration++;
+    this.clearLeaseTimers();
+  }
+
+  private openGate(): void {
+    const lease = this.lease;
+    if (!lease) return;
+    this.gateOpen = true;
+    this.gateGeneration++;
+    lease.anchorWall = Date.now();
+    lease.anchorMono = monotonicNow();
+    lease.lastFileCheckMono = lease.anchorMono;
+    this.scheduleLeaseTimers();
+  }
+
+  private clearRenewAndGuardTimers(): void {
+    if (this.leaseRenewTimer) {
+      clearTimeout(this.leaseRenewTimer);
+      this.leaseRenewTimer = null;
+    }
+    if (this.leaseGuardTimer) {
+      clearTimeout(this.leaseGuardTimer);
+      this.leaseGuardTimer = null;
+    }
+  }
+
+  private clearLeaseTimers(): void {
+    this.clearRenewAndGuardTimers();
+    if (this.leaseRetryTimer) {
+      clearTimeout(this.leaseRetryTimer);
+      this.leaseRetryTimer = null;
+    }
+  }
+
+  private scheduleLeaseRetry(lease: HeldLease): void {
+    if (this.lease !== lease || !this.gateOpen) return;
+    if (this.leaseRetryTimer) {
+      clearTimeout(this.leaseRetryTimer);
+      this.leaseRetryTimer = null;
+    }
+    const wall = Date.now();
+    if (wall >= lease.guardAt) {
+      this.closeGate();
+      if (wall >= lease.expiresAt) void this.handleLeaseLost("lease expired");
+      else void this.handleLeaseGuard("lease deadline guard reached");
+      return;
+    }
+    const delay = Math.max(1, Math.min(this.lockSettings.retryMs, lease.guardAt - wall));
+    this.leaseRetryTimer = setTimeout(() => {
+      this.leaseRetryTimer = null;
+      this.onRenewTimer(lease);
+    }, delay);
+  }
+
+  private scheduleLeaseTimers(): void {
+    this.clearRenewAndGuardTimers();
+    const lease = this.lease;
+    if (!lease || !this.gateOpen || this.leaseTransition !== "none") return;
+    const wall = Date.now();
+    lease.anchorWall = wall;
+    lease.anchorMono = monotonicNow();
+    const renewDelay = Math.max(1, Math.min(this.lockSettings.renewMs, Math.max(1, lease.expiresAt - wall)));
+    this.leaseRenewTimer = setTimeout(() => {
+      this.leaseRenewTimer = null;
+      this.onRenewTimer(lease);
+    }, renewDelay);
+    const guardDelay = Math.max(0, lease.guardAt - wall);
+    this.leaseGuardTimer = setTimeout(() => {
+      this.leaseGuardTimer = null;
+      this.onGuardTimer(lease);
+    }, guardDelay);
+  }
+
+  private async onRenewTimer(lease: HeldLease): Promise<void> {
+    if (this.lease !== lease || !this.gateOpen || this.leaseTransition !== "none" || this.shuttingDown)
+      return;
+    if (!this.ownershipAllowedSync(false)) return;
+    const gateGen = this.gateGeneration;
     try {
-      const raw = JSON.parse(fs.readFileSync(held.file, "utf8"));
-      if (raw && raw.token === held.token) fs.unlinkSync(held.file);
-    } catch {}
+      const next = await this.renewLeaseRecordWithTimeout(lease);
+      if (
+        this.lease !== lease ||
+        this.shuttingDown ||
+        !this.gateOpen ||
+        this.leaseTransition !== "none" ||
+        gateGen !== this.gateGeneration
+      ) {
+        return;
+      }
+      if (!next) {
+        this.closeGate();
+        if (Date.now() >= lease.expiresAt) void this.handleLeaseLost("lease expired during renewal");
+        else void this.handleLeaseLost("lease ownership lost during renewal");
+        return;
+      }
+      lease.expiresAt = Number(next.expiresAt || 0);
+      lease.guardAt = lease.expiresAt - this.lockSettings.guardMs;
+      this.emitLease("renewed", { epoch: lease.epoch, expiresAt: lease.expiresAt });
+      this.scheduleLeaseTimers();
+    } catch (e: any) {
+      if (
+        this.lease !== lease ||
+        this.shuttingDown ||
+        !this.gateOpen ||
+        this.leaseTransition !== "none" ||
+        gateGen !== this.gateGeneration
+      ) {
+        return;
+      }
+      const wall = Date.now();
+      if (wall >= lease.expiresAt) {
+        this.closeGate();
+        void this.handleLeaseLost("lease expired after renewal failure");
+        return;
+      }
+      if (wall >= lease.guardAt) {
+        this.closeGate();
+        void this.handleLeaseGuard("lease deadline guard reached after renewal failure");
+        return;
+      }
+      this.emitLease("renew:error", { error: String(e?.message || e) });
+      this.scheduleLeaseRetry(lease);
+    }
+  }
+
+  private onGuardTimer(lease: HeldLease): void {
+    if (this.lease !== lease || !this.gateOpen || this.leaseTransition !== "none" || this.shuttingDown)
+      return;
+    const wall = Date.now();
+    if (wall < lease.guardAt) {
+      this.leaseGuardTimer = setTimeout(
+        () => {
+          this.leaseGuardTimer = null;
+          this.onGuardTimer(lease);
+        },
+        Math.max(0, lease.guardAt - wall)
+      );
+      return;
+    }
+    this.closeGate();
+    if (wall >= lease.expiresAt) void this.handleLeaseLost("lease expired at deadline guard");
+    else void this.handleLeaseGuard("lease deadline guard reached");
+  }
+
+  /**
+   * Synchronous fail-closed ownership check used by every inbound callback,
+   * outbound send and credential write. Detects suspend/resume via wall-clock
+   * vs monotonic-clock divergence and forces a file-level epoch check.
+   */
+  private ownershipAllowedSync(forceFileCheck = false): boolean {
+    if (!this.lockSettings.enabled) return true;
+    const lease = this.lease;
+    if (!lease || !this.gateOpen || this.leaseTransition !== "none") return false;
+    const wall = Date.now();
+    const mono = monotonicNow();
+    const drift = Math.abs(wall - lease.anchorWall - (mono - lease.anchorMono));
+    if (drift > this.lockSettings.resumeSkewMs) {
+      this.closeGate();
+      this.emitLease("suspend-detected", { driftMs: Math.round(drift) });
+      this.startOwnershipValidation();
+      return false;
+    }
+    if (wall >= lease.expiresAt) {
+      this.closeGate();
+      void this.handleLeaseLost("lease expired");
+      return false;
+    }
+    if (wall >= lease.guardAt) {
+      this.closeGate();
+      void this.handleLeaseGuard("lease deadline guard reached");
+      return false;
+    }
+    if (
+      this.leaseStore.readSync &&
+      (forceFileCheck || mono - lease.lastFileCheckMono >= this.lockSettings.fileCheckMs)
+    ) {
+      lease.lastFileCheckMono = mono;
+      let record: LeaseRecord | null;
+      try {
+        record = this.leaseStore.readSync();
+      } catch (e: any) {
+        this.closeGate();
+        this.emitLease("validate:error", { error: String(e?.message || e) });
+        this.startOwnershipValidation();
+        return false;
+      }
+      if (!record || record.owner !== lease.token || record.epoch !== lease.epoch) {
+        this.closeGate();
+        void this.handleLeaseLost("lease ownership lost");
+        return false;
+      }
+      const exp = Number(record.expiresAt || 0);
+      if (wall >= exp) {
+        this.closeGate();
+        void this.handleLeaseLost("lease expired");
+        return false;
+      }
+      const guard = exp - this.lockSettings.guardMs;
+      lease.expiresAt = exp;
+      lease.guardAt = guard;
+      if (wall >= guard) {
+        this.closeGate();
+        void this.handleLeaseGuard("lease deadline guard reached");
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private startOwnershipValidation(): void {
+    if (this.leaseValidationPromise) {
+      this.validationPending = true;
+      return;
+    }
+    const lease = this.lease;
+    if (!lease || this.shuttingDown) return;
+    const gateGen = this.gateGeneration;
+    const serial = ++this.leaseValidationSerial;
+    const p = (async () => {
+      try {
+        const record = await this.readLeaseRecord();
+        if (this.lease !== lease || this.shuttingDown) return;
+        if (gateGen !== this.gateGeneration) return;
+        if (this.gateOpen || this.leaseTransition !== "none") return;
+        const wall = Date.now();
+        if (!record || record.owner !== lease.token || record.epoch !== lease.epoch) {
+          void this.handleLeaseLost("lease ownership lost during validation");
+          return;
+        }
+        const exp = Number(record.expiresAt || 0);
+        if (wall >= exp) {
+          void this.handleLeaseLost("lease expired during validation");
+          return;
+        }
+        const guard = exp - this.lockSettings.guardMs;
+        lease.expiresAt = exp;
+        lease.guardAt = guard;
+        if (wall >= guard) {
+          void this.handleLeaseGuard("lease deadline guard reached during validation");
+          return;
+        }
+        if (this.lease !== lease || this.shuttingDown || gateGen !== this.gateGeneration) return;
+        this.openGate();
+        this.emitLease("validated", { epoch: lease.epoch, expiresAt: lease.expiresAt });
+      } catch (e: any) {
+        if (this.lease !== lease || this.shuttingDown || gateGen !== this.gateGeneration || this.gateOpen)
+          return;
+        this.emitLease("validate:error", { error: String(e?.message || e) });
+        const wall = Date.now();
+        if (wall >= lease.expiresAt) {
+          void this.handleLeaseLost("lease expired while validating");
+          return;
+        }
+        if (wall >= lease.guardAt) {
+          void this.handleLeaseGuard("lease deadline guard reached while validating");
+          return;
+        }
+        if (!this.leaseRetryTimer) {
+          this.leaseRetryTimer = setTimeout(
+            () => {
+              this.leaseRetryTimer = null;
+              this.startOwnershipValidation();
+            },
+            Math.max(1, Math.min(this.lockSettings.retryMs, lease.guardAt - wall))
+          );
+        }
+      } finally {
+        if (this.leaseValidationSerial === serial) this.leaseValidationPromise = null;
+        if (this.validationPending) {
+          this.validationPending = false;
+          if (!this.gateOpen && this.lease && !this.shuttingDown) this.startOwnershipValidation();
+        }
+      }
+    })();
+    this.leaseValidationPromise = p;
+  }
+
+  private captureDesiredActive(): void {
+    for (const [id, entry] of this.sessions) {
+      if (entry.startedAt !== undefined) this.standbyDesired.add(id);
+    }
+  }
+
+  private async settleWithin(tasks: Promise<unknown>[], ms: number): Promise<boolean> {
+    if (!tasks.length) return true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), Math.max(0, ms));
+    });
+    try {
+      const all = Promise.allSettled(tasks).then(() => true);
+      return await Promise.race([all, timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  private async gracefulCloseEntries(entries: [string, SessionEntry][]): Promise<[string, SessionEntry][]> {
+    if (!entries.length) return [];
+    const done = entries.map(() => false);
+    const tasks = entries.map(([, entry], i) =>
+      (async () => {
+        try {
+          await entry.adapter.disconnect();
+          done[i] = true;
+        } catch {
+          // Not gracefully closed: leave it for the hard-close pass.
+        }
+      })()
+    );
+    const completed = await this.settleWithin(tasks, this.lockSettings.gracefulShutdownMs);
+    if (completed) return [];
+    const snapshot = [...done];
+    return entries.filter((_, i) => !snapshot[i]);
+  }
+
+  private async hardCloseEntries(entries: [string, SessionEntry][]): Promise<void> {
+    if (!entries.length) return;
+    const tasks = entries.map(([, entry]) =>
+      (async () => {
+        try {
+          await entry.adapter.destroy();
+        } catch {
+          try {
+            await entry.adapter.disconnect();
+          } catch {}
+        }
+      })()
+    );
+    await this.settleWithin(tasks, this.lockSettings.hardCloseMs);
+    for (const [id, entry] of entries) this.wireAdapter(id, entry.adapter);
+  }
+
+  private async closeAllSessionsForLease(mode: "graceful" | "hard"): Promise<void> {
+    const entries = [...this.sessions.entries()].filter(([, e]) => e.startedAt !== undefined);
+    for (const id of [...this.sessions.keys()]) this.cancelReconnect(id);
+    if (!entries.length) return;
+    this.closingOperations++;
+    try {
+      for (const [id, entry] of entries) {
+        entry.startedAt = undefined;
+        this.updateInfo(id, { status: "stopping" });
+      }
+      if (mode === "hard") {
+        await this.hardCloseEntries(entries);
+      } else {
+        const remaining = await this.gracefulCloseEntries(entries);
+        if (remaining.length) await this.hardCloseEntries(remaining);
+      }
+      for (const [id] of entries) {
+        this.updateInfo(id, { status: "stopped", error: undefined });
+        this.emitSession(id, "stopped", { lease: true });
+      }
+    } finally {
+      this.closingOperations--;
+    }
+  }
+
+  private handleLeaseGuard(reason: string): Promise<void> {
+    if (this.leaseShutdownPromise) return this.leaseShutdownPromise;
+    this.closeGate();
+    this.leaseTransition = "guard";
+    const lease = this.lease;
+    this.captureDesiredActive();
+    this.emitLease("guard", { reason, epoch: lease?.epoch });
+    const run = (async () => {
+      try {
+        await this.closeAllSessionsForLease("graceful");
+        let released = false;
+        if (lease && this.lease === lease) {
+          try {
+            released = await this.releaseLeaseRecord(lease);
+          } catch (e: any) {
+            this.emitLease("release:error", { error: String(e?.message || e) });
+          }
+        }
+        this.emitLease(released ? "released" : "lost", { reason: "guard", epoch: lease?.epoch });
+      } finally {
+        this.clearLeaseTimers();
+        this.cancelStandbyTimer();
+        this.lease = null;
+        this.gateOpen = false;
+        this.leaseTransition = "none";
+        this.leaseShutdownPromise = null;
+        if (!this.shuttingDown) this.armStandby();
+      }
+    })();
+    this.leaseShutdownPromise = run;
+    return run;
+  }
+
+  private handleLeaseLost(reason: string): Promise<void> {
+    if (this.leaseShutdownPromise) return this.leaseShutdownPromise;
+    this.closeGate();
+    this.leaseTransition = "loss";
+    const lease = this.lease;
+    this.captureDesiredActive();
+    this.emitLease("lost", { reason, epoch: lease?.epoch });
+    const run = (async () => {
+      try {
+        await this.closeAllSessionsForLease("hard");
+      } finally {
+        // Never release on ownership loss: the lease may already belong to a
+        // newer owner, and its TTL/CAS protects the next takeover.
+        this.clearLeaseTimers();
+        this.cancelStandbyTimer();
+        this.lease = null;
+        this.gateOpen = false;
+        this.leaseTransition = "none";
+        this.leaseShutdownPromise = null;
+        this.emitLease("standby", { reason });
+        if (!this.shuttingDown) this.armStandby();
+      }
+    })();
+    this.leaseShutdownPromise = run;
+    return run;
+  }
+
+  private cancelStandbyTimer(): void {
+    if (this.standbyTimer) {
+      clearTimeout(this.standbyTimer);
+      this.standbyTimer = null;
+    }
+  }
+
+  private armStandby(delayMs = this.lockSettings.pollMs): void {
+    this.cancelStandbyTimer();
+    if (!this.lockSettings.enabled || this.shuttingDown || this.lease || this.leaseTransition !== "none")
+      return;
+    if (this.standbyDesired.size === 0 && this.pendingRecoveries.size === 0) return;
+    this.emitLease("standby", { pollMs: delayMs });
+    this.standbyTimer = setTimeout(
+      () => {
+        this.standbyTimer = null;
+        void this.standbyTick();
+      },
+      Math.max(1, delayMs)
+    );
+  }
+
+  private async standbyTick(): Promise<void> {
+    if (this.shuttingDown || !this.lockSettings.enabled || this.leaseTransition !== "none" || this.lease)
+      return;
+    for (const id of [...this.standbyDesired]) {
+      if (!this.sessions.has(id) && !this.pendingRecoveries.has(id)) this.standbyDesired.delete(id);
+    }
+    if (this.standbyDesired.size === 0 && this.pendingRecoveries.size === 0) return;
+    try {
+      await this.acquireLease();
+    } catch (e) {
+      if (!this.shuttingDown) {
+        this.armStandby(
+          this.isLeaseConflict(e) ? this.lockSettings.pollMs : this.lockSettings.startupRetryMs
+        );
+      }
+      return;
+    }
+    if (this.shuttingDown || !this.lease) return;
+    this.emitLease("standby:acquired", { epoch: (this.lease as HeldLease | null)?.epoch });
+
+    const pending = [...this.pendingRecoveries.entries()];
+    this.pendingRecoveries.clear();
+    for (const [id, spec] of pending) {
+      if (this.shuttingDown || !this.lease || !this.gateOpen) break;
+      if (this.sessions.has(id)) continue;
+      try {
+        const adapter = await this.createAdapter(id, spec.platform, spec.accountId, spec.opts);
+        if (this.shuttingDown) {
+          try {
+            await adapter.destroy();
+          } catch {}
+          continue;
+        }
+        const info: SessionInfo = {
+          sessionId: id,
+          platform: spec.platform,
+          accountId: spec.accountId,
+          status: "stopped",
+          updatedAt: Date.now()
+        };
+        const entry: SessionEntry = { adapter, info, opts: spec.opts };
+        this.sessions.set(id, entry);
+        this.wireAdapter(id, adapter);
+        this.installAdapterGuards(id, adapter);
+        try {
+          await this.withLock(id, async () => {
+            const current = this.sessions.get(id);
+            if (current && !this.shuttingDown) await this.startEntry(id, current);
+          });
+          this.standbyDesired.delete(id);
+          this.pendingRecoveries.delete(id);
+        } catch (e: any) {
+          const msg = String(e?.message || e);
+          this.emitSession(id, "error", { message: "standby recover failed: " + msg });
+          if (this.isLeaseConflict(e) && !this.lease) {
+            this.pendingRecoveries.set(id, spec);
+            this.standbyDesired.add(id);
+          } else if (entry.startedAt === undefined && !this.isLeaseConflict(e)) {
+            this.emitSession(id, "failed", { error: msg });
+          }
+        }
+      } catch (e: any) {
+        const msg = String(e?.message || e);
+        this.emitSession(id, "error", { message: "standby recover failed: " + msg });
+        this.pendingRecoveries.set(id, spec);
+        this.standbyDesired.add(id);
+      }
+    }
+
+    for (const id of [...this.standbyDesired]) {
+      if (this.shuttingDown || !this.lease || !this.gateOpen) break;
+      const entry = this.sessions.get(id);
+      if (!entry) {
+        if (!this.pendingRecoveries.has(id)) this.standbyDesired.delete(id);
+        continue;
+      }
+      try {
+        await this.withLock(id, async () => {
+          const current = this.sessions.get(id);
+          if (!current || this.shuttingDown) return;
+          if (current.startedAt !== undefined) {
+            this.standbyDesired.delete(id);
+            return;
+          }
+          await this.startEntry(id, current);
+          this.standbyDesired.delete(id);
+        });
+      } catch (e: any) {
+        const msg = String(e?.message || e);
+        this.emitSession(id, "error", { message: "standby start failed: " + msg });
+        if (this.isLeaseConflict(e)) {
+          // Keep queued for the next acquisition attempt.
+        } else if (entry.startedAt !== undefined) {
+          this.standbyDesired.delete(id);
+        } else {
+          this.standbyDesired.add(id);
+        }
+      }
+    }
+    if (!this.shuttingDown && (this.standbyDesired.size || this.pendingRecoveries.size)) this.armStandby();
+  }
+
+  private async maybeReleaseIdleLease(): Promise<void> {
+    if (!this.lockSettings.enabled || this.leaseTransition !== "none") return;
+    if (this.closingOperations > 0) return;
+    const active = [...this.sessions.values()].some((e) => e.startedAt !== undefined);
+    if (active) return;
+    const lease = this.lease;
+    if (lease) {
+      let released = false;
+      try {
+        released = await this.releaseLeaseRecord(lease);
+      } catch (e: any) {
+        this.emitLease("release:error", { error: String(e?.message || e) });
+      }
+      if (this.lease === lease) {
+        this.closeGate();
+        this.clearLeaseTimers();
+        this.lease = null;
+        this.gateOpen = false;
+        this.emitLease(released ? "released" : "lost", { reason: "idle", epoch: lease.epoch });
+      }
+    }
+    if (this.standbyDesired.size === 0 && this.pendingRecoveries.size === 0) this.cancelStandbyTimer();
+    else this.armStandby();
+  }
+
+  private installAdapterGuards(sessionId: string, adapter: PlatformAdapter): void {
+    if (!this.lockSettings.enabled || this.guardedAdapters.has(adapter)) return;
+    this.guardedAdapters.add(adapter);
+    const maybe = adapter as any;
+    if (typeof maybe.setOutboundGuard === "function") {
+      maybe.setOutboundGuard((purpose?: "send" | "write") => this.ownershipAllowedSync(purpose === "write"));
+    }
+    const original = adapter.sendMessage.bind(adapter);
+    adapter.sendMessage = (async (chatId: string, content: unknown, opts?: unknown) => {
+      if (!this.ownershipAllowedSync(true)) {
+        throw new Error("Session ownership lost: send dropped");
+      }
+      return original(chatId, content, opts);
+    }) as PlatformAdapter["sendMessage"];
+    void sessionId;
+  }
+
+  private guardIncomingActions<T extends Record<string, any>>(obj: T): T {
+    if (!this.lockSettings.enabled || !obj || typeof obj !== "object") return obj;
+    const copy: any = { ...obj };
+    let changed = false;
+    for (const key of [
+      "reply",
+      "send",
+      "edit",
+      "delete",
+      "react",
+      "typing",
+      "read",
+      "forward",
+      "download",
+      "showModal",
+      "answer"
+    ]) {
+      const fn = copy[key];
+      if (typeof fn === "function") {
+        copy[key] = (...args: unknown[]) => {
+          if (!this.ownershipAllowedSync(true)) {
+            throw new Error("Session ownership lost: action dropped");
+          }
+          return fn.apply(obj, args);
+        };
+        changed = true;
+      }
+    }
+    if (copy.interaction && typeof copy.interaction === "object") {
+      copy.interaction = this.guardIncomingActions(copy.interaction);
+      changed = true;
+    }
+    return changed ? copy : obj;
   }
 
   // --- reconnect policy --------------------------------------------------
@@ -469,8 +1200,14 @@ export class SessionManager extends EventEmitter {
     this.reconnectAttempts.delete(sessionId);
   }
 
+  private canRunSessions(): boolean {
+    if (this.shuttingDown) return false;
+    if (!this.lockSettings.enabled) return true;
+    return !!this.lease && this.gateOpen && this.leaseTransition === "none";
+  }
+
   private scheduleReconnect(sessionId: string, reason: string): void {
-    if (!this.reconnectPolicy.enabled || this.shuttingDown) return;
+    if (!this.reconnectPolicy.enabled || !this.canRunSessions()) return;
     const entry = this.sessions.get(sessionId);
     if (!entry || entry.startedAt === undefined) return;
     if (this.reconnectTimers.has(sessionId)) return;
@@ -487,7 +1224,8 @@ export class SessionManager extends EventEmitter {
 
     const timer = setTimeout(() => {
       this.reconnectTimers.delete(sessionId);
-      if (this.shuttingDown) return;
+      if (!this.canRunSessions()) return;
+      if (!this.ownershipAllowedSync(false)) return;
       const entryNow = this.sessions.get(sessionId);
       if (!entryNow || entryNow.startedAt === undefined) return;
       const status = this.getStatus(sessionId);
@@ -500,23 +1238,26 @@ export class SessionManager extends EventEmitter {
   }
 
   private async reconnectSession(sessionId: string, reason: string): Promise<void> {
+    if (!this.ownershipAllowedSync(false)) return;
     try {
       await this.withLock(sessionId, async () => {
+        if (!this.ownershipAllowedSync(false)) return;
         const entry = this.sessions.get(sessionId);
         if (!entry || this.shuttingDown || entry.startedAt === undefined) return;
         try {
           this.updateInfo(sessionId, { status: "stopping" });
           await entry.adapter.disconnect();
+          if (!this.ownershipAllowedSync(false)) return;
           this.updateInfo(sessionId, { status: "stopped", error: undefined });
           this.emitSession(sessionId, "stopped", { reconnect: true });
         } catch {}
-        this.releaseProcessLock(sessionId);
+        if (!this.ownershipAllowedSync(false)) return;
         await this.startEntry(sessionId, entry);
       });
     } catch (e: any) {
-      const error = String(e?.message || e);
+      const error = String((e as Error)?.message || e);
       this.emitSession(sessionId, "error", { message: "reconnect failed: " + error });
-      if (!this.shuttingDown && !/locked by another process/.test(error)) {
+      if (this.canRunSessions() && !this.isLeaseConflict(e)) {
         this.scheduleReconnect(sessionId, reason);
       }
     }
@@ -571,7 +1312,22 @@ export class SessionManager extends EventEmitter {
   }
 
   private wireAdapter(sessionId: string, adapter: PlatformAdapter): void {
-    adapter.on("status", (data: unknown) => {
+    const previous = this.adapterListeners.get(adapter);
+    if (previous) {
+      for (const [evt, fn] of previous) {
+        try {
+          adapter.off(evt, fn);
+        } catch {}
+      }
+    }
+    const handlers = new Map<string, (data: unknown) => void>();
+    const on = (evt: string, fn: (data: unknown) => void): void => {
+      handlers.set(evt, fn);
+      adapter.on(evt, fn);
+    };
+
+    on("status", (data: unknown) => {
+      if (!this.ownershipAllowedSync(false)) return;
       const info = data as SessionInfo;
       const status = info && (info as any).status;
       if (typeof status === "string") {
@@ -594,7 +1350,8 @@ export class SessionManager extends EventEmitter {
       }
       this.emitSession(sessionId, "status", info);
     });
-    adapter.on("error", (data: any) => {
+    on("error", (data: any) => {
+      if (!this.ownershipAllowedSync(false)) return;
       const entry = this.sessions.get(sessionId);
       const before = entry?.info.status;
       const online = entry && (before === "online" || before === "reconnecting");
@@ -611,14 +1368,39 @@ export class SessionManager extends EventEmitter {
       }
       this.emitSession(sessionId, "error", data);
     });
-    adapter.on("ready", (data: unknown) => this.emitSession(sessionId, "ready", data));
-    adapter.on("prepare", (data: unknown) => this.emitSession(sessionId, "prepare", data));
-    adapter.on("connect", (data: unknown) => this.emitSession(sessionId, "connect", data));
-    adapter.on("reconnecting", (data: unknown) => this.emitSession(sessionId, "reconnecting", data));
-    adapter.on("disconnected", (data: unknown) => this.emitSession(sessionId, "disconnected", data));
-    adapter.on("message", (data: unknown) => this.emitSession(sessionId, "message", data));
-    adapter.on("interaction", (data: unknown) => this.emitSession(sessionId, "interaction", data));
-    adapter.on("message_update", (data: unknown) => this.emitSession(sessionId, "message_update", data));
+    on("ready", (data: unknown) => {
+      if (!this.ownershipAllowedSync(false)) return;
+      this.emitSession(sessionId, "ready", data);
+    });
+    on("prepare", (data: unknown) => {
+      if (!this.ownershipAllowedSync(false)) return;
+      this.emitSession(sessionId, "prepare", data);
+    });
+    on("connect", (data: unknown) => {
+      if (!this.ownershipAllowedSync(false)) return;
+      this.emitSession(sessionId, "connect", data);
+    });
+    on("reconnecting", (data: unknown) => {
+      if (!this.ownershipAllowedSync(false)) return;
+      this.emitSession(sessionId, "reconnecting", data);
+    });
+    on("disconnected", (data: unknown) => {
+      if (!this.ownershipAllowedSync(false)) return;
+      this.emitSession(sessionId, "disconnected", data);
+    });
+    on("message", (data: unknown) => {
+      if (!this.ownershipAllowedSync(true)) return;
+      this.emitSession(sessionId, "message", this.guardIncomingActions(data as Record<string, any>));
+    });
+    on("interaction", (data: unknown) => {
+      if (!this.ownershipAllowedSync(true)) return;
+      this.emitSession(sessionId, "interaction", this.guardIncomingActions(data as Record<string, any>));
+    });
+    on("message_update", (data: unknown) => {
+      if (!this.ownershipAllowedSync(false)) return;
+      this.emitSession(sessionId, "message_update", data);
+    });
+    this.adapterListeners.set(adapter, handlers);
   }
 
   listSessions(): SessionInfo[] {
@@ -645,28 +1427,40 @@ export class SessionManager extends EventEmitter {
   }
 
   private async startEntry(sessionId: string, entry: SessionEntry): Promise<void> {
-    const { platform, accountId } = entry.info;
     try {
-      this.acquireProcessLock(sessionId, platform, accountId);
+      await this.ensureLease(sessionId);
+      if (this.shuttingDown) throw new Error("SessionManager is shut down");
       entry.startedAt = Date.now();
       this.updateInfo(sessionId, { status: "starting", error: undefined });
       await entry.adapter.initialize();
+      if (!this.ownershipAllowedSync(false)) {
+        throw new Error("Session ownership lost during start");
+      }
       await entry.adapter.connect();
+      if (!this.ownershipAllowedSync(false)) {
+        throw new Error("Session ownership lost during connect");
+      }
       const actual = entry.adapter.status;
       if (actual === "online" || actual === "awaiting_auth" || actual === "connecting") {
         this.updateInfo(sessionId, { status: actual, error: undefined });
       } else {
         this.updateInfo(sessionId, { status: "online", error: undefined });
       }
+      this.standbyDesired.delete(sessionId);
       this.emitSession(sessionId, "started", {});
     } catch (e: any) {
-      this.releaseProcessLock(sessionId);
       const error = String((e as Error)?.message || e);
+      const conflict = this.isLeaseConflict(e);
+      if (conflict) {
+        entry.startedAt = undefined;
+        this.standbyDesired.add(sessionId);
+        this.armStandby();
+      }
       this.updateInfo(sessionId, { status: "failed", error });
       this.emitSession(sessionId, "failed", { error });
       // Adapters that simply throw from connect() do not emit a status event;
       // schedule the same recovery path unless this was a lock conflict.
-      if (!/locked by another process/.test(error)) this.scheduleReconnect(sessionId, "failed");
+      if (!conflict && this.canRunSessions()) this.scheduleReconnect(sessionId, "failed");
       throw e;
     }
   }
@@ -699,8 +1493,11 @@ export class SessionManager extends EventEmitter {
         status: "stopped",
         updatedAt: Date.now()
       };
+      this.pendingRecoveries.delete(sessionId);
+      this.standbyDesired.delete(sessionId);
       this.sessions.set(sessionId, { adapter: entryAdapter, info, opts: normalised });
       this.wireAdapter(sessionId, entryAdapter);
+      this.installAdapterGuards(sessionId, entryAdapter);
       this.saveMeta(platform, accountId, normalised);
       return entryAdapter;
     });
@@ -710,6 +1507,7 @@ export class SessionManager extends EventEmitter {
     if (this.shuttingDown) throw new Error("SessionManager is shut down");
     if (!this.sessions.has(sessionId)) throw new Error(`Session not found: ${sessionId}`);
     this.cancelReconnect(sessionId);
+    this.standbyDesired.delete(sessionId);
     return this.withLock(sessionId, async () => {
       const entry = this.sessions.get(sessionId);
       if (!entry) throw new Error(`Session not found: ${sessionId}`);
@@ -722,13 +1520,38 @@ export class SessionManager extends EventEmitter {
   async stop(sessionId: string): Promise<boolean> {
     if (!this.sessions.has(sessionId)) return false;
     this.cancelReconnect(sessionId);
+    this.standbyDesired.delete(sessionId);
+    if (this.standbyDesired.size === 0 && this.pendingRecoveries.size === 0) this.cancelStandbyTimer();
     return this.withLock(sessionId, async () => {
       const entry = this.sessions.get(sessionId);
       if (!entry) return false;
+      if (entry.startedAt === undefined && entry.info.status === "stopped") {
+        await this.maybeReleaseIdleLease();
+        return true;
+      }
+      const wasActive = entry.startedAt !== undefined;
+      const otherActive = [...this.sessions.entries()].some(
+        ([id, other]) => id !== sessionId && other.startedAt !== undefined
+      );
+      if (wasActive && !otherActive && this.lockSettings.enabled) this.closeGate();
       entry.startedAt = undefined;
+      this.closingOperations++;
       try {
         this.updateInfo(sessionId, { status: "stopping" });
-        await entry.adapter.disconnect();
+        let error: any = null;
+        const disconnect = entry.adapter.disconnect().catch((e) => {
+          error = e;
+        });
+        const completed = await this.settleWithin([disconnect], this.lockSettings.gracefulShutdownMs);
+        if (!completed || error) {
+          // Graceful close timed out or failed: hard-close this session before
+          // releasing the lease.
+          try {
+            await this.settleWithin([entry.adapter.destroy()], this.lockSettings.hardCloseMs);
+          } catch {}
+          if (this.lockSettings.enabled) this.wireAdapter(sessionId, entry.adapter);
+        }
+        if (error) throw error;
         this.updateInfo(sessionId, { status: "stopped", error: undefined });
         this.emitSession(sessionId, "stopped", {});
         return true;
@@ -736,7 +1559,8 @@ export class SessionManager extends EventEmitter {
         this.updateInfo(sessionId, { status: "failed", error: String((e as Error)?.message || e) });
         throw e;
       } finally {
-        this.releaseProcessLock(sessionId);
+        this.closingOperations--;
+        await this.maybeReleaseIdleLease();
       }
     });
   }
@@ -744,23 +1568,31 @@ export class SessionManager extends EventEmitter {
   async destroy(sessionId: string): Promise<boolean> {
     if (!this.sessions.has(sessionId)) return false;
     this.cancelReconnect(sessionId);
+    this.standbyDesired.delete(sessionId);
+    this.pendingRecoveries.delete(sessionId);
     return this.withLock(sessionId, async () => {
       const entry = this.sessions.get(sessionId);
       if (!entry) return false;
-      entry.startedAt = undefined;
+      this.closingOperations++;
       try {
-        await entry.adapter.destroy();
-      } catch {}
-      this.releaseProcessLock(sessionId);
-      this.sessions.delete(sessionId);
-      // Remove persisted session data so it is not resurrected by recover().
-      try {
-        const parsed = parseSessionId(sessionId);
-        if (parsed)
-          fs.rmSync(this.sessionPath(parsed.platform, parsed.accountId), { recursive: true, force: true });
-      } catch {}
-      this.emitSession(sessionId, "destroyed", {});
-      return true;
+        entry.startedAt = undefined;
+        try {
+          await this.settleWithin([entry.adapter.destroy()], this.lockSettings.hardCloseMs);
+        } catch {}
+        this.sessions.delete(sessionId);
+        // Remove persisted session data so it is not resurrected by recover().
+        try {
+          const parsed = parseSessionId(sessionId);
+          if (parsed)
+            fs.rmSync(this.sessionPath(parsed.platform, parsed.accountId), { recursive: true, force: true });
+        } catch {}
+        this.emitSession(sessionId, "destroyed", {});
+        return true;
+      } finally {
+        this.closingOperations--;
+        await this.maybeReleaseIdleLease();
+        if (this.standbyDesired.size === 0 && this.pendingRecoveries.size === 0) this.cancelStandbyTimer();
+      }
     });
   }
 
@@ -768,32 +1600,43 @@ export class SessionManager extends EventEmitter {
     if (this.shuttingDown) throw new Error("SessionManager is shut down");
     if (!this.sessions.has(sessionId)) throw new Error(`Session not found: ${sessionId}`);
     this.cancelReconnect(sessionId);
+    this.standbyDesired.delete(sessionId);
     return this.withLock(sessionId, async () => {
       const entry = this.sessions.get(sessionId);
       if (!entry) throw new Error(`Session not found: ${sessionId}`);
       entry.startedAt = undefined;
+      this.closingOperations++;
+      let failed = false;
       try {
         this.updateInfo(sessionId, { status: "stopping" });
         await entry.adapter.disconnect();
         this.updateInfo(sessionId, { status: "stopped", error: undefined });
         this.emitSession(sessionId, "stopped", { restart: true });
       } catch (e: any) {
+        failed = true;
         this.updateInfo(sessionId, { status: "failed", error: String((e as Error)?.message || e) });
-        this.releaseProcessLock(sessionId);
         throw e;
+      } finally {
+        this.closingOperations--;
+        if (failed) await this.maybeReleaseIdleLease();
       }
-      this.releaseProcessLock(sessionId);
       await this.startEntry(sessionId, entry);
     });
   }
 
   async stopAll(): Promise<void> {
     const ids = [...this.sessions.keys()];
+    if (this.lockSettings.enabled && [...this.sessions.values()].some((e) => e.startedAt !== undefined)) {
+      this.closeGate();
+    }
     await Promise.all(ids.map((id) => this.stop(id).catch(() => {})));
   }
 
   async destroyAll(): Promise<void> {
     const ids = [...this.sessions.keys()];
+    if (this.lockSettings.enabled && [...this.sessions.values()].some((e) => e.startedAt !== undefined)) {
+      this.closeGate();
+    }
     await Promise.all(ids.map((id) => this.destroy(id).catch(() => {})));
   }
 
@@ -824,6 +1667,13 @@ export class SessionManager extends EventEmitter {
       return { recovered, failed };
     }
 
+    const candidates: {
+      sessionId: string;
+      platform: SessionPlatform;
+      accountId: string;
+      sessionOpts: SessionOptions;
+    }[] = [];
+
     for (const platformName of dirs) {
       if (!this.isKnownPlatform(platformName)) continue;
       const platform = platformName as SessionPlatform;
@@ -843,6 +1693,13 @@ export class SessionManager extends EventEmitter {
         if (!validateAccountId(accountId)) continue;
         const sessionId = qualifySessionId(platform, accountId);
         if (this.sessions.has(sessionId)) continue;
+        if (this.pendingRecoveries.has(sessionId)) {
+          failed.push({
+            sessionId,
+            error: "Session is locked by another process (standby recovery pending)"
+          });
+          continue;
+        }
 
         const meta = this.readMeta(platform, accountId);
         // WhatsApp can recover from creds.json alone; bots need their saved token.
@@ -855,94 +1712,162 @@ export class SessionManager extends EventEmitter {
           if (!hasCreds) continue;
         }
 
-        const sessionOpts: SessionOptions = meta || { platform, accountId };
-        try {
-          await this.withLock(sessionId, async () => {
-            if (this.shuttingDown) return;
-            const adapter = await this.createAdapter(sessionId, platform, accountId, sessionOpts);
-            if (this.shuttingDown) {
-              try {
-                await adapter.destroy();
-              } catch {}
-              return;
-            }
-
-            const info: SessionInfo = {
-              sessionId,
-              platform,
-              accountId,
-              status: "stopped",
-              updatedAt: Date.now()
-            };
-            const entry: SessionEntry = { adapter, info, opts: sessionOpts };
-            this.sessions.set(sessionId, entry);
-            this.wireAdapter(sessionId, adapter);
-
-            let locked = false;
-            const discard = async (): Promise<void> => {
-              entry.startedAt = undefined;
-              if (locked) {
-                this.releaseProcessLock(sessionId);
-                locked = false;
-              }
-              try {
-                await adapter.destroy();
-              } catch {
-                try {
-                  await adapter.disconnect();
-                } catch {}
-              }
-              if (this.sessions.get(sessionId) === entry) this.sessions.delete(sessionId);
-            };
-
-            try {
-              this.reconnectAttempts.delete(sessionId);
-              this.acquireProcessLock(sessionId, platform, accountId);
-              locked = true;
-              entry.startedAt = Date.now();
-              this.updateInfo(sessionId, { status: "starting" });
-              await adapter.initialize();
-              if (this.shuttingDown) {
-                await discard();
-                return;
-              }
-              await adapter.connect();
-              if (this.shuttingDown) {
-                await discard();
-                return;
-              }
-              const actual = adapter.status;
-              this.updateInfo(sessionId, {
-                status:
-                  actual === "online" || actual === "awaiting_auth" || actual === "connecting"
-                    ? actual
-                    : "online",
-                error: undefined
-              });
-              recovered.push(sessionId);
-              this.emitSession(sessionId, "started", { recovered: true });
-            } catch (e: any) {
-              if (this.shuttingDown) {
-                await discard();
-                return;
-              }
-              if (locked) {
-                this.releaseProcessLock(sessionId);
-                locked = false;
-              }
-              const error = String((e as Error)?.message || e);
-              failed.push({ sessionId, error });
-              this.updateInfo(sessionId, { status: "failed", error });
-              this.emitSession(sessionId, "failed", { error });
-              if (!/locked by another process/.test(error)) this.scheduleReconnect(sessionId, "failed");
-            }
-          });
-        } catch (e: any) {
-          failed.push({ sessionId, error: String((e as Error)?.message || e) });
-        }
+        candidates.push({
+          sessionId,
+          platform,
+          accountId,
+          sessionOpts: meta || { platform, accountId }
+        });
       }
     }
 
+    if (candidates.length === 0) return { recovered, failed };
+
+    if (this.lockSettings.enabled) {
+      try {
+        await this.ensureLease();
+      } catch (e: any) {
+        const isConflict = this.isLeaseConflict(e);
+        const error = String((e as Error)?.message || e);
+        for (const candidate of candidates) {
+          failed.push({ sessionId: candidate.sessionId, error });
+          this.pendingRecoveries.set(candidate.sessionId, {
+            platform: candidate.platform,
+            accountId: candidate.accountId,
+            opts: candidate.sessionOpts
+          });
+          this.standbyDesired.add(candidate.sessionId);
+        }
+        this.armStandby(isConflict ? this.lockSettings.pollMs : this.lockSettings.startupRetryMs);
+        return { recovered, failed };
+      }
+    }
+
+    for (const { sessionId, platform, accountId, sessionOpts } of candidates) {
+      try {
+        await this.withLock(sessionId, async () => {
+          if (this.shuttingDown) return;
+          if (this.lockSettings.enabled) {
+            try {
+              await this.ensureLease(sessionId);
+            } catch (e: any) {
+              const error = String((e as Error)?.message || e);
+              failed.push({ sessionId, error });
+              if (this.isLeaseConflict(e)) {
+                this.pendingRecoveries.set(sessionId, {
+                  platform,
+                  accountId,
+                  opts: sessionOpts
+                });
+                this.standbyDesired.add(sessionId);
+                this.armStandby();
+              }
+              return;
+            }
+          }
+          if (this.shuttingDown) {
+            await this.maybeReleaseIdleLease();
+            return;
+          }
+
+          const adapter = await this.createAdapter(sessionId, platform, accountId, sessionOpts);
+          if (this.shuttingDown) {
+            try {
+              await adapter.destroy();
+            } catch {}
+            await this.maybeReleaseIdleLease();
+            return;
+          }
+
+          const info: SessionInfo = {
+            sessionId,
+            platform,
+            accountId,
+            status: "stopped",
+            updatedAt: Date.now()
+          };
+          const entry: SessionEntry = { adapter, info, opts: sessionOpts };
+          this.sessions.set(sessionId, entry);
+          this.wireAdapter(sessionId, adapter);
+          this.installAdapterGuards(sessionId, adapter);
+
+          const discard = async (): Promise<void> => {
+            entry.startedAt = undefined;
+            try {
+              await adapter.destroy();
+            } catch {
+              try {
+                await adapter.disconnect();
+              } catch {}
+            }
+            if (this.sessions.get(sessionId) === entry) this.sessions.delete(sessionId);
+            await this.maybeReleaseIdleLease();
+          };
+
+          try {
+            this.reconnectAttempts.delete(sessionId);
+            entry.startedAt = Date.now();
+            this.updateInfo(sessionId, { status: "starting" });
+            await adapter.initialize();
+            if (this.shuttingDown) {
+              await discard();
+              return;
+            }
+            if (!this.ownershipAllowedSync(false)) {
+              await discard();
+              return;
+            }
+            await adapter.connect();
+            if (this.shuttingDown) {
+              await discard();
+              return;
+            }
+            if (!this.ownershipAllowedSync(false)) {
+              await discard();
+              return;
+            }
+            const actual = adapter.status;
+            this.updateInfo(sessionId, {
+              status:
+                actual === "online" || actual === "awaiting_auth" || actual === "connecting"
+                  ? actual
+                  : "online",
+              error: undefined
+            });
+            this.standbyDesired.delete(sessionId);
+            recovered.push(sessionId);
+            this.emitSession(sessionId, "started", { recovered: true });
+          } catch (e: any) {
+            if (this.shuttingDown) {
+              await discard();
+              return;
+            }
+            const error = String((e as Error)?.message || e);
+            failed.push({ sessionId, error });
+            if (this.isLeaseConflict(e)) {
+              entry.startedAt = undefined;
+              this.pendingRecoveries.set(sessionId, {
+                platform,
+                accountId,
+                opts: sessionOpts
+              });
+              this.standbyDesired.add(sessionId);
+              await discard();
+              this.armStandby();
+              return;
+            }
+            this.updateInfo(sessionId, { status: "failed", error });
+            this.emitSession(sessionId, "failed", { error });
+            if (this.canRunSessions()) this.scheduleReconnect(sessionId, "failed");
+          }
+        });
+      } catch (e: any) {
+        failed.push({ sessionId, error: String((e as Error)?.message || e) });
+        await this.maybeReleaseIdleLease();
+      }
+    }
+
+    if (!this.shuttingDown && this.standbyDesired.size > 0 && !this.lease) this.armStandby();
     return { recovered, failed };
   }
 
@@ -951,22 +1876,51 @@ export class SessionManager extends EventEmitter {
     this.shuttingDown = true;
     for (const id of [...this.reconnectTimers.keys()]) this.cancelReconnectTimer(id);
     this.reconnectAttempts.clear();
+    this.cancelStandbyTimer();
+    this.standbyDesired.clear();
+    this.pendingRecoveries.clear();
     this.shutdownPromise = (async () => {
-      const stopCurrent = async (): Promise<void> => {
-        const ids = [...this.sessions.keys()];
-        await Promise.allSettled(ids.map((id) => this.stop(id).catch(() => {})));
+      const waitLeaseTransition = async (): Promise<void> => {
+        const transition = this.leaseShutdownPromise;
+        if (!transition) return;
+        try {
+          await transition;
+        } catch {}
       };
-      await stopCurrent();
+      await waitLeaseTransition();
+      // Close the gate first so no new work or inbound dispatch is accepted.
+      this.closeGate();
+      // Shared graceful-then-hard close sequence for every active session.
+      await this.closeAllSessionsForLease("graceful");
       const recovering = this.recoverPromise;
       if (recovering) {
         try {
           await recovering;
         } catch {}
-        // recover() may have added a session between expiry checks; stop it too.
-        await stopCurrent();
+        // recover() may have started a session while shutdown was pending.
+        await this.closeAllSessionsForLease("graceful");
       }
-      // Release any locks left over from sessions whose disconnect failed.
-      for (const id of [...this.processLocks.keys()]) this.releaseProcessLock(id);
+      await waitLeaseTransition();
+      // Release the lease only after every session has been confirmed closed.
+      this.leaseTransition = "none";
+      const lease = this.lease;
+      if (lease) {
+        let released = false;
+        try {
+          released = await this.releaseLeaseRecord(lease);
+        } catch {}
+        this.lease = null;
+        this.gateOpen = false;
+        this.emitLease(released ? "released" : "lost", {
+          reason: "shutdown",
+          epoch: lease.epoch
+        });
+      }
+      this.clearLeaseTimers();
+      this.cancelStandbyTimer();
+      try {
+        await this.leaseStore.close?.();
+      } catch {}
     })();
     return this.shutdownPromise;
   }

@@ -90,6 +90,8 @@ export interface ConnectionOptions {
   proxy?: string;
   reconnectBaseMs?: number;
   reconnectMaxMs?: number;
+  /** Synchronous guard run before credential/auth state writes. */
+  writeGuard?: () => void;
   [key: string]: unknown;
 }
 
@@ -312,7 +314,13 @@ export class Connection extends EventEmitter {
     let state: any;
     let saveCreds: () => Promise<void>;
     if (typeof sessionDir === "string") {
-      const auth = await createFolderAuthState(sessionDir, B);
+      const auth = await createFolderAuthState(
+        sessionDir,
+        B,
+        typeof this.opts.writeGuard === "function"
+          ? { assertWritable: this.opts.writeGuard as () => void }
+          : {}
+      );
       state = auth.state;
       saveCreds = auth.saveCreds;
     } else if (sessionDir && (sessionDir as any).state && (sessionDir as any).state.creds) {

@@ -219,14 +219,19 @@ export class DiscordAdapter extends BaseAdapter {
     // discord.js v14.16+ emits `clientReady` (`ready` is deprecated).
     client.once("clientReady" as any, onReady);
     client.on("messageCreate", (msg: any) => {
+      if (!this.ownershipAllowed()) return;
       try {
         this.handleMessage(msg);
       } catch (e: any) {
         this.emitEvent("error", { message: "normalize: " + String(e?.message || e) });
       }
     });
-    client.on("messageUpdate", (msg: any) => this.emitEvent("message_update", msg));
+    client.on("messageUpdate", (msg: any) => {
+      if (!this.ownershipAllowed()) return;
+      this.emitEvent("message_update", msg);
+    });
     client.on("interactionCreate", (interaction: any) => {
+      if (!this.ownershipAllowed()) return;
       try {
         this.handleGatewayInteraction(interaction);
       } catch (e: any) {
@@ -252,6 +257,7 @@ export class DiscordAdapter extends BaseAdapter {
   }
 
   private handleMessage(msg: any): void {
+    if (!this.ownershipAllowed()) return;
     if (!msg || !msg.author) return;
     if (msg.author.bot) return;
     const adapter = this;
@@ -300,6 +306,7 @@ export class DiscordAdapter extends BaseAdapter {
         timestamp: Number(msg.createdTimestamp || Date.now())
       },
       reply: async (content: unknown, opts?: unknown) => {
+        adapter.assertOutboundAllowed();
         const extra = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
         if (isUnifiedContent(content)) {
           const wantsIncoming = content.replyTo === undefined || content.replyTo === true;
@@ -326,6 +333,7 @@ export class DiscordAdapter extends BaseAdapter {
         return adapter.sendMessage(chatId, content, opts);
       },
       send: async (content: unknown, opts?: unknown) => {
+        adapter.assertOutboundAllowed();
         const resolved =
           isUnifiedContent(content) && content.replyTo === true && msgId
             ? { ...content, replyTo: msgId }
@@ -337,6 +345,7 @@ export class DiscordAdapter extends BaseAdapter {
         return r;
       },
       edit: async (content: unknown, opts?: unknown) => {
+        adapter.assertOutboundAllowed();
         try {
           const extra = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
           const targetId =
@@ -367,12 +376,14 @@ export class DiscordAdapter extends BaseAdapter {
         return undefined;
       },
       react: async (emoji: string) => {
+        adapter.assertOutboundAllowed();
         try {
           if (typeof msg.react === "function") return await msg.react(emoji);
         } catch {}
         return undefined;
       },
       delete: async (messageId?: string) => {
+        adapter.assertOutboundAllowed();
         try {
           if (!messageId) {
             if (typeof msg.delete === "function") return await msg.delete();
@@ -384,8 +395,11 @@ export class DiscordAdapter extends BaseAdapter {
         return undefined;
       },
       typing: async (durationMs?: number) => {
-        const fire = () =>
-          channel && typeof channel.sendTyping === "function" ? channel.sendTyping() : undefined;
+        adapter.assertOutboundAllowed();
+        const fire = () => {
+          if (!adapter.ownershipAllowed("send")) return undefined;
+          return channel && typeof channel.sendTyping === "function" ? channel.sendTyping() : undefined;
+        };
         let first: unknown;
         try {
           first = await fire();
@@ -395,6 +409,7 @@ export class DiscordAdapter extends BaseAdapter {
       },
       read: async () => undefined,
       forward: async (targetChatId: string) => {
+        adapter.assertOutboundAllowed();
         try {
           if (!adapter.client) return undefined;
           if (typeof msg.forward !== "function") return undefined;
@@ -415,6 +430,7 @@ export class DiscordAdapter extends BaseAdapter {
   }
 
   private async sendChannel(channelOrId: any, content: unknown, opts?: unknown): Promise<unknown> {
+    this.assertOutboundAllowed();
     const extra = opts && typeof opts === "object" ? (opts as Record<string, unknown>) : {};
 
     if (this.webhookMode) {
@@ -443,6 +459,7 @@ export class DiscordAdapter extends BaseAdapter {
    * interactions into normalized incoming messages (pre-parsed `command`).
    */
   async handleWebhook(req: WebhookRequest): Promise<WebhookResponse> {
+    if (!this.ownershipAllowed()) return { status: 200, body: { ok: true } };
     if (!this.publicKey) {
       return {
         status: 500,
@@ -526,6 +543,7 @@ export class DiscordAdapter extends BaseAdapter {
       return undefined;
     };
     const replyAction = async (content: unknown, opts?: unknown) => {
+      adapter.assertOutboundAllowed();
       try {
         if (!replied) {
           replied = true;
@@ -537,6 +555,7 @@ export class DiscordAdapter extends BaseAdapter {
       }
     };
     const sendAction = async (content: unknown, opts?: unknown) => {
+      adapter.assertOutboundAllowed();
       try {
         return await followup(content, opts);
       } catch (e) {
@@ -544,6 +563,7 @@ export class DiscordAdapter extends BaseAdapter {
       }
     };
     const editAction = async (content: unknown, opts?: unknown) => {
+      adapter.assertOutboundAllowed();
       try {
         return await patchOriginal(content, opts);
       } catch (e) {
@@ -554,6 +574,7 @@ export class DiscordAdapter extends BaseAdapter {
     const fields = isModal ? collectModalFieldsFromComponents(data.components) : undefined;
     const messageId = payload.message?.id !== undefined ? String(payload.message.id) : undefined;
     const deleteWebhookMessage = async (target?: string) => {
+      adapter.assertOutboundAllowed();
       try {
         const rawKey = target ?? lastReplyTarget;
         const key = rawKey === "@original" ? rawKey : encodeURIComponent(rawKey);
@@ -571,6 +592,7 @@ export class DiscordAdapter extends BaseAdapter {
       }
     };
     const reactToInteractionMessage = async (emoji: string) => {
+      adapter.assertOutboundAllowed();
       const targetId = lastReplyId ?? messageId;
       if (!targetId) return undefined;
       try {
@@ -584,9 +606,13 @@ export class DiscordAdapter extends BaseAdapter {
       }
     };
     const typingInInteractionChannel = async (durationMs?: number) => {
+      adapter.assertOutboundAllowed();
       if (!adapter.rest) await adapter.initialize();
       if (!adapter.rest || !chatId) return undefined;
-      const fire = () => adapter.rest!.post(Routes.channelTyping(chatId) as any);
+      const fire = () => {
+        if (!adapter.ownershipAllowed("send")) return undefined;
+        return adapter.rest!.post(Routes.channelTyping(chatId) as any);
+      };
       let first: unknown;
       try {
         first = await fire();
@@ -595,6 +621,7 @@ export class DiscordAdapter extends BaseAdapter {
       return loop ? { sent: true, loop } : first;
     };
     const forwardInteractionMessage = async (targetChatId: string) => {
+      adapter.assertOutboundAllowed();
       const sourceId = lastReplyId || messageId;
       if (!sourceId || !targetChatId) return undefined;
       try {
@@ -735,6 +762,7 @@ export class DiscordAdapter extends BaseAdapter {
 
   /** Send unified rich content (text/markdown/media/buttons) on Discord. */
   async sendContent(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
+    this.assertOutboundAllowed();
     const payload = this.discordPayload(content, opts, true);
     return this.dispatchPayload(String(chatId), payload, true);
   }
@@ -765,6 +793,7 @@ export class DiscordAdapter extends BaseAdapter {
   }
 
   private handleGatewayInteraction(interaction: any): void {
+    if (!this.ownershipAllowed()) return;
     if (!interaction) return;
     const isSlash = typeof interaction.isChatInputCommand === "function" && interaction.isChatInputCommand();
     const isComponent =
@@ -796,6 +825,7 @@ export class DiscordAdapter extends BaseAdapter {
       return undefined;
     };
     const respond = async (kind: "reply" | "edit" | "followup", content: unknown, opts?: unknown) => {
+      adapter.assertOutboundAllowed();
       try {
         const payload = adapter.discordPayload(content, opts, false);
         if (kind === "reply" && !replied && !interaction.replied && !interaction.deferred) {
@@ -818,6 +848,7 @@ export class DiscordAdapter extends BaseAdapter {
       }
     };
     const showModal = async (modal: UnifiedModal) => {
+      adapter.assertOutboundAllowed();
       try {
         if (typeof interaction.showModal === "function") {
           return await interaction.showModal(buildDiscordModal(modal));
@@ -848,6 +879,7 @@ export class DiscordAdapter extends BaseAdapter {
       return null;
     };
     const deleteInteractionReply = async () => {
+      adapter.assertOutboundAllowed();
       try {
         if (lastResponse && typeof lastResponse.delete === "function") return await lastResponse.delete();
         if (typeof interaction.deleteReply === "function") return await interaction.deleteReply();
@@ -857,6 +889,7 @@ export class DiscordAdapter extends BaseAdapter {
       }
     };
     const reactToInteractionMessage = async (emoji: string) => {
+      adapter.assertOutboundAllowed();
       try {
         const source = await resolveInteractionMessage("react");
         if (source && typeof source.react === "function") return await source.react(emoji);
@@ -866,9 +899,13 @@ export class DiscordAdapter extends BaseAdapter {
       return undefined;
     };
     const typingInInteractionChannel = async (durationMs?: number) => {
+      adapter.assertOutboundAllowed();
       const channel = interaction.channel;
       if (!channel || typeof channel.sendTyping !== "function") return undefined;
-      const fire = () => channel.sendTyping();
+      const fire = () => {
+        if (!adapter.ownershipAllowed("send")) return undefined;
+        return channel.sendTyping();
+      };
       let first: unknown;
       try {
         first = await fire();
@@ -877,6 +914,7 @@ export class DiscordAdapter extends BaseAdapter {
       return loop ? { sent: true, loop } : first;
     };
     const forwardInteractionMessage = async (targetChatId: string) => {
+      adapter.assertOutboundAllowed();
       try {
         const source = await resolveInteractionMessage("forward");
         if (!source || typeof source.forward !== "function" || !adapter.client) return undefined;
@@ -950,6 +988,7 @@ export class DiscordAdapter extends BaseAdapter {
   }
 
   async sendMessage(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
+    this.assertOutboundAllowed();
     if (isUnifiedContent(content)) return this.sendContent(chatId, content, opts);
     return this.sendChannel(chatId, content, opts);
   }

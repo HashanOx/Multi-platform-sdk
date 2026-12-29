@@ -160,6 +160,8 @@ describe("multi-session, multi-platform bot", () => {
       "general"
     );
     await addSixSessions(bot);
+    stubLifecycle(bot);
+    await bot.start();
 
     const allCalls = new Map();
     for (const info of bot.listSessions()) {
@@ -371,7 +373,7 @@ describe("multi-session, multi-platform bot", () => {
   });
 
   it("SessionManager forwards events per session independently", async () => {
-    const mgr = createSessionManager({ dir: testDir });
+    const mgr = createSessionManager({ dir: testDir, lock: false });
     const wa = await mgr.add({ platform: "whatsapp", accountId: "a", prefix: "!" });
     const tg = await mgr.add({ platform: "telegram", accountId: "a", token: "t" });
     const dc = await mgr.add({ platform: "discord", accountId: "a", token: "d" });

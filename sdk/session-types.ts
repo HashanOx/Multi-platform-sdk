@@ -1,5 +1,6 @@
 import type { WebhookRequest, WebhookResponse } from "./webhook.js";
 import type { EncryptionSetting } from "./crypto.js";
+import type { MongoLeaseStoreOptions, ProcessLeaseStore } from "./lease-store.js";
 
 /** Platforms implemented by the SDK itself. */
 export type BuiltinSessionPlatform = "whatsapp" | "telegram" | "discord";
@@ -84,14 +85,44 @@ export type PlatformAdapterFactory = (
 ) => PlatformAdapter | Promise<PlatformAdapter>;
 
 export interface SessionLockOptions {
-  /** Enable the cross-process lock file for active sessions (default `true`). */
+  /** Enable the process-level session lease (default `true`). */
   enabled?: boolean;
-  /** Steal a lock from a dead PID on the same host (default `true`). */
-  stealStale?: boolean;
   /**
-   * Treat locks owned by another host as stale after this many milliseconds.
-   * Default `0` (never steal another host's lock automatically).
+   * Lease storage backend. `auto` uses MongoDB when a MongoDB URI is configured
+   * (via `mongo.uri`, `MONGODB_URI`, or a MongoDB `DATABASE_URL`), otherwise the
+   * local `.process.lease` file.
    */
+  store?: "auto" | "file" | "mongo";
+  /** MongoDB setup used when `store` resolves to MongoDB (or when `MONGODB_URI` is set in `auto`). */
+  mongo?: MongoLeaseStoreOptions;
+  /** Custom lease store implementation (mainly for tests/embedders). */
+  leaseStore?: ProcessLeaseStore;
+  /** Lease renewal interval in milliseconds (default `30000`). */
+  renewMs?: number;
+  /** Lease lifetime in milliseconds after the last successful renewal (default `90000`). */
+  ttlMs?: number;
+  /** Retry interval after a transient renewal failure (default `5000`). */
+  retryMs?: number;
+  /** How often startup recovery retries after a non-conflict lease claim error (default `30000`). */
+  startupRetryMs?: number;
+  /** Timeout for a single lease renewal call before treating it as failed (default `3000`). */
+  renewTimeoutMs?: number;
+  /**
+   * How long before lease expiry the deadline guard starts closing sessions
+   * (default `45000` for the default 90s TTL).
+   */
+  guardMs?: number;
+  /** How often a standby process checks whether the lease is available (default `60000`). */
+  pollMs?: number;
+  /** Maximum graceful session-close time before a hard close (default `30000`). */
+  gracefulShutdownMs?: number;
+  /** Maximum time to wait for the hard-close fallback (default `5000`). */
+  hardCloseMs?: number;
+  /** Wall-clock vs monotonic-clock divergence that indicates a suspend/resume (default `1000`). */
+  resumeSkewMs?: number;
+  /** @deprecated Process leases expire by TTL; stale per-PID lock stealing is no longer used. */
+  stealStale?: boolean;
+  /** @deprecated Process leases expire by TTL; stale per-host lock expiry is no longer used. */
   staleMs?: number;
 }
 
@@ -148,6 +179,8 @@ export interface PlatformAdapter {
   handleWebhook?(req: WebhookRequest): Promise<WebhookResponse>;
   on(event: string, listener: (data: unknown) => void): void;
   off(event: string, listener: (data: unknown) => void): void;
+  /** @internal Installed by SessionManager for synchronous ownership checks. */
+  setOutboundGuard?(guard: ((purpose?: "send" | "write") => boolean) | null): void;
 }
 
 export function qualifySessionId(platform: SessionPlatform, accountId: string): string {

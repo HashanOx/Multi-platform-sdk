@@ -104,6 +104,7 @@ export class MemoryAdapter extends BaseAdapter {
     chatId: string,
     extra: Partial<OutboxRecord> = {}
   ): OutboxRecord {
+    this.assertOutboundAllowed();
     const rec: OutboxRecord = {
       id: this.nextId("out"),
       platform: this.platform,
@@ -164,7 +165,10 @@ export class MemoryAdapter extends BaseAdapter {
     const interval = durationMs ? Math.min(4000, Math.max(25, Math.floor(durationMs / 3))) : 4000;
     const loop = scheduleTyping(
       () => {
-        this.record("typing", chatId, {});
+        if (!this.ownershipAllowed("send")) return;
+        try {
+          this.record("typing", chatId, {});
+        } catch {}
       },
       durationMs,
       interval

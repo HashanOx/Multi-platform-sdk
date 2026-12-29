@@ -33,6 +33,8 @@ function baileys(): any {
 export interface CreateAuthStateOptions {
   /** Encrypt credentials/keys at rest (falls back to `SDK_SESSION_KEY`). */
   key?: string | boolean;
+  /** Called synchronously before credential writes; throw to fence a lost owner. */
+  assertWritable?: () => void;
 }
 
 export async function createAuthState(
@@ -89,6 +91,7 @@ export async function createAuthState(
     return payload;
   }
   async function writeNow(): Promise<void> {
+    opts.assertWritable?.();
     await database.save(snapshot());
   }
   function persist(): Promise<void> {
@@ -187,7 +190,11 @@ function fixAuthFileName(file: string): string {
  * compatible with existing session folders, without relying on Baileys'
  * deprecated `useMultiFileAuthState()`.
  */
-export async function createFolderAuthState(folder: string, B?: any): Promise<AuthHandle> {
+export async function createFolderAuthState(
+  folder: string,
+  B?: any,
+  opts: { assertWritable?: () => void } = {}
+): Promise<AuthHandle> {
   const b = B || baileys();
   if (typeof b.initAuthCreds !== "function" || !b.BufferJSON) {
     throw new Error("Baileys auth helpers are not available.");
@@ -280,6 +287,7 @@ export async function createFolderAuthState(folder: string, B?: any): Promise<Au
         if (errorCode(error) !== "ENOENT") rotatePrevious = false;
       }
       try {
+        opts.assertWritable?.();
         await fs.promises.writeFile(tmpPath, JSON.stringify(data, BufferJSON.replacer), {
           encoding: "utf8",
           mode: 0o600

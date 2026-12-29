@@ -41,102 +41,91 @@ function makeManager(dir, opts = {}) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 describe("cross-process session locking", () => {
-  it("prevents a second manager from starting the same locked session", async () => {
+  it("uses one process lease and prevents another manager from opening sessions", async () => {
     const dir = tmpDir();
     const a = makeManager(dir);
     await a.mgr.add({ platform: "telegram", accountId: "one", token: "t" });
     await a.mgr.start("telegram:one");
     assert.equal(a.mgr.getStatus("telegram:one"), "online");
 
-    const lockFile = path.join(dir, "telegram", "one", ".session.lock");
-    assert.ok(fs.existsSync(lockFile));
-    const info = JSON.parse(fs.readFileSync(lockFile, "utf8"));
-    assert.equal(info.pid, process.pid);
-    assert.equal(info.hostname, os.hostname());
-    assert.equal(typeof info.token, "string");
+    const leaseFile = path.join(dir, ".process.lease");
+    assert.ok(fs.existsSync(leaseFile));
+    const lease = JSON.parse(fs.readFileSync(leaseFile, "utf8"));
+    assert.equal(lease.pid, process.pid);
+    assert.equal(lease.hostname, os.hostname());
+    assert.equal(typeof lease.owner, "string");
+    assert.equal(lease.epoch, 1);
+    assert.ok(lease.expiresAt > Date.now());
+    assert.equal(fs.existsSync(path.join(dir, "telegram", "one", ".session.lock")), false);
 
     const b = makeManager(dir);
     await b.mgr.add({ platform: "telegram", accountId: "one", token: "t" });
     await assert.rejects(b.mgr.start("telegram:one"), /locked by another process/);
     assert.equal(b.mgr.getStatus("telegram:one"), "failed");
 
-    // recovery also reports the lock conflict instead of taking over
+    // recovery also reports the lease conflict instead of opening sessions
     const c = makeManager(dir);
     const rec = await c.mgr.recover();
     assert.equal(rec.recovered.includes("telegram:one"), false);
     assert.match(rec.failed.find((f) => f.sessionId === "telegram:one")?.error || "", /locked/);
 
-    // stopping the owner releases the lock for the next manager
+    // stopping the owner closes sessions, then conditionally releases the lease
     await a.mgr.stop("telegram:one");
-    assert.equal(fs.existsSync(lockFile), false);
+    const released = JSON.parse(fs.readFileSync(leaseFile, "utf8"));
+    assert.equal(released.owner, null);
+    assert.equal(released.epoch, 1);
+
+    // the next owner takes over with a higher epoch
     await b.mgr.start("telegram:one");
     assert.equal(b.mgr.getStatus("telegram:one"), "online");
+    const takenOver = JSON.parse(fs.readFileSync(leaseFile, "utf8"));
+    assert.equal(takenOver.epoch, 2);
+    assert.notEqual(takenOver.owner, lease.owner);
     await b.mgr.stop("telegram:one");
   });
 
-  it("steals stale locks left by dead processes on the same host", async () => {
+  it("takes over only after an abandoned lease expires and increments the epoch", async () => {
     const dir = tmpDir();
+    const leaseFile = path.join(dir, ".process.lease");
     const m = makeManager(dir);
     await m.mgr.add({ platform: "telegram", accountId: "stale", token: "t" });
-    const lockFile = path.join(dir, "telegram", "stale", ".session.lock");
+
+    // A killed process left a live-looking lease; it must still be respected
+    // until its TTL expires, even if its PID is dead/foreign.
     fs.writeFileSync(
-      lockFile,
+      leaseFile,
       JSON.stringify({
+        version: 1,
+        epoch: 4,
+        owner: "dead-owner",
         pid: 2147483646,
-        hostname: os.hostname(),
-        token: "old",
-        acquiredAt: Date.now() - 1000
+        hostname: "another-host",
+        acquiredAt: Date.now() - 500,
+        expiresAt: Date.now() + 60_000
       })
     );
+    await assert.rejects(m.mgr.start("telegram:stale"), /locked by another process/);
 
+    // Once expired, a new process atomically takes over with epoch + 1.
+    const expired = {
+      version: 1,
+      epoch: 4,
+      owner: "dead-owner",
+      pid: 2147483646,
+      hostname: "another-host",
+      acquiredAt: Date.now() - 10_000,
+      expiresAt: Date.now() - 1_000
+    };
+    fs.writeFileSync(leaseFile, JSON.stringify(expired));
     await m.mgr.start("telegram:stale");
     assert.equal(m.mgr.getStatus("telegram:stale"), "online");
-    const info = JSON.parse(fs.readFileSync(lockFile, "utf8"));
+    const info = JSON.parse(fs.readFileSync(leaseFile, "utf8"));
+    assert.equal(info.epoch, 5);
     assert.equal(info.pid, process.pid);
-    assert.notEqual(info.token, "old");
+    assert.notEqual(info.owner, "dead-owner");
   });
 
-  it("does not race a fresh corrupt lock but steals it once stale", async () => {
-    const dir = tmpDir();
-    const m = makeManager(dir);
-    await m.mgr.add({ platform: "telegram", accountId: "corrupt", token: "t" });
-    const lockFile = path.join(dir, "telegram", "corrupt", ".session.lock");
-    fs.writeFileSync(lockFile, "{not-json");
-    await assert.rejects(m.mgr.start("telegram:corrupt"), /locked by another process/);
-    assert.equal(fs.readFileSync(lockFile, "utf8"), "{not-json");
-
-    const old = new Date(Date.now() - 10_000);
-    fs.utimesSync(lockFile, old, old);
-    await m.mgr.start("telegram:corrupt");
-    assert.equal(m.mgr.getStatus("telegram:corrupt"), "online");
-    assert.equal(JSON.parse(fs.readFileSync(lockFile, "utf8")).pid, process.pid);
-  });
-
-  it("steals a same-host lock whose PID was reused by a different process", async () => {
-    if (!fs.existsSync("/proc/self/stat")) return;
-    const dir = tmpDir();
-    const m = makeManager(dir);
-    await m.mgr.add({ platform: "telegram", accountId: "reused", token: "t" });
-    const lockFile = path.join(dir, "telegram", "reused", ".session.lock");
-    fs.writeFileSync(
-      lockFile,
-      JSON.stringify({
-        pid: process.pid,
-        pidStart: "bogus-start-time",
-        hostname: os.hostname(),
-        token: "reused",
-        acquiredAt: Date.now()
-      })
-    );
-    await m.mgr.start("telegram:reused");
-    assert.equal(m.mgr.getStatus("telegram:reused"), "online");
-    const info = JSON.parse(fs.readFileSync(lockFile, "utf8"));
-    assert.equal(info.pid, process.pid);
-    assert.notEqual(info.pidStart, "bogus-start-time");
-    assert.equal(typeof info.pidStart, "string");
-  });
-
-  it("can disable locking and removes locks on destroy", async () => {
+  it("can disable locking and leaves no per-session lock files", async () => {
     const dir = tmpDir();
     const a = makeManager(dir, { lock: false });
     const b = makeManager(dir, { lock: false });
@@ -147,13 +136,15 @@ describe("cross-process session locking", () => {
     assert.equal(a.mgr.getStatus("telegram:nolock"), "online");
     assert.equal(b.mgr.getStatus("telegram:nolock"), "online");
     assert.equal(fs.existsSync(path.join(dir, "telegram", "nolock", ".session.lock")), false);
+    assert.equal(fs.existsSync(path.join(dir, ".process.lease")), false);
 
     const c = makeManager(dir);
     await c.mgr.add({ platform: "telegram", accountId: "gone", token: "t" });
     await c.mgr.start("telegram:gone");
-    assert.ok(fs.existsSync(path.join(dir, "telegram", "gone", ".session.lock")));
+    assert.ok(fs.existsSync(path.join(dir, ".process.lease")));
     await c.mgr.destroy("telegram:gone");
     assert.equal(fs.existsSync(path.join(dir, "telegram", "gone")), false);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, ".process.lease"), "utf8")).owner, null);
   });
 });
 
@@ -187,7 +178,7 @@ describe("automatic reconnect policy", () => {
     assert.equal(events[0].attempt, 1);
     assert.ok(events.some((e) => e.state === "attempt"));
     assert.ok(events.some((e) => e.state === "recovered" && e.attempts === 1));
-    assert.ok(fs.existsSync(path.join(dir, "telegram", "rc", ".session.lock")));
+    assert.ok(fs.existsSync(path.join(dir, ".process.lease")));
   });
 
   it("gives up after maxAttempts and reports exhaustion", async () => {
@@ -286,7 +277,8 @@ describe("automatic reconnect policy", () => {
     lateAdapter.setStatus("failed", "late failure");
     await sleep(50);
     assert.equal(lateConnects, 0);
-    assert.equal(late.mgr.getStatus("telegram:late"), "failed");
+    // The gate is closed once the last session stops, so the late status event is dropped.
+    assert.equal(late.mgr.getStatus("telegram:late"), "stopped");
   });
 
   it("retries a plain connect() throw without relying on adapter status events", async () => {

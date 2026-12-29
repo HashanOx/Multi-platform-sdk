@@ -2,7 +2,14 @@
 // SessionManager adapters) and free of legacy v1 modules, which live behind
 // `@hashanox/sdk/legacy` and `@hashanox/sdk/tools`.
 
-export { SessionManager, createSessionManager, SESSION_LOCK_FILE } from "./session-manager.js";
+export {
+  SessionManager,
+  createSessionManager,
+  SESSION_LOCK_FILE,
+  PROCESS_LEASE_FILE
+} from "./session-manager.js";
+export { FileLeaseStore, MongoLeaseStore } from "./lease-store.js";
+export type { LeaseRecord, MongoLeaseStoreOptions, ProcessLeaseStore } from "./lease-store.js";
 export {
   BUILTIN_PLATFORMS,
   PLATFORM_NAME_RE,

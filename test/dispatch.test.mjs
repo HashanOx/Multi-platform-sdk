@@ -247,7 +247,10 @@ describe("HashanBot documented API", () => {
   });
 
   it("dispatches incoming adapter messages to commands", async () => {
-    const bot = createBot({ sessions: { directory: testDir }, commands: { prefix: "!" } });
+    const bot = createBot({
+      sessions: { directory: testDir, lock: false },
+      commands: { prefix: "!" }
+    });
     let seen = null;
     bot.commands.register(
       {

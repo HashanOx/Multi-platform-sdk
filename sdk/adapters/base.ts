@@ -11,6 +11,31 @@ export abstract class BaseAdapter extends EventEmitter implements PlatformAdapte
 
   private _status: SessionStatus = "stopped";
   private _error: string | undefined;
+  private _ownershipGuard?: (purpose?: "send" | "write") => boolean;
+
+  /** @internal Installed by SessionManager to fail-closed when this process loses ownership. */
+  setOutboundGuard(guard: ((purpose?: "send" | "write") => boolean) | null): void {
+    this._ownershipGuard = guard || undefined;
+  }
+
+  /** True unless a SessionManager ownership guard rejects it. */
+  protected ownershipAllowed(purpose: "send" | "write" = "send"): boolean {
+    return !this._ownershipGuard || this._ownershipGuard(purpose);
+  }
+
+  /** Throw synchronously before any outbound platform call when ownership is lost. */
+  assertOutboundAllowed(): void {
+    if (!this.ownershipAllowed("send")) {
+      throw new Error("Session ownership lost: outbound action dropped");
+    }
+  }
+
+  /** Throw synchronously before credential/session state writes when ownership is lost. */
+  assertWriteAllowed(): void {
+    if (!this.ownershipAllowed("write")) {
+      throw new Error("Session ownership lost: credential write dropped");
+    }
+  }
 
   get status(): SessionStatus {
     return this._status;

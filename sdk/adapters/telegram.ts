@@ -156,6 +156,7 @@ export class TelegramAdapter extends BaseAdapter {
     this.bot = bot;
 
     const onUpdate = (ctx: any) => {
+      if (!this.ownershipAllowed()) return;
       try {
         this.handleUpdate(ctx);
       } catch (e: any) {
@@ -165,13 +166,17 @@ export class TelegramAdapter extends BaseAdapter {
     bot.on("message", onUpdate);
     bot.on("channel_post", onUpdate);
     bot.on("callback_query", (ctx: any) => {
+      if (!this.ownershipAllowed()) return;
       try {
         this.handleCallbackQuery(ctx);
       } catch (e: any) {
         this.emitEvent("error", { message: "callback: " + String(e?.message || e) });
       }
     });
-    bot.on("edited_message", (ctx: any) => this.emitEvent("message_update", ctx));
+    bot.on("edited_message", (ctx: any) => {
+      if (!this.ownershipAllowed()) return;
+      this.emitEvent("message_update", ctx);
+    });
     bot.catch((err: unknown) => {
       const message = String((err as Error)?.message || err);
       this.emitEvent("error", { message });
@@ -181,6 +186,7 @@ export class TelegramAdapter extends BaseAdapter {
   }
 
   private handleUpdate(ctx: any): void {
+    if (!this.ownershipAllowed()) return;
     const m = ctx.message || ctx.channelPost || ctx.channel_post || ctx.msg;
     if (!m) return;
     const chat = ctx.chat || m.chat || {};
@@ -226,6 +232,7 @@ export class TelegramAdapter extends BaseAdapter {
         timestamp: Number(m.date ? m.date * 1000 : Date.now())
       },
       reply: async (content: unknown, opts?: unknown) => {
+        adapter.assertOutboundAllowed();
         if (isUnifiedContent(content)) {
           const merged =
             (content.replyTo === undefined || content.replyTo === true) && msgId
@@ -242,15 +249,18 @@ export class TelegramAdapter extends BaseAdapter {
         } catch {}
         return adapter.sendMessage(chatId, content, opts);
       },
-      send: (content: unknown, opts?: unknown) =>
-        adapter.sendMessage(
+      send: (content: unknown, opts?: unknown) => {
+        adapter.assertOutboundAllowed();
+        return adapter.sendMessage(
           chatId,
           isUnifiedContent(content) && content.replyTo === true && msgId
             ? { ...content, replyTo: msgId }
             : content,
           opts
-        ),
+        );
+      },
       edit: async (content: unknown, opts?: unknown) => {
+        adapter.assertOutboundAllowed();
         if (!api) return undefined;
         try {
           const normalized = normalizeContent(content, "telegram");
@@ -269,20 +279,26 @@ export class TelegramAdapter extends BaseAdapter {
         }
       },
       react: async (emoji: string) => {
+        adapter.assertOutboundAllowed();
         try {
           if (typeof ctx.react === "function") return await ctx.react(emoji);
         } catch {}
         return undefined;
       },
       delete: async (messageId?: string) => {
+        adapter.assertOutboundAllowed();
         try {
           if (api) return await api.deleteMessage(chatId, messageId ? Number(messageId) : Number(msgId));
         } catch {}
         return undefined;
       },
       typing: async (durationMs?: number) => {
+        adapter.assertOutboundAllowed();
         if (!api) return undefined;
-        const fire = () => api.sendChatAction(chatId, "typing");
+        const fire = () => {
+          if (!adapter.ownershipAllowed("send")) return undefined;
+          return api.sendChatAction(chatId, "typing");
+        };
         let first: unknown;
         try {
           first = await fire();
@@ -293,6 +309,7 @@ export class TelegramAdapter extends BaseAdapter {
       // Telegram Bot API has no read-receipt endpoint for regular chats; best-effort no-op.
       read: async () => undefined,
       forward: async (targetChatId: string) => {
+        adapter.assertOutboundAllowed();
         if (!api) return undefined;
         try {
           const r = await api.forwardMessage(String(targetChatId), chatId, Number(msgId));
@@ -320,6 +337,7 @@ export class TelegramAdapter extends BaseAdapter {
   }
 
   private handleCallbackQuery(ctx: any): void {
+    if (!this.ownershipAllowed()) return;
     const query = ctx.callbackQuery || {};
     const data = String(query.data || "");
     if (!data) return;
@@ -344,8 +362,12 @@ export class TelegramAdapter extends BaseAdapter {
     } catch {}
 
     const selected = parseSelectCallback(data);
-    const send = (content: unknown, opts?: unknown) => adapter.sendMessage(chatId, content, opts);
+    const send = (content: unknown, opts?: unknown) => {
+      adapter.assertOutboundAllowed();
+      return adapter.sendMessage(chatId, content, opts);
+    };
     const edit = async (content: unknown, opts?: unknown) => {
+      adapter.assertOutboundAllowed();
       if (!api || messageId === undefined) return undefined;
       try {
         const normalized = normalizeContent(content, "telegram");
@@ -361,6 +383,7 @@ export class TelegramAdapter extends BaseAdapter {
       }
     };
     const remove = async (override?: string) => {
+      adapter.assertOutboundAllowed();
       if (!api || (messageId === undefined && !override)) return undefined;
       try {
         return await api.deleteMessage(chatId, Number(override || messageId));
@@ -464,6 +487,7 @@ export class TelegramAdapter extends BaseAdapter {
    * Verifies the secret token when configured and feeds the update to grammY.
    */
   async handleWebhook(req: WebhookRequest): Promise<WebhookResponse> {
+    if (!this.ownershipAllowed()) return { status: 200, body: { ok: true } };
     if (!this.bot) await this.initialize();
     if (!this.bot) return { status: 503, body: { ok: false, error: "telegram not initialized" } };
 
@@ -539,6 +563,7 @@ export class TelegramAdapter extends BaseAdapter {
 
   /** Send unified rich content (text/markdown/media/buttons/poll). */
   async sendContent(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
+    this.assertOutboundAllowed();
     if (!this.bot) throw new Error("Telegram not connected");
     const c = normalizeContent(content, "telegram");
     const payload = buildTelegramContent(String(chatId), c);
@@ -569,6 +594,7 @@ export class TelegramAdapter extends BaseAdapter {
   }
 
   async sendMessage(chatId: string, content: unknown, opts?: unknown): Promise<unknown> {
+    this.assertOutboundAllowed();
     if (!this.bot) throw new Error("Telegram not connected");
     if (isUnifiedContent(content)) return this.sendContent(chatId, content, opts);
     const extra = opts && typeof opts === "object" ? (opts as any) : undefined;

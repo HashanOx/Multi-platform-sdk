@@ -68,7 +68,28 @@ class DemoAdapter implements PlatformAdapter {
 const demoFactory: PlatformAdapterFactory = (platform, sessionId, accountId, opts) =>
   new DemoAdapter(platform, sessionId, accountId, opts);
 
-const lock: SessionLockOptions = { enabled: true, stealStale: true, staleMs: 30_000 };
+const lock: SessionLockOptions = {
+  enabled: true,
+  renewMs: 30_000,
+  ttlMs: 90_000,
+  retryMs: 5_000,
+  startupRetryMs: 30_000,
+  renewTimeoutMs: 3_000,
+  guardMs: 45_000,
+  pollMs: 60_000,
+  gracefulShutdownMs: 30_000,
+  hardCloseMs: 5_000,
+  resumeSkewMs: 1_000,
+  store: "auto",
+  mongo: {
+    uri: "mongodb://localhost:27017",
+    dbName: "sdk",
+    collection: "sdk_process_leases",
+    key: "default"
+  },
+  stealStale: true,
+  staleMs: 30_000
+};
 const reconnect: ReconnectPolicy = {
   enabled: true,
   maxAttempts: 5,

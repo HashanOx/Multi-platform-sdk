@@ -5,6 +5,44 @@ All notable changes to `@hashanox/sdk` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.6] - 2026-12-29
+
+### Changed
+
+- Process-level session lease state is stored in MongoDB Atlas when configured
+  (`MONGODB_URI` / `DATABASE_URL`, `MONGODB_DB`, and
+  `MONGODB_COLLECTION_PREFIX`), using atomic claim, renewal and release
+  operations so multiple servers coordinate one owner, expiry and persistent
+  epoch. Without a MongoDB connection string, the local fallback is a single
+  `.process.lease` file per session directory.
+- Added `setOutboundGuard()` and ownership assertion helpers to `BaseAdapter`,
+  with credential write fencing wired through `lib/auth.ts` and
+  `lib/connection.ts`. Added `SessionLockOptions` timing fields
+  (`renewMs`, `ttlMs`, `retryMs`, `guardMs`, `pollMs`,
+  `gracefulShutdownMs`, `hardCloseMs`, `resumeSkewMs`); `stealStale` and
+  `staleMs` are retained as deprecated no-op fields.
+- Added `MongoLeaseStore` and `FileLeaseStore` implementations behind the
+  `ProcessLeaseStore` interface, plus `lock.store` / `lock.mongo` options
+  (`uri`, `dbName`, `collection`, `key`, `clientFactory`, `closeClient`).
+- Replaced per-session `.session.lock` files with a single process-level
+  `.process.lease` file per session directory. Standby processes never open
+  sessions; they poll the lease and start desired sessions only after taking
+  over.
+- Lease records persist an incrementing epoch across releases/takeovers and use
+  short-lived compare-and-set operations. Default timings: renew every 30s,
+  expire 90s after the last successful renew, retry failed renewals after 5s,
+  and start the deadline guard 45s before expiry.
+- Shutdown, guard expiry, and ownership loss share one close sequence: close the
+  ownership gate, cancel reconnects and new work, gracefully close sessions
+  (30s max), hard-close anything still open (5s max), then release the lease
+  only on normal shutdown or guard expiry. Ownership loss never releases
+  another owner's lease.
+- Added a fail-closed ownership gate and suspend/resume detection (wall-clock
+  vs monotonic-clock divergence). Adapter events, inbound callbacks,
+  reconnects, continuations, outbound actions, and credential/session state
+  writes are synchronously fenced; commands and events are dropped rather than
+  queued while ownership is unavailable.
+
 ## [2.2.5] - 2026-12-29
 
 ### Fixed
