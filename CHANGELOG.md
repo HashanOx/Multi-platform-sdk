@@ -5,6 +5,44 @@ All notable changes to `@hashanox/sdk` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-12-31
+
+### Added
+
+- Bot-level message middleware: `bot.use((msg, next) => ...)` and
+  `createBot({ middleware: [...] })` run in order before command parsing and
+  dispatch, including synthetic button-command messages. Middleware can
+  short-circuit by skipping `next()`; failures are reported through `bot:error`
+  and counted in `bot.metrics().errors`. Adds `MessageMiddleware` and
+  `MessageDispatchResult` types.
+- Lease observability: `SessionManager.leaseInfo()` returns a typed
+  `SessionLeaseInfo` snapshot (`enabled`, `held`, `gateOpen`, `transition`,
+  `store`, and lease epoch/expiry/guard timestamps), `BotHealth.lease` exposes
+  it through `bot.health()`/the health webhook, and lease changes are forwarded
+  to the bot as the typed `session:lease` event.
+- Typed `BotCommands` facade methods (`register`, `registerCategory`,
+  `unregister`, `get`, `list`, `use`) and typed `memory:limit` event payloads.
+- `examples/production-bot.js` production starter and documentation for message
+  middleware, lease monitoring and the new typed events.
+
+### Fixed
+
+- `SessionManager` shutdown races: `add()` resolving a slow adapter factory
+  after `shutdown()` now destroys the adapter, avoids persisting metadata and
+  rejects; `start()`/`restart()` re-check shutdown under the session lock;
+  `recover()` no longer repopulates pending/standby work after shutdown begins;
+  and idle lease release never touches the lease store after shutdown closes
+  it.
+- `CommandRegistry.registerCategory()` is now atomic: if any command throws
+  (for example a conflicting alias), commands added earlier in the call are
+  rolled back and the existing category description is preserved.
+- `CommandLoader` reports watcher initialization failures through `onError`
+  instead of silently ignoring them, and `stopWatch()` swallows asynchronous
+  watcher `close()` rejections.
+- `scheduler.schedule()` creates the replacement cron job before stopping the
+  existing one, so an invalid timezone or schedule option no longer tears down
+  a working job or its persisted metadata.
+
 ## [2.2.9] - 2026-12-29
 
 ### Fixed

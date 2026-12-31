@@ -48,10 +48,12 @@ export class CommandRegistry extends EventEmitter {
     this.cooldowns = new Cooldown(5000, opts.cooldowns);
   }
 
+  /** Set the default command prefix used by `parse()` and `getHelp()`. */
   setPrefix(prefix: string): void {
     this.prefix = prefix;
   }
 
+  /** Get the default command prefix. */
   getPrefix(): string {
     return this.prefix;
   }
@@ -64,6 +66,7 @@ export class CommandRegistry extends EventEmitter {
     return this.owners;
   }
 
+  /** Register global command middleware, run in order before every command. */
   use(middleware: CommandMiddleware): void {
     this.middleware.push(middleware);
   }
@@ -95,6 +98,10 @@ export class CommandRegistry extends EventEmitter {
     } catch {}
   }
 
+  /**
+   * Register one command under a category. Throws when the name or an alias
+   * conflicts with an existing command, leaving the registry unchanged.
+   */
   register(command: CommandDefinition, category: string): void {
     if (!command || !command.name) throw new Error("Command must have a name");
     const key = String(command.name).toLowerCase();
@@ -126,19 +133,34 @@ export class CommandRegistry extends EventEmitter {
     this.safeEmit("register", { command: command.name, category });
   }
 
+  /**
+   * Register every command in a category atomically. If any command is
+   * invalid or conflicts with an existing name/alias, commands added by this
+   * call are rolled back so the registry is never left half-updated.
+   */
   registerCategory(cat: CommandCategory): void {
     if (!cat || !cat.category || !Array.isArray(cat.commands)) return;
+    const added: string[] = [];
+    try {
+      for (const cmd of cat.commands) {
+        if (cmd && this.has(cmd.name)) continue;
+        this.register(cmd, cat.category);
+        if (cmd && cmd.name) added.push(cmd.name);
+      }
+    } catch (error) {
+      for (const name of added.reverse()) {
+        try {
+          this.unregister(name);
+        } catch {}
+      }
+      throw error;
+    }
     const existing = this.categories.get(cat.category);
     if (existing && cat.description) existing.description = cat.description;
-    for (const cmd of cat.commands) {
-      if (this.has(cmd.name)) continue;
-      this.register(cmd, cat.category);
-    }
-    const current = this.categories.get(cat.category);
-    if (current && cat.description && !current.description) current.description = cat.description;
     this.safeEmit("category", cat);
   }
 
+  /** Remove a command and its aliases. Returns `false` when it was not found. */
   unregister(name: string): boolean {
     const key = String(name).toLowerCase();
     const cmd = this.commands.get(key);
@@ -172,23 +194,28 @@ export class CommandRegistry extends EventEmitter {
     return removed;
   }
 
+  /** Look up a command by canonical name (aliases are not resolved). */
   get(name: string): CommandDefinition | null {
     const key = String(name).toLowerCase();
     return this.commands.get(key) || null;
   }
 
+  /** Resolve an alias to its canonical command name, or `null`. */
   resolveAlias(alias: string): string | null {
     return this.aliases.get(String(alias).toLowerCase()) || null;
   }
 
+  /** All registered commands. */
   listCommands(): CommandDefinition[] {
     return [...this.commands.values()];
   }
 
+  /** All categories with their commands and descriptions. */
   listCategories(): CommandCategory[] {
     return [...this.categories.values()];
   }
 
+  /** Whether a command with this canonical name is registered. */
   has(name: string): boolean {
     return this.commands.has(String(name).toLowerCase());
   }

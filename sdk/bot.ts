@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { SessionManager } from "./session-manager.js";
+import type { SessionLeaseInfo } from "./session-manager.js";
 import { CommandRegistry } from "./commands/registry.js";
 import { CommandLoader } from "./commands/loader.js";
 import type { LoadedFileInfo } from "./commands/loader.js";
@@ -25,7 +26,13 @@ import type {
   PlatformAdapter,
   PlatformAdapterFactory
 } from "./session-types.js";
-import type { CommandContext, CommandRegistryOptions } from "./commands/types.js";
+import type {
+  CommandCategory,
+  CommandContext,
+  CommandDefinition,
+  CommandMiddleware,
+  CommandRegistryOptions
+} from "./commands/types.js";
 import type { HelpOptions } from "./commands/registry.js";
 import type { IncomingMessage } from "./message.js";
 import type { Interaction } from "./interactions.js";
@@ -94,6 +101,8 @@ export interface BotOptions {
   logSink?: (record: LogRecord) => void;
   /** Call `syncCommands()` automatically after `start()` brings sessions online. */
   syncCommandsOnStart?: boolean;
+  /** Message middleware applied in order before command parsing/dispatch. */
+  middleware?: MessageMiddleware[];
   /** Max time (ms) to wait for in-flight commands during `shutdown()` (default `5000`). */
   shutdownTimeoutMs?: number;
 }
@@ -105,6 +114,22 @@ export type AddSessionOptions = Omit<SessionOptions, "accountId"> & {
   /** Alias for `session_dir`. */
   auth?: string;
 };
+
+export interface MessageDispatchResult {
+  matched: boolean;
+  result?: unknown;
+  error?: Error;
+}
+
+/**
+ * Middleware that runs for every incoming message (including synthetic
+ * component-command messages) before command parsing/dispatch. Call `next()`
+ * to continue; omit it to drop the message.
+ */
+export type MessageMiddleware = (
+  msg: IncomingMessage,
+  next: () => Promise<MessageDispatchResult | null>
+) => unknown | Promise<unknown>;
 
 export interface PlatformHandle {
   add(opts: AddSessionOptions): Promise<PlatformAdapter>;
@@ -122,12 +147,12 @@ export interface BotCommands {
   loader: CommandLoader;
   load: (dir?: string) => { categories: number; commands: number };
   reload: () => { categories: number; commands: number };
-  register: (cmd: any, category: string) => void;
-  registerCategory: (cat: any) => void;
+  register: (cmd: CommandDefinition, category: string) => void;
+  registerCategory: (cat: CommandCategory) => void;
   unregister: (name: string) => boolean;
-  get: (name: string) => any;
-  list: () => any[];
-  use: (mw: any) => void;
+  get: (name: string) => CommandDefinition | null;
+  list: () => CommandDefinition[];
+  use: (mw: CommandMiddleware) => void;
   parse: (text: unknown, prefix?: string) => ReturnType<CommandRegistry["parse"]>;
   help: (opts?: HelpOptions) => string;
   setPrefix: (prefix: string) => void;
@@ -191,6 +216,8 @@ export interface BotEvents {
     delayMs?: number;
     reason?: string;
   };
+  "session:lease": SessionLeaseEvent;
+  "memory:limit": { rssMb: number; limitMb: number };
   shutdown: ShutdownInfo;
   "bot:error": { error: Error };
   error: Error;
@@ -212,6 +239,15 @@ export interface ShutdownInfo {
   activeDispatches: number;
 }
 
+export interface SessionLeaseEvent {
+  state: string;
+  epoch?: number;
+  reason?: string;
+  sessionId?: string;
+  at: number;
+  [key: string]: unknown;
+}
+
 export interface BotHealth {
   ok: boolean;
   status: "idle" | "running" | "degraded";
@@ -221,6 +257,7 @@ export interface BotHealth {
   sessions: { total: number; online: number; byStatus: Record<string, number>; list: SessionInfo[] };
   commands: { total: number; categories: number };
   webhook: { listening: boolean };
+  lease: SessionLeaseInfo;
   memory: { rss: number; heapUsed: number; heapTotal: number };
   metrics: Omit<BotMetrics, "startedAt">;
 }
@@ -272,6 +309,7 @@ export class HashanBot extends EventEmitter {
   private shutdownTimeoutMs: number;
   private shutdownPromise: Promise<void> | null = null;
   private activeDispatches = 0;
+  private messageMiddleware: MessageMiddleware[] = [];
   private drainWaiters: Array<{
     resolve: (drained: boolean) => void;
     timer: ReturnType<typeof setTimeout> | null;
@@ -298,6 +336,12 @@ export class HashanBot extends EventEmitter {
       webhookRequests: 0,
       errors: 0
     };
+    if (opts.middleware !== undefined) {
+      if (!Array.isArray(opts.middleware)) {
+        throw new TypeError("middleware must be an array of functions");
+      }
+      for (const middleware of opts.middleware) this.use(middleware);
+    }
 
     const sessionsDir = opts.sessions?.dir || opts.sessions?.directory || "./sessions";
     this.session = new SessionManager({
@@ -410,7 +454,8 @@ export class HashanBot extends EventEmitter {
       "started",
       "reconnect",
       "message_update",
-      "storage:error"
+      "storage:error",
+      "lease"
     ]) {
       this.session.on(evt, (data: any) => {
         if (evt === "error" || evt === "failed") {
@@ -420,6 +465,8 @@ export class HashanBot extends EventEmitter {
           });
         } else if (evt === "ready" || evt === "started") {
           this.logger.info("session " + evt, { sessionId: data?.sessionId });
+        } else if (evt === "lease") {
+          this.logger.debug("session lease", { state: data?.state, epoch: data?.epoch });
         } else {
           this.logger.debug("session " + evt, { sessionId: data?.sessionId, status: data?.status });
         }
@@ -438,6 +485,19 @@ export class HashanBot extends EventEmitter {
     this.session.on("interaction", (interaction: Interaction) => {
       this.dispatchInteraction(interaction).catch((err) => this.safeError(err));
     });
+  }
+
+  /**
+   * Register message middleware that runs before command parsing/dispatch.
+   * Call `next()` to continue to the next middleware/command, or omit it to
+   * drop the message. Middleware errors are reported through `bot:error`.
+   */
+  use(middleware: MessageMiddleware): this {
+    if (typeof middleware !== "function") {
+      throw new TypeError("message middleware must be a function");
+    }
+    this.messageMiddleware.push(middleware);
+    return this;
   }
 
   // --- typed EventEmitter overloads -------------------------------------
@@ -547,9 +607,7 @@ export class HashanBot extends EventEmitter {
   }
 
   /** Dispatch a unified interaction to the interaction router and emit it to listeners. */
-  async dispatchInteraction(
-    interaction: Interaction
-  ): Promise<{ matched: boolean; result?: unknown; error?: Error }> {
+  async dispatchInteraction(interaction: Interaction): Promise<MessageDispatchResult> {
     if (!interaction || this.shuttingDown) return { matched: false };
     this.activeDispatches++;
     try {
@@ -571,11 +629,7 @@ export class HashanBot extends EventEmitter {
     }
   }
 
-  private dispatchButtonCommand(interaction: Interaction): Promise<{
-    matched: boolean;
-    result?: unknown;
-    error?: Error;
-  } | null> {
+  private dispatchButtonCommand(interaction: Interaction): Promise<MessageDispatchResult | null> {
     const parsed = parseComponentCommandId(interaction.id);
     if (!parsed || !this.commands.registry.resolveCommand(parsed.command)) return Promise.resolve(null);
     const text = "/" + parsed.command + (parsed.args.length ? " " + parsed.args.join(" ") : "");
@@ -607,9 +661,7 @@ export class HashanBot extends EventEmitter {
   }
 
   /** Dispatch a normalized incoming message through the command registry. */
-  async dispatch(
-    msg: IncomingMessage
-  ): Promise<{ matched: boolean; result?: unknown; error?: Error } | null> {
+  async dispatch(msg: IncomingMessage): Promise<MessageDispatchResult | null> {
     if (!msg || !msg.message) return null;
     if (this.shuttingDown) return null;
     this.activeDispatches++;
@@ -653,16 +705,41 @@ export class HashanBot extends EventEmitter {
     });
   }
 
-  private async dispatchMessage(
-    msg: IncomingMessage
-  ): Promise<{ matched: boolean; result?: unknown; error?: Error } | null> {
+  private async dispatchMessage(msg: IncomingMessage): Promise<MessageDispatchResult | null> {
+    if (!msg || !msg.message) return null;
+    this.counters.messagesReceived++;
+    const chain = [...this.messageMiddleware];
+    if (!chain.length) return this.executeMessage(msg);
+    let outcome: MessageDispatchResult | null = null;
+    let index = 0;
+    let executed = false;
+    const next = async (): Promise<MessageDispatchResult | null> => {
+      if (index < chain.length) {
+        const middleware = chain[index++];
+        await middleware(msg, next);
+        return outcome;
+      }
+      if (!executed) {
+        executed = true;
+        outcome = await this.executeMessage(msg);
+      }
+      return outcome;
+    };
+    try {
+      await next();
+    } catch (error) {
+      this.safeError(error);
+    }
+    return outcome;
+  }
+
+  private async executeMessage(msg: IncomingMessage): Promise<MessageDispatchResult | null> {
     if (!msg || !msg.message) return null;
     const sessionOpts = this.session.peekSessionOptions(msg.sessionId);
     const prefix =
       (sessionOpts && typeof sessionOpts.prefix === "string" ? sessionOpts.prefix : undefined) ??
       this.commands.registry.getPrefix();
 
-    this.counters.messagesReceived++;
     if (this.logger.enabled("debug")) {
       this.logger.debug("message received", {
         platform: msg.platform,
@@ -1114,6 +1191,7 @@ export class HashanBot extends EventEmitter {
       sessions: { total: sessions.length, online, byStatus, list: sessions },
       commands: { total: commands, categories },
       webhook: { listening: !!this.webhookServer?.listening },
+      lease: this.session.leaseInfo(),
       memory: { rss: mem.rss, heapUsed: mem.heapUsed, heapTotal: mem.heapTotal },
       metrics: {
         messagesReceived: this.counters.messagesReceived,

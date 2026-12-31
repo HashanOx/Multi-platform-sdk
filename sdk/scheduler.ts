@@ -88,7 +88,9 @@ export function schedule(
   }
   if (!cron.validate(expr)) throw new Error("Invalid cron expression: " + expr);
   const replacingLiveJob = jobs.has(id);
-  stop(id, { persist: false });
+  const previous = jobs.get(id);
+  // Create the new job first: an invalid timezone or schedule option must not
+  // tear down a working job when a reschedule fails.
   const job = cron.schedule(
     expr,
     () => {
@@ -100,6 +102,14 @@ export function schedule(
     },
     opts.timezone ? { timezone: opts.timezone } : undefined
   );
+  if (previous) {
+    try {
+      previous.stop();
+    } catch {}
+    try {
+      if (typeof (previous as any).destroy === "function") (previous as any).destroy();
+    } catch {}
+  }
   jobs.set(id, job);
   handlers.set(id, handler);
   if (store) {

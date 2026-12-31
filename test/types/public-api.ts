@@ -16,10 +16,14 @@ import {
   type CommandDefinition,
   type CommandPlatform,
   type IncomingMessage,
+  type MessageDispatchResult,
+  type MessageMiddleware,
   type PlatformAdapter,
   type PlatformAdapterFactory,
   type ReconnectPolicy,
   type SessionInfo,
+  type SessionLeaseEvent,
+  type SessionLeaseInfo,
   type SessionLockOptions,
   type SessionManagerOptions,
   type SessionOptions,
@@ -105,12 +109,23 @@ const sessionOptions: SessionManagerOptions = {
 };
 
 export async function typecheckPublicApi(): Promise<void> {
+  const messageMiddleware: MessageMiddleware = async (msg, next) => {
+    const platform: SessionPlatform = msg.platform;
+    void platform;
+    return next();
+  };
   const bot = createBot({
     sessions: { ...sessionOptions, directory: "./sessions" },
     commands: { dir: "./commands", prefix: "!" },
     prefix: "!",
+    middleware: [messageMiddleware],
     shutdownTimeoutMs: 3000,
     syncCommandsOnStart: true
+  });
+  bot.use(async (msg, next) => {
+    const text: string = msg.message.text;
+    void text;
+    return next();
   });
 
   // Custom platform handles and registration.
@@ -125,6 +140,8 @@ export async function typecheckPublicApi(): Promise<void> {
   // Session manager API.
   const manager = createSessionManager(sessionOptions);
   manager.registerPlatform("zulip", demoFactory);
+  const managerLease: SessionLeaseInfo = manager.leaseInfo();
+  const managerLeaseHeld: boolean = managerLease.held;
   const platformNames: SessionPlatform[] = manager.listPlatforms();
   const manager2 = new SessionManager({ customPlatforms: { slack: demoFactory } });
 
@@ -150,6 +167,14 @@ export async function typecheckPublicApi(): Promise<void> {
     }
   };
   bot.commands.register(command, "general");
+  bot.commands.registerCategory({
+    category: "tools",
+    description: "Tool commands",
+    commands: [{ name: "tool", execute: async () => "tool" }]
+  });
+  const commandList: CommandDefinition[] = bot.commands.list();
+  const fetchedCommand: CommandDefinition | null = bot.commands.get("hello");
+  const hasCommand: boolean = bot.commands.unregister("hello");
 
   // Typed events including reconnect/shutdown.
   bot.on("message", (msg: IncomingMessage) => {
@@ -166,15 +191,40 @@ export async function typecheckPublicApi(): Promise<void> {
     const active: number = event.activeDispatches;
     return [drained, active];
   });
+  bot.on("session:lease", (event) => {
+    const state: string = event.state;
+    const at: number = event.at;
+    const epoch: number | undefined = event.epoch;
+    return [state, at, epoch];
+  });
+  bot.on("memory:limit", (event) => {
+    const rssMb: number = event.rssMb;
+    const limitMb: number = event.limitMb;
+    return [rssMb, limitMb];
+  });
+  const dispatchMessage: (msg: IncomingMessage) => Promise<MessageDispatchResult | null> = (msg) =>
+    bot.dispatch(msg);
+  const leaseEvent: SessionLeaseEvent = { state: "acquired", epoch: 1, at: Date.now() };
 
   // Lifecycle: drain + shutdown with timeout.
   const drained: boolean = await bot.drain(1000);
   await bot.shutdown(2500);
 
   const health: BotHealth = bot.health();
+  const lease: SessionLeaseInfo = health.lease;
+  const leaseHeld: boolean = lease.held;
   const events: BotEvents["shutdown"] = { drained, activeDispatches: 0 };
   const shutdownInfo: ShutdownInfo = events;
   void [
+    managerLease,
+    managerLeaseHeld,
+    commandList,
+    fetchedCommand,
+    hasCommand,
+    dispatchMessage,
+    leaseEvent,
+    lease,
+    leaseHeld,
     slack,
     slackInfo,
     status,
@@ -203,7 +253,16 @@ export function typeErrors(): void {
   const badLock: SessionManagerOptions = { lock: "yes" };
   // @ts-expect-error reconnect maxAttempts must be a number
   const badReconnect: ReconnectPolicy = { maxAttempts: "five" };
-  void [badStatus, missingAccount, badLock, badReconnect];
+  // @ts-expect-error BotCommands.register requires a CommandDefinition with execute
+  createBot().commands.register({ name: "missing" }, "general");
+  // @ts-expect-error middleware option must be an array
+  createBot({ middleware: messageMiddleware });
+  const badMiddleware: MessageMiddleware = async (_msg, next) => {
+    // @ts-expect-error message middleware next() returns a dispatch result, not a number
+    const n: number = await next();
+    return n;
+  };
+  void [badStatus, missingAccount, badLock, badReconnect, badMiddleware];
 
   void demoFactory;
   void customPlatformCheck;

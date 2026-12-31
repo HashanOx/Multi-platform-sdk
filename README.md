@@ -361,8 +361,9 @@ menu via `toGenericCommands()` for platforms other than Telegram/Discord/WhatsAp
 | `bot.handleWebhookRequest(req)` | Handle one webhook request from your own HTTP framework |
 | `bot.createBroadcast(opts?)` | Create a `BroadcastEngine` bound to this bot |
 | `bot.syncCommands(opts?)` | Push the command registry to Telegram menus and Discord slash commands |
-| `bot.health()` | Health snapshot: version, sessions, commands, webhook, memory, metrics |
+| `bot.health()` | Health snapshot: version, sessions, commands, webhook, lease (held/epoch/expiry), memory, metrics |
 | `bot.metrics()` | Runtime counters: messages, commands, errors, webhook requests, uptime |
+| `bot.use(fn)` | Register message middleware `(msg, next)` that runs before parsing/dispatch (also `createBot({ middleware: [...] })`) |
 | `bot.dispatch(msg)` | Run a normalized incoming message through the command registry |
 | `bot.on("message", fn)` | Every incoming message, already normalized (see below) |
 | `bot.on("command", fn)` | A registered command was matched (`{ command, resolved, ctx, result }`) |
@@ -370,6 +371,9 @@ menu via `toGenericCommands()` for platforms other than Telegram/Discord/WhatsAp
 | `bot.on("command:duration", fn)` | Every matched command's timing: `{ command, resolved, platform, sessionId, durationMs }` |
 | `bot.on("unknown", fn)` | A prefixed message named an unknown command |
 | `bot.on("session:reconnect", fn)` | Auto-reconnect lifecycle: `{ state: "scheduled" \| "attempt" \| "recovered" \| "exhausted", attempt?, delayMs?, reason? }` |
+| `bot.on("session:lease", fn)` | Process lease changes: `{ state, epoch?, reason?, sessionId?, at }` |
+| `bot.on("memory:limit", fn)` | RSS reached the `watchMemory` limit: `{ rssMb, limitMb }` |
+| `bot.on("bot:error", fn)` | Unhandled bot/middleware errors: `{ error }` |
 | `bot.on("shutdown", fn)` | Shutdown began after draining: `{ drained, activeDispatches }` |
 
 Events are typed — `bot.on("message", msg => ...)` infers `IncomingMessage`, and
@@ -401,6 +405,35 @@ via the session's `prefix` option) and executes the matching command.
 
 You can also call `await bot.dispatch(normalizedMessage)` yourself (for example
 from a webhook). `bot.commands.parse(text)` uses the same parser the bot uses.
+
+### Message middleware
+
+Use `bot.use(fn)` — or `createBot({ middleware: [fn] })` — to run middleware for
+every incoming message before command parsing and dispatch, including synthetic
+button-command messages. Middleware receives `(msg, next)`; call `await next()`
+to continue to the next middleware/command and return its result, or skip
+`next()` to drop the message. Errors thrown by middleware are reported through
+`bot:error` (and counted in `bot.metrics().errors`), and the message is dropped.
+
+```javascript
+bot.use(async (msg, next) => {
+  const started = Date.now()
+  try {
+    return await next()
+  } finally {
+    console.log(`[${msg.platform}] ${msg.sender.id} -> ${Date.now() - started}ms`)
+  }
+})
+
+bot.use(async (msg, next) => {
+  if (msg.chat.type === "private" && msg.message.text === "spam") return
+  return next()
+})
+```
+
+Command-level middleware is separate: `bot.commands.use(middleware)` runs after
+parsing for every command, and `middleware: [fn]` on a command definition runs
+only for that command — both receive the `CommandContext`.
 
 ### Session options
 
@@ -487,6 +520,12 @@ then conditionally releases the lease. `shutdown()` follows the same sequence.
 Standby processes poll (`pollMs`, default 60s) and take over pending starts or
 recoveries when the lease becomes free. Pass `lock: false` to disable the
 lease and ownership gate.
+
+For monitoring, `bot.health().lease` (and `bot.session.leaseInfo()` /
+`manager.leaseInfo()`) returns `{ enabled, held, gateOpen, transition, store,
+epoch?, ttlMs?, acquiredAt?, expiresAt?, guardAt? }`. Lease transitions are
+also emitted as `session:lease` on the bot and `lease` on the
+`SessionManager`.
 
 
 
@@ -934,6 +973,7 @@ Runnable starters live in [`examples/`](./examples):
 | `examples/multi-platform-bot.js` | WhatsApp + Telegram + Discord sharing one command registry |
 | `examples/showcase-bot/` | Complete showcase bot: options, gates, embeds, polls, media download, cards, v1 plugin, offline `--demo` |
 | `examples/showcase-bot/website/` | Web control room for multi-session WhatsApp + Telegram + Discord pairing (codes/QR), status, logs and command sync |
+| `examples/production-bot.js` | Production starter: message middleware, structured logs, lease/reconnect/memory events, health endpoint and graceful shutdown |
 | `examples/commands/general.js` | A category file loaded by `bot.commands.load()` |
 | `examples/plugins/ping.js` | A legacy per-file WhatsApp plugin (used by `legacy-whatsapp-bot.js`) |
 

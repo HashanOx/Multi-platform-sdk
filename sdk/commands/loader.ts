@@ -87,10 +87,12 @@ export class CommandLoader {
     this.onError = opts.onError;
   }
 
+  /** The command registry this loader writes into. */
   getRegistry(): CommandRegistry {
     return this.registry;
   }
 
+  /** Directory currently watched/loaded by this loader. */
   getDir(): string {
     return this.dir;
   }
@@ -115,7 +117,7 @@ export class CommandLoader {
     }
   }
 
-  /** Reload everything from disk, replacing already-loaded categories. */
+  /** Reload all files from disk, replacing already-loaded commands. */
   reload(): { categories: number; commands: number } {
     const files = this.listFiles();
     const present = new Set(files);
@@ -130,6 +132,7 @@ export class CommandLoader {
     return this.totals();
   }
 
+  /** Load new files from disk (existing commands are left untouched). */
   load(): { categories: number; commands: number } {
     const files = this.listFiles();
     const present = new Set(files);
@@ -445,22 +448,27 @@ export class CommandLoader {
           }
         } catch {}
       });
-    } catch {
+    } catch (error) {
       this.watcher = null;
+      this.reportError(this.dir, error);
     }
   }
 
+  /** Async alias for `load()`. */
   async loadAsync(): Promise<{ categories: number; commands: number }> {
     return this.load();
   }
 
+  /** Stop watching for file changes and clear pending debounce timers. */
   stopWatch(): void {
     for (const pending of this.watchTimers.values()) clearTimeout(pending.timer);
     this.watchTimers.clear();
-    try {
-      this.watcher?.close();
-    } catch {}
+    const watcher = this.watcher;
     this.watcher = null;
+    try {
+      const closing = watcher?.close?.();
+      if (closing && typeof closing.catch === "function") closing.catch(() => {});
+    } catch {}
   }
 }
 

@@ -170,6 +170,10 @@ describe("Bot observability", () => {
     assert.ok(health.sessions.some((s) => s.sessionId === "telegram:test"));
     assert.equal(health.health.status, "running");
     assert.equal(health.health.version, SDK_VERSION);
+    assert.equal(health.health.lease.enabled, true);
+    assert.equal(health.health.lease.held, true);
+    assert.equal(health.health.lease.store, "file");
+    assert.equal(typeof health.health.lease.epoch, "number");
     assert.equal(health.metrics.messagesReceived, 1);
 
     const metricsRes = await fetch(`${base}/metrics`, auth);

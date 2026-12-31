@@ -8,6 +8,7 @@ export {
   SESSION_LOCK_FILE,
   PROCESS_LEASE_FILE
 } from "./session-manager.js";
+export type { SessionLeaseInfo } from "./session-manager.js";
 export { FileLeaseStore, MongoLeaseStore } from "./lease-store.js";
 export type { LeaseRecord, MongoLeaseStoreOptions, ProcessLeaseStore } from "./lease-store.js";
 export {
@@ -45,7 +46,10 @@ export type {
   BotEvents,
   BotMetrics,
   BotHealth,
-  ShutdownInfo
+  ShutdownInfo,
+  SessionLeaseEvent,
+  MessageMiddleware,
+  MessageDispatchResult
 } from "./bot.js";
 
 export { PluginLoader, createPluginLoader } from "./plugins.js";

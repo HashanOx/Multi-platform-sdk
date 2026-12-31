@@ -9,6 +9,7 @@ import type { Interaction, InteractionFields, InteractionKind } from "./interact
 import { scheduleTyping } from "./actions.js";
 import { isUnifiedContent, unifiedText } from "./content.js";
 import type { SyncCommand, SyncCommandsOptions } from "./commands/sync.js";
+import type { CommandDefinition } from "./commands/types.js";
 import { HashanBot, createBot } from "./bot.js";
 import type { BotOptions } from "./bot.js";
 
@@ -451,7 +452,7 @@ export class TestBot {
 
   /** Register a command quickly (same options as `bot.commands.register`). */
   command(name: string, definition: Record<string, unknown> = {}, category = "general"): this {
-    this.bot.commands.register({ name, ...definition }, category);
+    this.bot.commands.register({ name, ...definition } as CommandDefinition, category);
     return this;
   }
 

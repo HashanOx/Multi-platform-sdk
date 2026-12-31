@@ -32,6 +32,20 @@ interface SessionEntry {
   everStarted?: boolean;
 }
 
+/** Public snapshot of the process-level session lease (for health/monitoring). */
+export interface SessionLeaseInfo {
+  enabled: boolean;
+  held: boolean;
+  gateOpen: boolean;
+  transition: "none" | "guard" | "loss";
+  store: string;
+  epoch?: number;
+  ttlMs?: number;
+  acquiredAt?: number;
+  expiresAt?: number;
+  guardAt?: number;
+}
+
 interface HeldLease {
   token: string;
   epoch: number;
@@ -1148,7 +1162,13 @@ export class SessionManager extends EventEmitter {
   }
 
   private async maybeReleaseIdleLease(): Promise<void> {
-    if (!this.lockSettings.enabled || this.leaseTransition !== "none" || this.idleReleaseInFlight) return;
+    if (
+      this.shuttingDown ||
+      !this.lockSettings.enabled ||
+      this.leaseTransition !== "none" ||
+      this.idleReleaseInFlight
+    )
+      return;
     if (this.closingOperations > 0) return;
     const active = [...this.sessions.values()].some((e) => e.startedAt !== undefined);
     if (active) return;
@@ -1469,14 +1489,38 @@ export class SessionManager extends EventEmitter {
     this.adapterListeners.set(adapter, handlers);
   }
 
+  /** Snapshot of all registered sessions and their current statuses. */
   listSessions(): SessionInfo[] {
     return [...this.sessions.values()].map((e) => ({ ...e.info }));
   }
 
+  /** Snapshot of the process-level lease state for health/monitoring endpoints. */
+  leaseInfo(): SessionLeaseInfo {
+    const lease = this.lease;
+    return {
+      enabled: this.lockSettings.enabled,
+      held: !!lease,
+      gateOpen: this.gateOpen,
+      transition: this.leaseTransition,
+      store: this.leaseStore.kind,
+      ...(lease
+        ? {
+            epoch: lease.epoch,
+            ttlMs: lease.ttlMs,
+            acquiredAt: lease.acquiredAt,
+            expiresAt: lease.expiresAt,
+            guardAt: lease.guardAt
+          }
+        : {})
+    };
+  }
+
+  /** Get the adapter for a session, or `null` when it is not registered. */
   getSession(sessionId: string): PlatformAdapter | null {
     return this.sessions.get(sessionId)?.adapter || null;
   }
 
+  /** Get a copy of a session's saved options, or `null` when unknown. */
   getSessionOptions(sessionId: string): SessionOptions | null {
     const entry = this.sessions.get(sessionId);
     return entry ? { ...entry.opts } : null;
@@ -1488,12 +1532,14 @@ export class SessionManager extends EventEmitter {
     return entry ? entry.opts : null;
   }
 
+  /** Current lifecycle status of a session, or `null` when unknown. */
   getStatus(sessionId: string): SessionStatus | null {
     return this.sessions.get(sessionId)?.info.status || null;
   }
 
   private async startEntry(sessionId: string, entry: SessionEntry): Promise<void> {
     try {
+      if (this.shuttingDown) throw new Error("SessionManager is shut down");
       await this.ensureLease(sessionId);
       if (this.shuttingDown) throw new Error("SessionManager is shut down");
       entry.startedAt = Date.now();
@@ -1533,6 +1579,10 @@ export class SessionManager extends EventEmitter {
     }
   }
 
+  /**
+   * Register a new session and create its adapter in the `stopped` state.
+   * Persists non-sensitive session metadata so `recover()` can restore it.
+   */
   async add(opts: SessionOptions): Promise<PlatformAdapter> {
     if (this.shuttingDown) throw new Error("SessionManager is shut down");
     const platform = (opts.platform || "whatsapp") as SessionPlatform;
@@ -1546,6 +1596,7 @@ export class SessionManager extends EventEmitter {
     const sessionId = qualifySessionId(platform, accountId);
 
     return this.withLock(sessionId, async () => {
+      if (this.shuttingDown) throw new Error("SessionManager is shut down");
       if (this.sessions.has(sessionId)) {
         throw new Error(`Session already exists: ${sessionId}`);
       }
@@ -1554,6 +1605,16 @@ export class SessionManager extends EventEmitter {
       // Create the adapter first so a failing adapter factory does not leave
       // stale metadata behind for recover() to pick up on the next boot.
       const entryAdapter = await this.createAdapter(sessionId, platform, accountId, normalised);
+      if (this.shuttingDown) {
+        try {
+          await entryAdapter.destroy();
+        } catch {
+          try {
+            await entryAdapter.disconnect();
+          } catch {}
+        }
+        throw new Error("SessionManager is shut down");
+      }
       const info: SessionInfo = {
         sessionId,
         platform,
@@ -1571,6 +1632,7 @@ export class SessionManager extends EventEmitter {
     });
   }
 
+  /** Acquire the process lease if needed and start one session. */
   async start(sessionId: string): Promise<void> {
     if (this.shuttingDown) throw new Error("SessionManager is shut down");
     if (!this.sessions.has(sessionId)) throw new Error(`Session not found: ${sessionId}`);
@@ -1578,6 +1640,7 @@ export class SessionManager extends EventEmitter {
     this.standbyDesired.delete(sessionId);
     this.pendingRecoveries.delete(sessionId);
     return this.withLock(sessionId, async () => {
+      if (this.shuttingDown) throw new Error("SessionManager is shut down");
       const entry = this.sessions.get(sessionId);
       if (!entry) throw new Error(`Session not found: ${sessionId}`);
       const { info } = entry;
@@ -1586,6 +1649,10 @@ export class SessionManager extends EventEmitter {
     });
   }
 
+  /**
+   * Gracefully disconnect a session while keeping its stored auth/metadata.
+   * Releases the process lease when no other session is active.
+   */
   async stop(sessionId: string): Promise<boolean> {
     if (!this.sessions.has(sessionId)) return false;
     this.cancelReconnect(sessionId);
@@ -1635,6 +1702,7 @@ export class SessionManager extends EventEmitter {
     });
   }
 
+  /** Stop a session and delete its persisted session directory and metadata. */
   async destroy(sessionId: string): Promise<boolean> {
     if (!this.sessions.has(sessionId)) return false;
     this.cancelReconnect(sessionId);
@@ -1667,12 +1735,14 @@ export class SessionManager extends EventEmitter {
     });
   }
 
+  /** Disconnect and reconnect a session (it must already be registered). */
   async restart(sessionId: string): Promise<void> {
     if (this.shuttingDown) throw new Error("SessionManager is shut down");
     if (!this.sessions.has(sessionId)) throw new Error(`Session not found: ${sessionId}`);
     this.cancelReconnect(sessionId);
     this.standbyDesired.delete(sessionId);
     return this.withLock(sessionId, async () => {
+      if (this.shuttingDown) throw new Error("SessionManager is shut down");
       const entry = this.sessions.get(sessionId);
       if (!entry) throw new Error(`Session not found: ${sessionId}`);
       entry.startedAt = undefined;
@@ -1695,6 +1765,7 @@ export class SessionManager extends EventEmitter {
     });
   }
 
+  /** Stop every registered session, releasing the lease when all are idle. */
   async stopAll(): Promise<void> {
     const ids = [...this.sessions.keys()];
     if (this.lockSettings.enabled && [...this.sessions.values()].some((e) => e.startedAt !== undefined)) {
@@ -1703,6 +1774,7 @@ export class SessionManager extends EventEmitter {
     await Promise.all(ids.map((id) => this.stop(id).catch(() => {})));
   }
 
+  /** Destroy every registered session (removes their stored auth and metadata). */
   async destroyAll(): Promise<void> {
     const ids = [...this.sessions.keys()];
     if (this.lockSettings.enabled && [...this.sessions.values()].some((e) => e.startedAt !== undefined)) {
@@ -1711,6 +1783,10 @@ export class SessionManager extends EventEmitter {
     await Promise.all(ids.map((id) => this.destroy(id).catch(() => {})));
   }
 
+  /**
+   * Restore persisted sessions from disk and start them. Recoveries that hit
+   * a lease held by another process wait in standby until the lease is free.
+   */
   recover(): Promise<{ recovered: string[]; failed: { sessionId: string; error: string }[] }> {
     if (this.shuttingDown) return Promise.resolve({ recovered: [], failed: [] });
     if (this.recoverPromise) return this.recoverPromise;
@@ -1802,14 +1878,18 @@ export class SessionManager extends EventEmitter {
         const error = String((e as Error)?.message || e);
         for (const candidate of candidates) {
           failed.push({ sessionId: candidate.sessionId, error });
-          this.pendingRecoveries.set(candidate.sessionId, {
-            platform: candidate.platform,
-            accountId: candidate.accountId,
-            opts: candidate.sessionOpts
-          });
-          this.standbyDesired.add(candidate.sessionId);
+          if (!this.shuttingDown) {
+            this.pendingRecoveries.set(candidate.sessionId, {
+              platform: candidate.platform,
+              accountId: candidate.accountId,
+              opts: candidate.sessionOpts
+            });
+            this.standbyDesired.add(candidate.sessionId);
+          }
         }
-        this.armStandby(isConflict ? this.lockSettings.pollMs : this.lockSettings.startupRetryMs);
+        if (!this.shuttingDown) {
+          this.armStandby(isConflict ? this.lockSettings.pollMs : this.lockSettings.startupRetryMs);
+        }
         return { recovered, failed };
       }
     }
@@ -1824,7 +1904,7 @@ export class SessionManager extends EventEmitter {
             } catch (e: any) {
               const error = String((e as Error)?.message || e);
               failed.push({ sessionId, error });
-              if (this.isLeaseConflict(e)) {
+              if (!this.shuttingDown && this.isLeaseConflict(e)) {
                 this.pendingRecoveries.set(sessionId, {
                   platform,
                   accountId,
@@ -1943,6 +2023,10 @@ export class SessionManager extends EventEmitter {
     return { recovered, failed };
   }
 
+  /**
+   * Stop accepting new work, gracefully close all sessions, release the
+   * process lease and close the lease store. Safe to call more than once.
+   */
   shutdown(): Promise<void> {
     if (this.shutdownPromise) return this.shutdownPromise;
     this.shuttingDown = true;
@@ -1972,6 +2056,9 @@ export class SessionManager extends EventEmitter {
         // recover() may have started a session while shutdown was pending.
         await this.closeAllSessionsForLease("graceful");
       }
+      this.pendingRecoveries.clear();
+      this.standbyDesired.clear();
+      this.cancelStandbyTimer();
       await waitLeaseTransition();
       // Release the lease only after every session has been confirmed closed.
       this.leaseTransition = "none";

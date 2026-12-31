@@ -50,3 +50,29 @@ describe("showcase bot example", () => {
     }
   });
 });
+
+describe("production bot example", () => {
+  it("prints setup guidance when no platform token is configured", () => {
+    const sessionsDir = fs.mkdtempSync(path.join(os.tmpdir(), "production-bot-"));
+    try {
+      const result = spawnSync(process.execPath, [path.join("examples", "production-bot.js")], {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 30000,
+        env: {
+          ...process.env,
+          TELEGRAM_TOKEN: "",
+          DISCORD_TOKEN: "",
+          WHATSAPP_ENABLED: "",
+          SESSIONS_DIR: sessionsDir,
+          COMMANDS_DIR: ""
+        }
+      });
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      assert.match(result.stdout, /No sessions configured/);
+      assert.match(result.stdout, /TELEGRAM_TOKEN/);
+    } finally {
+      fs.rmSync(sessionsDir, { recursive: true, force: true });
+    }
+  });
+});
