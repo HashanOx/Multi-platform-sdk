@@ -88,7 +88,7 @@
     "@cacheable/node-cache": "^1.7.2",
     "@grammyjs/auto-retry": "^2.0.0",
     "@grammyjs/files": "^1.1.0",
-    "@whiskeysockets/baileys": "7.3.0",
+    "@whiskeysockets/baileys": "7.3.1",
     "awesome-phonenumber": "7.8.0",
     "baileys_helper": "^1.0.6",
     "chokidar": "6.0.1",
