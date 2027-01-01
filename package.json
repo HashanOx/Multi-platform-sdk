@@ -93,7 +93,7 @@
     "baileys_helper": "^1.0.6",
     "chokidar": "6.0.1",
     "discord.js": "^14.26.0",
-    "dotenv": "^16.5.0",
+    "dotenv": "^18.0.10",
     "file-type": "22.4.0",
     "grammy": "^1.46.0",
     "https-proxy-agent": "^9.1.0",
